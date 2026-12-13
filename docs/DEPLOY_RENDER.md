@@ -10,6 +10,20 @@ Use the repository Dockerfile for the API and a managed PostgreSQL database. Kee
 
 The non-root Docker entrypoint runs `prisma migrate deploy` before starting the API. A migration failure prevents serving against an incompatible schema. Plans supporting a pre-deploy command may also run `npx prisma migrate deploy`; repeating it applies no migrations when current. Never run `migrate reset`, `migrate dev` or `db push` against hosted data. Take a recoverable backup before a schema release.
 
+> **Update 2026-12-13 (V20-01).** Deploying migration `20261209000000_v20_schema_baseline` for the first time reads existing rows: it gives every account and every live student profile an identity row (`people`), points every account at a system role, drops the TOTP tables and validates the enrollment exclusion constraint against the enrollments already stored. `REDIS_URL` must be in the environment before that deploy starts. Enrollments written outside the application can make the constraint fail; the replacement instance then stays unready and the previous release keeps serving. Run this before the deploy — it must return no rows:
+
+```sql
+SELECT a.id, b.id
+FROM enrollments a
+JOIN enrollments b
+  ON a.student_id = b.student_id AND a.class_id = b.class_id AND a.id < b.id
+WHERE a.cancelled_at IS NULL AND b.cancelled_at IS NULL
+  AND daterange(a.enrolled_at::date, a.left_at::date, '[)')
+      && daterange(b.enrolled_at::date, b.left_at::date, '[)');
+```
+
+Two accounts that differ only by email case are the one shape the backfill leaves partly unlinked: the account with the lower UUID gets the identity row and the other waits for V20-02. `scripts/verify-v20-baseline-upgrade.sh` replays the upgrade on a populated v3 database and runs in CI; details are in `.agents/v20-alignment/DECISIONS_LOG.md` (E11, E25).
+
 ## Configuration
 
 Supply secrets through Render's environment settings. Never commit values, paste credentials in reports or put credentials in Swagger examples.
@@ -41,7 +55,7 @@ Production validation rejects simulated payments, missing encryption/metrics con
 
 The existing privileged provisioning path is `npm run seed` with runtime-only `ADMIN_EMAIL` and `ADMIN_PASSWORD`, executed by an authorized operator with database access from the checked-out repository after `npm ci`. The seed uses the development TypeScript runner; the minimal production image does not include that runner. It creates a verified ADMIN and does not update an existing account. Self-registration allows STUDENT and PARENT only. No public ADMIN bootstrap endpoint exists.
 
-Use a unique synthetic email for acceptance, leave `SEED_DEMO_DATA` unset and inspect any collision before continuing. Authenticate normally before admin business endpoints become available. The verified email on a seeded administrator is an intentional property of privileged provisioning; public users still require verification. Never promote a self-registered user directly or disable MFA to run acceptance.
+Use a unique synthetic email for acceptance, leave `SEED_DEMO_DATA` unset and inspect any collision before continuing. Authenticate normally before admin business endpoints become available. The verified email on a seeded administrator is an intentional property of privileged provisioning; public users still require verification. Never promote a self-registered user directly to run acceptance.
 
 The same seed initializes missing belt ranks and settings without replacing existing values. It does not configure a real receiving bank account. Use the billing settings APIs for club configuration. Do not use the demo seed on a real club database.
 

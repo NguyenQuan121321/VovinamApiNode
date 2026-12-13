@@ -39,8 +39,12 @@ npm run test:e2e    # supertest e2e; needs DATABASE_URL pointing at a migrated P
 npm run build       # nest build
 ```
 
-CI (`.github/workflows/ci.yml`): lint, build-test (coverage floor 75% on auth/billing/classes/redis), migration-dry-run (apply to empty Postgres, assert 51 tables, replay), integration (e2e against Postgres + Redis), `npm audit --audit-level=high`, docker build, deploy-gate (Render hook on main, stubbed until configured).
+CI (`.github/workflows/ci.yml`): lint, build-test (coverage floor 75% on auth/billing/classes/redis), migration-dry-run (apply to empty Postgres, assert 51 tables, replay, then the v20 baseline upgrade on a populated v3 database), integration (e2e against Postgres + Redis), `npm audit --audit-level=high`, docker build, container-scan (Trivy HIGH/CRITICAL), deploy-gate (Render hook on main, stubbed until configured).
+
+When `container-scan` fails on Alpine packages (zlib, busybox, musl, openssl), the pinned `node:22-alpine` digest in the `Dockerfile` has aged: look up the current digest for the tag, replace it, and confirm with a scan. Do not add a `.trivyignore` entry for a package the base image can deliver.
 
 ## Migrations
 
 Committed SQL under `prisma/migrations/`. Apply with `prisma migrate dev` locally and `prisma migrate deploy` in CI/production; never `prisma db push` outside throwaway dev databases.
+
+`bash scripts/verify-v20-baseline-upgrade.sh postgresql://user:password@host:5432` replays the v20 baseline on a database that still holds v3 rows (what a deployment finds) and asserts the identity backfill. It drops and recreates `vovinam_upgrade_check` on that server; CI runs it in `migration-dry-run`.
