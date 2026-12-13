@@ -37,6 +37,8 @@ describe('Billing: invoices and payments (e2e)', () => {
   let classId = '';
   let classWithoutRateId = '';
   let tuitionInvoiceId = '';
+  // Billing period under test: the one the enrollment was created in (see beforeAll).
+  let period: { month: number; year: number };
   let uniformInvoice1 = '';
   let uniformInvoice2 = '';
   let uniformInvoice3 = '';
@@ -315,6 +317,17 @@ describe('Billing: invoices and payments (e2e)', () => {
       { studentId: studentProfileId, classId },
       adminToken,
     ).expect(201);
+    // generate-monthly bills an enrollment only when enrolledAt < the period's end
+    // (billing.service), so the period under test is the one the enrollment was
+    // created in. Read from the stored row: that instant is exactly what the
+    // service compares, so the suite keeps passing whatever the clock says.
+    const enrolledAt = (
+      await prisma.enrollment.findFirstOrThrow({ where: { studentId: studentProfileId, classId } })
+    ).enrolledAt;
+    period = {
+      month: enrolledAt.getUTCMonth() + 1,
+      year: enrolledAt.getUTCFullYear(),
+    };
 
     // Club configuration for the billing flow (seed-equivalent, values per test run).
     await prisma.appSetting.upsert({
@@ -344,7 +357,7 @@ describe('Billing: invoices and payments (e2e)', () => {
     const first = await send(
       'post',
       '/api/v1/admin/billing/generate-monthly',
-      { month: 10, year: 2026, classIds: [classId, classWithoutRateId] },
+      { ...period, classIds: [classId, classWithoutRateId] },
       adminToken,
     ).expect(200);
     expect(first.body.data.created).toBe(1);
@@ -356,7 +369,7 @@ describe('Billing: invoices and payments (e2e)', () => {
     const again = await send(
       'post',
       '/api/v1/admin/billing/generate-monthly',
-      { month: 10, year: 2026, classIds: [classId] },
+      { ...period, classIds: [classId] },
       adminToken,
     ).expect(200);
     expect(again.body.data.created).toBe(0);
@@ -365,13 +378,13 @@ describe('Billing: invoices and payments (e2e)', () => {
     await send(
       'post',
       '/api/v1/admin/billing/generate-monthly',
-      { month: 10, year: 2026, classIds: [classId] },
+      { ...period, classIds: [classId] },
       studentToken,
     ).expect(403);
 
     const list = await get('/api/v1/invoices?type=TUITION', adminToken).expect(200);
     const mine = (list.body.data.items as Array<Record<string, unknown>>).find(
-      (i) => i.periodMonth === 10 && i.periodYear === 2026,
+      (i) => i.periodMonth === period.month && i.periodYear === period.year,
     );
     expect(mine).toBeDefined();
     tuitionInvoiceId = mine!.id as string;
