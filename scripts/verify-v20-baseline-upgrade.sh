@@ -10,13 +10,16 @@
 # result. It then re-runs the backfill section alone, which is what V20-02 does
 # for accounts created in the meantime, and asserts it is still idempotent.
 #
-# Usage: scripts/verify-v20-baseline-upgrade.sh <server url> [node binary]
+# Usage: scripts/verify-v20-baseline-upgrade.sh SERVER_URL NODE_BIN
 #   scripts/verify-v20-baseline-upgrade.sh postgresql://vovinam:vovinam@localhost:5432
-# The database vovinam_upgrade_check on that server is dropped and recreated.
-# The server url must carry its credentials: psql and Prisma share it as is.
+# NODE_BIN defaults to node. The database vovinam_upgrade_check on that server
+# is dropped and recreated. The server url must carry its credentials: psql and
+# Prisma share it as is.
 set -euo pipefail
 
-SERVER_URL="${1:?usage: $0 <postgres server url> [node binary]}"
+# No angle brackets in the message: the Bash grammar Semgrep scans with reads
+# them as redirections and fails the sast job on the parse error.
+SERVER_URL="${1:?usage: $0 SERVER_URL, then an optional NODE_BIN}"
 NODE_BIN="${2:-node}"
 DB="vovinam_upgrade_check"
 URL="${SERVER_URL%/}/${DB}"
@@ -152,7 +155,7 @@ expect "identity rows in total" "SELECT count(*) FROM people" "6"
 BACKFILL=$(awk '/^-- BackfillIdentity/ { on = 1 } /^-- ExcludeConstraint/ { on = 0 } on' \
   "prisma/migrations/$BASELINE/migration.sql")
 [ -n "$BACKFILL" ] || { echo "::error title=Upgrade check::backfill section not found in $BASELINE"; exit 1; }
-sql -f - > /dev/null <<< "$BACKFILL"
+printf '%s\n' "$BACKFILL" | sql -f - > /dev/null
 expect "second run changes nothing (identity rows)" "SELECT count(*) FROM people" "6"
 sql <<'EOF'
 -- What the v3 register and admin flows still write today: no identity row, no dynamic role.
@@ -163,7 +166,7 @@ INSERT INTO "student_profiles"
   ('00000000-0000-4000-8000-000000001008', NULL,
    'Late Eight', '2013-01-01', 'MALE', 'LATE0008', 'ACTIVE', now());
 EOF
-sql -f - > /dev/null <<< "$BACKFILL"
+printf '%s\n' "$BACKFILL" | sql -f - > /dev/null
 expect "late account linked by the re-run" \
   "SELECT count(*) FROM users u JOIN people p ON p.id = u.person_id WHERE u.email = 'late@example.com' AND p.email = 'late@example.com'" "1"
 expect "late account got its role by the re-run" \
