@@ -211,6 +211,11 @@ jobs:
         run: |
           npx prisma migrate reset --force
           npx prisma migrate deploy
+      # The replays above start empty. A deployment starts from the previous
+      # release's data, which is what the identity backfill and the exclusion
+      # constraints actually read.
+      - name: Verify the baseline upgrade on a populated v3 database
+        run: bash scripts/verify-v20-baseline-upgrade.sh postgresql://vovinam:vovinam@localhost:5432
 
   integration:
     runs-on: ubuntu-latest
