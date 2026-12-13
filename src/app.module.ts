@@ -15,6 +15,7 @@ import { HealthModule } from './health/health.module';
 import { MetricsMiddleware } from './health/metrics.middleware';
 import { LoggingModule } from './logging/logging.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { ClassesModule } from './classes/classes.module';
@@ -44,6 +45,7 @@ import { EvaluationsModule } from './evaluations/evaluations.module';
       ],
     }),
     PrismaModule,
+    RedisModule,
     HealthModule,
     AuthModule,
     BillingModule,

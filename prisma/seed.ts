@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
-import { BeltRankGroup, PrismaClient } from '@prisma/client';
+import { BeltRankGroup, Prisma, PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -9,14 +9,107 @@ interface SeedBeltRank {
   name: string;
   rankGroup: BeltRankGroup;
   orderIndex: number;
+  color: string;
 }
+
+/**
+ * Default province for the single-unit deployment. Real multi-unit data is
+ * entered through the /wards + /provinces APIs (V20-03), never by re-seeding.
+ */
+const DEFAULT_PROVINCE = { code: 'HCM', name: 'Thành phố Hồ Chí Minh' };
+
+/// System roles (BA roles seed). PARENT is kept per decision D3 alongside the
+/// v20 parentName/parentPhone fields; accounts stay usable for both flows.
+const SYSTEM_ROLES = [
+  { code: 'ADMIN', name: 'Quản trị viên' },
+  { code: 'MASTER', name: 'Võ sư' },
+  { code: 'INSTRUCTOR', name: 'Huấn luyện viên' },
+  { code: 'STUDENT', name: 'Võ sinh' },
+  { code: 'PARENT', name: 'Phụ huynh' },
+];
+
+/**
+ * Functional modules for the permission matrix — the BA module list
+ * (E:\Vovinam\02_vovinam_core_logic_views_seed.sql) minus the payment modules
+ * (online-payments/transactions/payment-confirmations belong to the payment
+ * teammate per 02-PAYMENT-BOUNDARY-CONTRACT.md) plus `venues` (R2 gap fix).
+ */
+const APP_MODULES = [
+  { code: 'wards', name: 'Quản lý phường' },
+  { code: 'clubs', name: 'Quản lý câu lạc bộ' },
+  { code: 'venues', name: 'Địa điểm tập' },
+  { code: 'users', name: 'Tài khoản người dùng' },
+  { code: 'roles', name: 'Vai trò & phân quyền' },
+  { code: 'students', name: 'Hồ sơ võ sinh' },
+  { code: 'masters', name: 'Đội ngũ võ sư' },
+  { code: 'instructors', name: 'Huấn luyện viên' },
+  { code: 'classes', name: 'Quản lý lớp học' },
+  { code: 'enrollments', name: 'Phân lớp võ sinh' },
+  { code: 'schedules', name: 'Lịch tập' },
+  { code: 'attendance', name: 'Điểm danh' },
+  { code: 'leaves', name: 'Đơn xin nghỉ' },
+  { code: 'evaluations', name: 'Đánh giá võ sinh' },
+  { code: 'ranks', name: 'Danh mục cấp đai' },
+  { code: 'promotions', name: 'Đề xuất thi lên đai' },
+  { code: 'exams', name: 'Kỳ thi thăng đai' },
+  { code: 'exam-results', name: 'Kết quả thi' },
+  { code: 'belt-history', name: 'Lịch sử cấp đai' },
+  { code: 'tuition', name: 'Quản lý học phí' },
+  { code: 'discounts', name: 'Miễn giảm học phí' },
+  { code: 'invoices', name: 'Thu phí khóa học' },
+  { code: 'announcements', name: 'Thông báo' },
+  { code: 'student-report', name: 'Báo cáo võ sinh' },
+  { code: 'attendance-report', name: 'Báo cáo điểm danh' },
+  { code: 'tuition-report', name: 'Báo cáo học phí' },
+  { code: 'promotion-report', name: 'Báo cáo thăng đai' },
+  { code: 'settings', name: 'Cài đặt hệ thống' },
+  { code: 'audit', name: 'Nhật ký hệ thống' },
+];
+
+/**
+ * Default role × module × action matrix (V|C|E|D|A|P) — the BA matrix from
+ * E:\Vovinam\02_vovinam_core_logic_views_seed.sql verbatim (233 rows). PARENT
+ * follows STUDENT (D3). This is a starting point: /permissions (V20-02) edits
+ * it, and scope enforcement lands with the ScopeService.
+ */
+const DEFAULT_MATRIX: Record<string, Record<string, string>> = {
+  wards: { ADMIN: 'VCED', MASTER: 'VCED' },
+  clubs: { ADMIN: 'VCED', MASTER: 'VCED' },
+  venues: { ADMIN: 'VCED', MASTER: 'VCE' },
+  users: { ADMIN: 'VCED' },
+  roles: { ADMIN: 'VCED' },
+  students: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'V', STUDENT: 'VE', PARENT: 'VE' },
+  masters: { ADMIN: 'VCED', MASTER: 'V' },
+  instructors: { ADMIN: 'VCED', MASTER: 'VCE' },
+  classes: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'V' },
+  enrollments: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'V' },
+  schedules: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'VCE', STUDENT: 'V', PARENT: 'V' },
+  attendance: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'VCE', STUDENT: 'V', PARENT: 'V' },
+  leaves: { ADMIN: 'VCEDA', MASTER: 'VEDA', INSTRUCTOR: 'VA', STUDENT: 'VC', PARENT: 'VC' },
+  evaluations: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'VCE', STUDENT: 'V', PARENT: 'V' },
+  ranks: { ADMIN: 'VCED', MASTER: 'VCE', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  promotions: { ADMIN: 'VCEDA', MASTER: 'VCEA', INSTRUCTOR: 'VC', STUDENT: 'V', PARENT: 'V' },
+  exams: { ADMIN: 'VCEDA', MASTER: 'VCEA', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  'exam-results': { ADMIN: 'VCEDA', MASTER: 'VCE', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  'belt-history': { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  tuition: { ADMIN: 'VCED', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  discounts: { ADMIN: 'VCA', MASTER: 'VCA', INSTRUCTOR: 'VC', STUDENT: 'V', PARENT: 'V' },
+  invoices: { ADMIN: 'VCEDP', MASTER: 'VCEP', INSTRUCTOR: 'VEP', STUDENT: 'V', PARENT: 'V' },
+  announcements: { ADMIN: 'VCEDP', MASTER: 'VCP', INSTRUCTOR: 'VCP', STUDENT: 'V', PARENT: 'V' },
+  'student-report': { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  'attendance-report': { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  'tuition-report': { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  'promotion-report': { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V', STUDENT: 'V', PARENT: 'V' },
+  settings: { ADMIN: 'VCED' },
+  audit: { ADMIN: 'V', MASTER: 'V', INSTRUCTOR: 'V' },
+};
 
 function buildBeltRanks(): SeedBeltRank[] {
   const groups = [
-    { group: BeltRankGroup.LAM, levels: 3, name: 'Blue Belt' },
-    { group: BeltRankGroup.VANG, levels: 3, name: 'Yellow Belt' },
-    { group: BeltRankGroup.DO, levels: 6, name: 'Red Belt' },
-    { group: BeltRankGroup.HUYEN, levels: 3, name: 'Black Belt' },
+    { group: BeltRankGroup.LAM, levels: 3, name: 'Blue Belt', color: 'blue' },
+    { group: BeltRankGroup.VANG, levels: 3, name: 'Yellow Belt', color: 'yellow' },
+    { group: BeltRankGroup.DO, levels: 6, name: 'Red Belt', color: 'red' },
+    { group: BeltRankGroup.HUYEN, levels: 3, name: 'Black Belt', color: 'black' },
   ];
   const ranks: SeedBeltRank[] = [];
   let orderIndex = 1;
@@ -27,6 +120,7 @@ function buildBeltRanks(): SeedBeltRank[] {
         name: `${entry.name} ${level}`,
         rankGroup: entry.group,
         orderIndex,
+        color: entry.color,
       });
       orderIndex += 1;
     }
@@ -45,6 +139,84 @@ function assertSeedPasswordPolicy(password: string, email: string): void {
 }
 
 async function main(): Promise<void> {
+  // ── v20 organization & RBAC baseline ────────────────────────────────────────
+  const province = await prisma.province.upsert({
+    where: { code: DEFAULT_PROVINCE.code },
+    create: DEFAULT_PROVINCE,
+    // Name edits by the club master survive re-seeding.
+    update: {},
+  });
+  console.info(`Seeded default province ${DEFAULT_PROVINCE.code}`);
+
+  for (const role of SYSTEM_ROLES) {
+    await prisma.role.upsert({
+      where: { code: role.code },
+      create: { ...role, isSystem: true },
+      // Empty update: edits through /roles are never overwritten by a re-seed.
+      update: {},
+    });
+  }
+  console.info(`Seeded ${SYSTEM_ROLES.length} system roles`);
+
+  for (const module of APP_MODULES) {
+    await prisma.appModule.upsert({
+      where: { code: module.code },
+      create: module,
+      update: {},
+    });
+  }
+  console.info(`Seeded ${APP_MODULES.length} app modules`);
+
+  const roles = await prisma.role.findMany({
+    where: { code: { in: SYSTEM_ROLES.map((r) => r.code) } },
+  });
+  const roleByCode = new Map(roles.map((role) => [role.code, role.id]));
+  const matrixRows: Array<{
+    roleId: string;
+    moduleCode: string;
+    action: 'V' | 'C' | 'E' | 'D' | 'A' | 'P';
+  }> = [];
+  for (const [moduleCode, byRole] of Object.entries(DEFAULT_MATRIX)) {
+    for (const [roleCode, actions] of Object.entries(byRole)) {
+      const roleId = roleByCode.get(roleCode);
+      if (roleId === undefined) {
+        throw new Error(`Default matrix references unknown role ${roleCode}`);
+      }
+      for (const action of actions.split('') as Array<'V' | 'C' | 'E' | 'D' | 'A' | 'P'>) {
+        matrixRows.push({ roleId, moduleCode, action });
+      }
+    }
+  }
+  const existingPermissions = await prisma.rolePermission.count();
+  if (existingPermissions === 0) {
+    await prisma.rolePermission.createMany({ data: matrixRows, skipDuplicates: true });
+    console.info(`Seeded default permission matrix (${matrixRows.length} cells)`);
+  } else {
+    console.info(`Permission matrix already populated (${existingPermissions} cells); skipping`);
+  }
+
+  // ── D4: tuition exemption is a configurable per-province threshold ─────────
+  await prisma.systemSetting.upsert({
+    where: { provinceId_name: { provinceId: province.id, name: 'tuition_exempt_min_level' } },
+    create: {
+      provinceId: province.id,
+      name: 'tuition_exempt_min_level',
+      // null = nobody is exempt. The BA's literal "level >= 6" is NOT seeded: this
+      // repo numbers its rank ladder differently, so a number copied from the BA
+      // document would silently exempt a different set of belts. The owner sets it.
+      value: Prisma.JsonNull,
+      description:
+        'Belt orderIndex >= this value skips batch tuition invoice generation (UC-26.13; D4). null = nobody exempt.',
+      updatedBy: null,
+    },
+    // Empty update: a club-changed threshold is never reset by a re-seed.
+    update: {},
+  });
+  console.info(
+    'Seeded system setting tuition_exempt_min_level (null: nobody exempt until configured)',
+  );
+
+  // ── Belt rank catalog ───────────────────────────────────────────────────────
   const beltRanks = buildBeltRanks();
   for (const rank of beltRanks) {
     // Empty update: club edits to seeded ranks are never overwritten by a re-seed.
@@ -79,9 +251,9 @@ async function main(): Promise<void> {
     console.info('ADMIN_EMAIL / ADMIN_PASSWORD not set; skipping admin seed');
   } else {
     assertSeedPasswordPolicy(password, email);
-    // Empty update: an existing admin (possibly with MFA enabled) is never overwritten.
-    // The account is born verified: there is no self-verify flow for a seeded
-    // bootstrap account, and login requires a verified email.
+    // Empty update: an existing admin (possibly role/person-scoped by v20 flows)
+    // is never overwritten. The account is born verified: there is no self-verify
+    // flow for a seeded bootstrap account, and login requires a verified email.
     await prisma.user.upsert({
       where: { email },
       create: {
@@ -296,7 +468,7 @@ async function seedDemoDataset(): Promise<void> {
   const now = new Date();
   const thisMonth = now.getUTCMonth() + 1;
   const thisYear = now.getUTCFullYear();
-  const session1 = await prisma.attendanceSession.create({
+  const session1 = await prisma.legacyAttendanceSession.create({
     data: {
       classId: basicClass.id,
       sessionDate: daysFromNow(-7),
@@ -304,7 +476,7 @@ async function seedDemoDataset(): Promise<void> {
       topic: 'Don son, tan the don thang',
     },
   });
-  const session2 = await prisma.attendanceSession.create({
+  const session2 = await prisma.legacyAttendanceSession.create({
     data: {
       classId: basicClass.id,
       sessionDate: daysFromNow(-3),
@@ -312,7 +484,7 @@ async function seedDemoDataset(): Promise<void> {
       topic: 'Dam thang, quet chan',
     },
   });
-  await prisma.attendanceRecord.createMany({
+  await prisma.legacyAttendanceRecord.createMany({
     data: [
       {
         attendanceSessionId: session1.id,

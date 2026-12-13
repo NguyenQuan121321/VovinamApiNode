@@ -11,6 +11,7 @@ const base: Record<string, unknown> = {
   NODE_ENV: 'test',
   PORT: 3000,
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db?schema=public',
+  REDIS_URL: 'redis://localhost:6379',
   JWT_SECRET: '0123456789abcdef0123456789abcdef',
   JWT_SECRET_PREVIOUS: '',
   JWT_ISSUER: 'vovinam-api',
@@ -32,6 +33,7 @@ describe('EnvService', () => {
     expect(service.nodeEnv).toBe('test');
     expect(service.port).toBe(3000);
     expect(service.databaseUrl).toBe(base.DATABASE_URL);
+    expect(service.redisUrl).toBe(base.REDIS_URL);
     expect(service.jwtSecret).toBe(base.JWT_SECRET);
     expect(service.jwtIssuer).toBe('vovinam-api');
     expect(service.accessTokenTtl).toBe('15m');

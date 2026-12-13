@@ -9,18 +9,20 @@ export interface Env {
   RENDER_GIT_COMMIT?: string;
   TRUST_PROXY_HOPS: number;
   DATABASE_URL: string;
+  /** Connection string of the Redis instance behind the login counter and CAPTCHA (D1). */
+  REDIS_URL: string;
   JWT_SECRET: string;
   JWT_SECRET_PREVIOUS?: string;
   JWT_ISSUER: string;
   ACCESS_TOKEN_TTL: string;
   REFRESH_TOKEN_TTL: string;
-  /** 32-byte hex key sealing TOTP secrets (AES-256-GCM); required in production. */
+  /** 32-byte hex key sealing identity data such as people.cccd (AES-256-GCM); required in production. */
   APP_ENCRYPTION_KEY?: string;
   MAX_LOGIN_ATTEMPTS: number;
   LOGIN_LOCKOUT_DURATION: string;
   RATE_LIMIT_TTL_SECONDS: number;
   RATE_LIMIT_MAX_REQUESTS: number;
-  /** Strict per-IP window for the /auth surface only (login, register, tokens, MFA). */
+  /** Strict per-IP window for the /auth surface only (login, register, tokens). */
   AUTH_IP_LIMIT_MAX: number;
   AUTH_IP_LIMIT_TTL_SECONDS: number;
   /** Parsed from a comma-separated env value into an origin allowlist. */
@@ -77,6 +79,12 @@ export const envSchema = Joi.object({
     .allow('')
     .optional(),
   DATABASE_URL: Joi.string().uri().required(),
+  // Stricter than .uri(), which accepts "localhost:6379" as a URI (scheme "localhost").
+  // The message is custom because Joi's default echoes the value, which may hold credentials.
+  REDIS_URL: Joi.string()
+    .pattern(/^rediss?:\/\/\S+$/i)
+    .messages({ 'string.pattern.base': '"{#label}" must start with redis:// or rediss://' })
+    .required(),
   TRUST_PROXY_HOPS: Joi.number().integer().min(0).max(5).default(1),
   JWT_SECRET: Joi.string().min(32).max(256).required(),
   JWT_SECRET_PREVIOUS: Joi.string().min(32).max(256).allow('').optional(),

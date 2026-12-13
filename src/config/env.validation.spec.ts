@@ -2,6 +2,7 @@ import { validateEnv } from './env.validation';
 
 const valid: Record<string, unknown> = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db?schema=public',
+  REDIS_URL: 'redis://localhost:6379',
   JWT_SECRET: '0123456789abcdef0123456789abcdef',
   // PAYMENTS_GATEWAY defaults to simulated, which requires the webhook secret.
   PAYMENTS_WEBHOOK_SECRET: 'e2e-payments-webhook-secret-0123456789',
@@ -25,6 +26,24 @@ describe('validateEnv', () => {
   it('rejects missing required variables', () => {
     expect(() => validateEnv({})).toThrow(/DATABASE_URL/);
     expect(() => validateEnv({ DATABASE_URL: valid.DATABASE_URL })).toThrow(/JWT_SECRET/);
+    expect(() =>
+      validateEnv({ DATABASE_URL: valid.DATABASE_URL, JWT_SECRET: valid.JWT_SECRET }),
+    ).toThrow(/REDIS_URL/);
+  });
+
+  it('accepts plain and credentialed Redis URLs but rejects a malformed REDIS_URL', () => {
+    expect(validateEnv(valid).REDIS_URL).toBe('redis://localhost:6379');
+    expect(
+      validateEnv({ ...valid, REDIS_URL: 'rediss://default:pw@redis.internal:6380' }).REDIS_URL,
+    ).toBe('rediss://default:pw@redis.internal:6380');
+    expect(() => validateEnv({ ...valid, REDIS_URL: 'localhost:6379' })).toThrow(/REDIS_URL/);
+    expect(() => validateEnv({ ...valid, REDIS_URL: '' })).toThrow(/REDIS_URL/);
+
+    // A rejected value may carry credentials, so the message must name it, not echo it.
+    const credentialed = (): unknown =>
+      validateEnv({ ...valid, REDIS_URL: 'https://:s3cret-p@ss@redis.internal' });
+    expect(credentialed).toThrow(/REDIS_URL/);
+    expect(credentialed).not.toThrow('s3cret-p@ss');
   });
 
   it('rejects weak JWT secrets', () => {

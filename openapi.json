@@ -388,54 +388,20 @@
                       "example": "OK"
                     },
                     "data": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "title": "MFA required",
-                          "required": [
-                            "mfaRequired",
-                            "mfaToken",
-                            "user"
-                          ],
-                          "properties": {
-                            "mfaRequired": {
-                              "type": "boolean",
-                              "description": "A second factor is required before tokens are issued.",
-                              "example": true
-                            },
-                            "mfaToken": {
-                              "type": "string",
-                              "description": "Short-lived token; send it with POST /auth/mfa/login-verify.",
-                              "example": "eyJhbGciOiJIUzI1NiIs..."
-                            },
-                            "user": {
-                              "$ref": "#/components/schemas/PublicUserResponse"
-                            }
-                          }
+                      "type": "object",
+                      "title": "Session issued",
+                      "required": [
+                        "tokens",
+                        "user"
+                      ],
+                      "properties": {
+                        "tokens": {
+                          "$ref": "#/components/schemas/SessionTokensResponse"
                         },
-                        {
-                          "type": "object",
-                          "title": "Session issued",
-                          "required": [
-                            "mfaRequired",
-                            "tokens",
-                            "user"
-                          ],
-                          "properties": {
-                            "mfaRequired": {
-                              "type": "boolean",
-                              "description": "No second factor required.",
-                              "example": false
-                            },
-                            "tokens": {
-                              "$ref": "#/components/schemas/SessionTokensResponse"
-                            },
-                            "user": {
-                              "$ref": "#/components/schemas/PublicUserResponse"
-                            }
-                          }
+                        "user": {
+                          "$ref": "#/components/schemas/PublicUserResponse"
                         }
-                      ]
+                      }
                     }
                   }
                 }
@@ -476,8 +442,8 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Log in (password, optional MFA)",
-        "description": "Verifies credentials and issues a session (access + refresh token). When TOTP MFA is enrolled the response instead carries a short-lived mfaToken — complete login via POST /auth/mfa/login-verify. Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.",
+        "summary": "Log in (password)",
+        "description": "Verifies credentials and issues a session (access + refresh token). Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.",
         "security": []
       }
     },
@@ -1301,7 +1267,7 @@
           "Auth"
         ],
         "summary": "Current account",
-        "description": "The authenticated account’s id, email, role, verification and MFA status — the \"who am I\" call for session bootstrap.",
+        "description": "The authenticated account’s id, email, role and verification status — the \"who am I\" call for session bootstrap.",
         "security": [
           {
             "bearer": []
@@ -1511,7 +1477,7 @@
           "Auth"
         ],
         "summary": "Own security audit log",
-        "description": "Paginated security events of the calling account (logins, password changes, MFA, token reuse, ...), newest first — the \"recent activity\" screen.",
+        "description": "Paginated security events of the calling account (logins, password changes, token reuse, ...), newest first — the \"recent activity\" screen.",
         "security": [
           {
             "bearer": []
@@ -1614,7 +1580,7 @@
           "Auth"
         ],
         "summary": "Change own password",
-        "description": "Re-authenticates with the current password (plus TOTP code when MFA is on), applies the password policy, revokes all sessions and bumps the token version.",
+        "description": "Re-authenticates with the current password, applies the password policy, revokes all sessions and bumps the token version.",
         "security": [
           {
             "bearer": []
@@ -1935,609 +1901,7 @@
           "Auth"
         ],
         "summary": "Deactivate own account",
-        "description": "Re-authenticates (password + TOTP when enrolled), soft-deletes the account, revokes all sessions and blocks future logins. Financial history is retained (soft deletion).",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/login-verify": {
-      "post": {
-        "operationId": "AuthController_mfaLoginVerify",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MfaLoginVerifyDto"
-              },
-              "example": {
-                "mfaToken": "EXAMPLE_MFA_TOKEN_NOT_A_SECRET",
-                "code": "492031"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "mfaRequired",
-                        "tokens",
-                        "user"
-                      ],
-                      "properties": {
-                        "mfaRequired": {
-                          "type": "boolean",
-                          "description": "Constant false: tokens are issued in the same response.",
-                          "example": false
-                        },
-                        "tokens": {
-                          "$ref": "#/components/schemas/SessionTokensResponse"
-                        },
-                        "user": {
-                          "$ref": "#/components/schemas/PublicUserResponse"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Per-IP rate limit exceeded (global throttle or the stricter auth window).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Complete MFA login",
-        "description": "Exchanges the mfaToken from POST /auth/login (mfaRequired=true) plus a TOTP code (or an 8-char recovery code) for a full session. Failure budget: 5 wrong codes per 5 minutes lock the second factor out temporarily.",
-        "security": []
-      }
-    },
-    "/api/v1/auth/mfa/methods": {
-      "get": {
-        "operationId": "AuthController_mfaMethods",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "type",
-                          "enabled"
-                        ],
-                        "properties": {
-                          "type": {
-                            "type": "string",
-                            "description": "MFA method identifier.",
-                            "example": "totp"
-                          },
-                          "enabled": {
-                            "type": "boolean",
-                            "description": "Whether the method is enrolled.",
-                            "example": false
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "List enrolled MFA methods",
-        "description": "Which second factors are enrolled on the account (currently only TOTP). Used to render account-security UI.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/totp/enable": {
-      "post": {
-        "operationId": "AuthController_totpEnable",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "otpauthUrl",
-                        "qrDataUrl"
-                      ],
-                      "properties": {
-                        "otpauthUrl": {
-                          "type": "string",
-                          "description": "otpauth:// URL to encode.",
-                          "example": "otpauth://totp/VovinamApiNode:thao.vovan%40example.com?secret=..."
-                        },
-                        "qrDataUrl": {
-                          "type": "string",
-                          "description": "PNG data URL of the QR code to scan.",
-                          "example": "data:image/png;base64,..."
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Start TOTP enrollment",
-        "description": "Generates a TOTP secret (stored sealed) and returns the otpauth URL plus a QR data URL for the authenticator app. Enrollment is only ACTIVE after POST /auth/mfa/totp/verify succeeds; until then login does not require MFA.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/totp/verify": {
-      "post": {
-        "operationId": "AuthController_totpVerify",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TotpCodeDto"
-              },
-              "example": {
-                "code": "492031"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "recoveryCodes"
-                      ],
-                      "properties": {
-                        "recoveryCodes": {
-                          "type": "array",
-                          "description": "Single-use 8-character recovery codes; only hashes are stored.",
-                          "items": {
-                            "type": "string",
-                            "example": "K7M2PQ4X"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Confirm TOTP enrollment",
-        "description": "Confirms the pending enrollment with the first valid code. On success returns the ONE-TIME recovery codes (shown exactly once, store them) and MFA becomes mandatory for this account’s logins.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/totp/validate": {
-      "post": {
-        "operationId": "AuthController_totpValidate",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TotpCodeDto"
-              },
-              "example": {
-                "code": "492031"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "valid"
-                      ],
-                      "properties": {
-                        "valid": {
-                          "type": "boolean",
-                          "description": "Constant true; failures answer 401.",
-                          "example": true
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Validate a TOTP code",
-        "description": "Inline second-factor confirmation for sensitive screens (step-up). Shares the failure budget with all other TOTP surfaces (5 fails / 5 minutes).",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/totp/disable": {
-      "post": {
-        "operationId": "AuthController_totpDisable",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TotpDisableDto"
-              },
-              "example": {
-                "code": "492031",
-                "password": "VoSinh2026!z"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "disabled"
-                      ],
-                      "properties": {
-                        "disabled": {
-                          "type": "boolean",
-                          "description": "Constant true.",
-                          "example": true
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Disable TOTP MFA",
-        "description": "Re-authenticates with password + current TOTP code, removes the enrollment and revokes all sessions.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/mfa/totp/recovery-codes": {
-      "get": {
-        "operationId": "AuthController_recoveryCodes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "remaining"
-                      ],
-                      "properties": {
-                        "remaining": {
-                          "type": "integer",
-                          "description": "Unused recovery codes left.",
-                          "example": 7
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Recovery codes remaining",
-        "description": "How many single-use recovery codes are still unused — the \"codes left\" indicator.",
+        "description": "Re-authenticates with the current password, soft-deletes the account, revokes all sessions and blocks future logins. Financial history is retained (soft deletion).",
         "security": [
           {
             "bearer": []
@@ -2672,7 +2036,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2764,7 +2128,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2875,7 +2239,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2986,7 +2350,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3139,7 +2503,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3316,7 +2680,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3414,7 +2778,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3663,7 +3027,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3831,7 +3195,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3990,7 +3354,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4110,7 +3474,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4258,7 +3622,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4406,7 +3770,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4527,7 +3891,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4620,7 +3984,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4730,7 +4094,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4841,7 +4205,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4987,7 +4351,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5224,7 +4588,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5345,7 +4709,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5472,7 +4836,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5550,7 +4914,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5650,7 +5014,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5820,7 +5184,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5913,7 +5277,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6119,7 +5483,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6224,7 +5588,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6331,7 +5695,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6530,7 +5894,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6853,7 +6217,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7048,7 +6412,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7187,7 +6551,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7302,7 +6666,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7404,7 +6768,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7565,7 +6929,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7662,7 +7026,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7765,7 +7129,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7898,7 +7262,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8010,7 +7374,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8524,7 +7888,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8699,7 +8063,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8831,7 +8195,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8970,7 +8334,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9224,7 +8588,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9458,7 +8822,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9662,7 +9026,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10090,7 +9454,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10201,7 +9565,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10302,7 +9666,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10399,7 +9763,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10896,7 +10260,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11006,7 +10370,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11111,7 +10475,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11215,7 +10579,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11393,7 +10757,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11494,7 +10858,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11601,7 +10965,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11724,7 +11088,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11827,7 +11191,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11993,7 +11357,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12093,7 +11457,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12214,7 +11578,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12329,7 +11693,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12590,7 +11954,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12701,7 +12065,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).",
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12743,7 +12107,7 @@
   "tags": [
     {
       "name": "Auth",
-      "description": "Registration, login, MFA, sessions and account lifecycle."
+      "description": "Registration, login, sessions and account lifecycle."
     },
     {
       "name": "AdminUsers",
@@ -12894,7 +12258,7 @@
         "properties": {
           "refreshToken": {
             "type": "string",
-            "description": "The refresh token returned by login / mfa login-verify / refresh-token. Rotated on every use.",
+            "description": "The refresh token returned by login / refresh-token. Rotated on every use.",
             "example": "b3JkZXItc2VjcmV0LXJlZnJlc2gtdG9rZW4tdmFsdWU"
           }
         },
@@ -12959,11 +12323,6 @@
             "type": "string",
             "description": "Replacement password (policy-validated). Revokes all other sessions.",
             "example": "VoSinh2026!z"
-          },
-          "code": {
-            "type": "string",
-            "description": "Current TOTP code; required when MFA is enabled on the account.",
-            "example": "123456"
           }
         },
         "required": [
@@ -13010,65 +12369,9 @@
             "type": "string",
             "description": "Current password (re-authentication for a sensitive operation).",
             "example": "VoSinh2026!x"
-          },
-          "code": {
-            "type": "string",
-            "description": "Current TOTP code; required when MFA is enabled on the account.",
-            "example": "123456"
           }
         },
         "required": [
-          "password"
-        ]
-      },
-      "MfaLoginVerifyDto": {
-        "type": "object",
-        "properties": {
-          "mfaToken": {
-            "type": "string",
-            "description": "Short-lived mfaToken returned by POST /auth/login when mfaRequired is true.",
-            "example": "EXAMPLE_MFA_TOKEN_NOT_A_SECRET"
-          },
-          "code": {
-            "type": "string",
-            "description": "6-digit TOTP code or 8-character recovery code.",
-            "example": "492031"
-          }
-        },
-        "required": [
-          "mfaToken",
-          "code"
-        ]
-      },
-      "TotpCodeDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "6-digit TOTP code from the authenticator app (or an 8-character recovery code where accepted).",
-            "example": "492031"
-          }
-        },
-        "required": [
-          "code"
-        ]
-      },
-      "TotpDisableDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "Current TOTP code from the authenticator app.",
-            "example": "492031"
-          },
-          "password": {
-            "type": "string",
-            "description": "Account password (re-authentication).",
-            "example": "VoSinh2026!x"
-          }
-        },
-        "required": [
-          "code",
           "password"
         ]
       },
@@ -15591,7 +14894,7 @@
             "type": "string",
             "nullable": true,
             "description": "Truncated detail string (≤500 chars).",
-            "example": "mfa"
+            "example": "unverified"
           },
           "createdAt": {
             "type": "string",
@@ -15653,7 +14956,6 @@
           "email",
           "role",
           "emailVerified",
-          "mfaEnabled",
           "createdAt"
         ],
         "properties": {
@@ -15682,11 +14984,6 @@
             "type": "boolean",
             "description": "Whether the email is verified.",
             "example": true
-          },
-          "mfaEnabled": {
-            "type": "boolean",
-            "description": "Whether TOTP MFA is enabled.",
-            "example": false
           },
           "createdAt": {
             "type": "string",

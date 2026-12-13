@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import otplib from 'otplib';
 import {
   BASE_URL,
   RUN_ID,
@@ -25,15 +24,6 @@ import {
 // =====================================================================
 const adminEmail = process.env.LIVE_UAT_ADMIN_EMAIL || 'uat-admin@example.com';
 const adminPassword = process.env.LIVE_UAT_ADMIN_PASSWORD;
-let totpSecret = process.env.LIVE_UAT_ADMIN_TOTP_SECRET;
-
-if (!totpSecret && fs.existsSync('test/uat/uat-admin-totp-secret.txt')) {
-  try {
-    totpSecret = fs.readFileSync('test/uat/uat-admin-totp-secret.txt', 'utf8').trim();
-  } catch {
-    // ignore read error
-  }
-}
 
 let runStatus = 'INITIALIZING';
 let cleanupStatus = 'NOT_RUN';
@@ -76,48 +66,23 @@ async function getBootstrapAdminToken() {
     throw new Error(`Bootstrap admin login failed with status ${loginRes.status}`);
   }
 
-  if (loginRes.json?.data?.mfaRequired === false) {
-    recordTest(1, 'Admin bootstrap authentication', 200, loginRes.status, 'PASS', 'Admin token acquired');
-    return loginRes.json.data.tokens.accessToken;
-  }
-
-  if (!totpSecret) {
-    console.error('\n[SAFETY GATE BLOCKED] MFA is required for admin but LIVE_UAT_ADMIN_TOTP_SECRET is missing');
-    recordTest(
-      1,
-      'Admin MFA verification',
-      'TOTP code generated',
-      'MISSING_SECRET',
-      'BLOCKED',
-      'MFA required by live server but TOTP secret is not provided',
-      'AuthController_mfaLoginVerify',
-      false,
-    );
-    throw new Error('BLOCKED: LIVE_UAT_ADMIN_TOTP_SECRET is missing');
-  }
-
-  const code = otplib.authenticator.generate(totpSecret);
-  const mfaRes = await request('POST', '/api/v1/auth/mfa/login-verify', {
-    body: { mfaToken: loginRes.json?.data?.mfaToken, code },
-  });
-
-  const mfaOk = mfaRes.status === 200 && !!mfaRes.json?.data?.tokens?.accessToken;
+  // D1: TOTP MFA is gone, so a successful login always issues the tokens directly.
+  // A deployment that still demands a second factor is not the version under test.
+  const token = loginRes.json?.data?.tokens?.accessToken;
+  const directLogin = loginRes.status === 200 && typeof token === 'string' && token.length > 0;
   recordTest(
     1,
-    'Admin MFA login verify',
+    'Admin bootstrap authentication',
     200,
-    mfaRes.status,
-    mfaOk ? 'PASS' : 'FAIL',
-    mfaOk ? 'MFA satisfied for admin bootstrap' : 'MFA verification failed',
-    'AuthController_mfaLoginVerify',
-    true,
+    loginRes.status,
+    directLogin ? 'PASS' : 'FAIL',
+    directLogin ? 'Admin token acquired (no second-factor leg)' : 'Login issued no tokens directly',
   );
-
-  if (!mfaOk) {
-    throw new Error(`Admin MFA verification failed with HTTP ${mfaRes.status}`);
+  if (!directLogin) {
+    throw new Error('Bootstrap admin login did not issue tokens directly');
   }
 
-  return mfaRes.json.data.tokens.accessToken;
+  return token;
 }
 
 // Tokens & IDs for synthetic graph

@@ -14,12 +14,6 @@ export interface AccessTokenClaims extends JwtPayload {
   pwdver: number;
 }
 
-export interface MfaPendingClaims extends JwtPayload {
-  sub: string;
-  type: 'mfa_pending';
-  jti: string;
-}
-
 export type ActionPurpose = 'VERIFY_EMAIL' | 'RESET_PASSWORD' | 'CHANGE_EMAIL';
 
 export interface ActionTokenClaims extends JwtPayload {
@@ -44,11 +38,9 @@ const HS256 = 'HS256';
 @Injectable()
 export class TokenService {
   private readonly accessTtlSeconds: number;
-  private readonly mfaPendingTtlSeconds: number;
 
   constructor(private readonly env: EnvService) {
     this.accessTtlSeconds = parseDurationSeconds(env.accessTokenTtl);
-    this.mfaPendingTtlSeconds = parseDurationSeconds('5m');
   }
 
   get accessTtlMs(): number {
@@ -78,16 +70,6 @@ export class TokenService {
     );
   }
 
-  signMfaPendingToken(userId: string): string {
-    return jwt.sign({ type: 'mfa_pending', jti: randomUUID() }, this.env.jwtSecret, {
-      algorithm: HS256,
-      keyid: CURRENT_KID,
-      subject: userId,
-      issuer: this.env.jwtIssuer,
-      expiresIn: this.mfaPendingTtlSeconds,
-    });
-  }
-
   /** Single-use flow tokens (verify-email 24h, reset-password 15m, change-email 24h). */
   signActionToken(
     userId: string,
@@ -108,7 +90,7 @@ export class TokenService {
     );
   }
 
-  verify(token: string, expectedType: 'access' | 'mfa_pending' | 'action'): JwtPayload {
+  verify(token: string, expectedType: 'access' | 'action'): JwtPayload {
     const decoded = jwt.decode(token, { complete: true });
     if (decoded === null) {
       throw new jwt.JsonWebTokenError('invalid token');
@@ -142,7 +124,7 @@ export class TokenService {
   }
 }
 
-/** SHA-256 helper shared by refresh/recovery hashing (plan 5.2: hashes at rest, never raw tokens). */
+/** SHA-256 helper shared by refresh-token hashing (plan 5.2: hashes at rest, never raw tokens). */
 export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }

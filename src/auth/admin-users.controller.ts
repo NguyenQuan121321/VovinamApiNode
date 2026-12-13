@@ -26,7 +26,7 @@ import {
 /**
  * Admin backoffice for user accounts (matrix rows 2/5/6: manage users and
  * instructor/master accounts) and the system-wide audit trail (row 30). The
- * ADMIN MFA gate in RolesGuard applies to all of these routes automatically.
+ * RolesGuard applies to all of these routes automatically.
  */
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller()

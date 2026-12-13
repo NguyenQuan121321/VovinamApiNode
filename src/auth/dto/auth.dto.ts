@@ -74,8 +74,7 @@ export class LoginDto {
 
 export class RefreshTokenDto {
   @ApiProperty({
-    description:
-      'The refresh token returned by login / mfa login-verify / refresh-token. Rotated on every use.',
+    description: 'The refresh token returned by login / refresh-token. Rotated on every use.',
     example: 'b3JkZXItc2VjcmV0LXJlZnJlc2gtdG9rZW4tdmFsdWU',
   })
   @IsString()

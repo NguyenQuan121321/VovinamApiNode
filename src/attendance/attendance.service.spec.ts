@@ -49,8 +49,8 @@ const record = {
 
 function makePrismaMock() {
   return {
-    attendanceSession: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
-    attendanceRecord: {
+    legacyAttendanceSession: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
+    legacyAttendanceRecord: {
       upsert: jest.fn(),
       findMany: jest.fn(),
       count: jest.fn(),
@@ -99,7 +99,7 @@ describe('AttendanceService', () => {
 
   describe('createSession', () => {
     it('creates a session for the owning instructor and audits it', async () => {
-      prisma.attendanceSession.create.mockResolvedValue(session);
+      prisma.legacyAttendanceSession.create.mockResolvedValue(session);
       await expect(
         service.createSession(instructor, { classId: 'class-1', sessionDate: '2026-09-06' }),
       ).resolves.toMatchObject({ id: 'sess-1', instructorId: 'inst-1' });
@@ -110,15 +110,18 @@ describe('AttendanceService', () => {
     });
 
     it('records the class instructor when an admin creates the session', async () => {
-      prisma.attendanceSession.create.mockResolvedValue({ ...session, instructorId: 'inst-1' });
+      prisma.legacyAttendanceSession.create.mockResolvedValue({
+        ...session,
+        instructorId: 'inst-1',
+      });
       await service.createSession(admin, { classId: 'class-1', sessionDate: '2026-09-06' });
-      expect(prisma.attendanceSession.create).toHaveBeenCalledWith(
+      expect(prisma.legacyAttendanceSession.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ instructorId: 'inst-1' }) }),
       );
     });
 
     it('maps the unique (class, date) violation to a 409', async () => {
-      prisma.attendanceSession.create.mockRejectedValue(
+      prisma.legacyAttendanceSession.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
           code: 'P2002',
           clientVersion: '6.12.0',
@@ -134,15 +137,18 @@ describe('AttendanceService', () => {
       await expect(
         service.createSession(instructor, { classId: 'class-1', sessionDate: '2026-09-06' }),
       ).rejects.toBeInstanceOf(ConflictException);
-      expect(prisma.attendanceSession.create).not.toHaveBeenCalled();
+      expect(prisma.legacyAttendanceSession.create).not.toHaveBeenCalled();
     });
   });
 
   describe('upsertRecords', () => {
     it('upserts every record with the caller as recorder', async () => {
-      prisma.attendanceSession.findUnique.mockResolvedValue(session);
+      prisma.legacyAttendanceSession.findUnique.mockResolvedValue(session);
       prisma.enrollment.findMany.mockResolvedValue([{ studentId: 'sp-1' }]);
-      prisma.attendanceRecord.upsert.mockResolvedValue({ ...record, student: { fullName: 'A B' } });
+      prisma.legacyAttendanceRecord.upsert.mockResolvedValue({
+        ...record,
+        student: { fullName: 'A B' },
+      });
       const result = await service.upsertRecords(instructor, 'sess-1', {
         records: [{ studentId: 'sp-1', status: 'PRESENT' }],
       });
@@ -153,7 +159,7 @@ describe('AttendanceService', () => {
     });
 
     it('rejects duplicates and non-enrolled students (all-or-nothing)', async () => {
-      prisma.attendanceSession.findUnique.mockResolvedValue(session);
+      prisma.legacyAttendanceSession.findUnique.mockResolvedValue(session);
       await expect(
         service.upsertRecords(instructor, 'sess-1', {
           records: [
@@ -172,7 +178,7 @@ describe('AttendanceService', () => {
     });
 
     it('hides sessions of foreign classes behind a uniform 404 (S-04)', async () => {
-      prisma.attendanceSession.findUnique.mockResolvedValue({
+      prisma.legacyAttendanceSession.findUnique.mockResolvedValue({
         ...session,
         class: { instructorId: 'other-inst' },
       });
@@ -184,14 +190,14 @@ describe('AttendanceService', () => {
       await expect(service.listRecords(instructor, 'sess-1')).rejects.toBeInstanceOf(
         NotFoundException,
       );
-      prisma.attendanceSession.findUnique.mockResolvedValue(null);
+      prisma.legacyAttendanceSession.findUnique.mockResolvedValue(null);
       await expect(service.listRecords(admin, 'missing')).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 
   describe('history and summary', () => {
     it('scopes history through the ownership guard and includes class context', async () => {
-      prisma.attendanceRecord.findMany.mockResolvedValue([
+      prisma.legacyAttendanceRecord.findMany.mockResolvedValue([
         {
           ...record,
           studentId: 'sp-1',
@@ -203,7 +209,7 @@ describe('AttendanceService', () => {
           },
         },
       ]);
-      prisma.attendanceRecord.count.mockResolvedValue(1);
+      prisma.legacyAttendanceRecord.count.mockResolvedValue(1);
       const result = await service.history(admin, 'sp-1', { page: 1, limit: 20 });
       expect(ownership.assertCanAccess).toHaveBeenCalledWith(admin, 'sp-1');
       expect(result).toMatchObject({ total: 1, page: 1, limit: 20 });
@@ -211,7 +217,7 @@ describe('AttendanceService', () => {
     });
 
     it('summarizes monthly counts per status', async () => {
-      prisma.attendanceRecord.findMany.mockResolvedValue([
+      prisma.legacyAttendanceRecord.findMany.mockResolvedValue([
         { status: 'PRESENT' },
         { status: 'PRESENT' },
         { status: 'LATE' },
@@ -229,7 +235,7 @@ describe('AttendanceService', () => {
         EXCUSED: 1,
         total: 5,
       });
-      const where = prisma.attendanceRecord.findMany.mock.calls[0][0].where;
+      const where = prisma.legacyAttendanceRecord.findMany.mock.calls[0][0].where;
       expect(where.session.sessionDate).toEqual({
         gte: new Date(Date.UTC(2026, 8, 1)),
         lt: new Date(Date.UTC(2026, 9, 1)),
@@ -240,11 +246,11 @@ describe('AttendanceService', () => {
   describe('monthlyReport (matrix row 26)', () => {
     it('aggregates per-class status totals for the admin; instructors see own classes', async () => {
       prisma.class.findMany.mockResolvedValue([{ id: 'c-1', name: 'Co ban', status: 'ACTIVE' }]);
-      prisma.attendanceSession.findMany.mockResolvedValue([
+      prisma.legacyAttendanceSession.findMany.mockResolvedValue([
         { id: 's-1', classId: 'c-1' },
         { id: 's-2', classId: 'c-1' },
       ]);
-      prisma.attendanceRecord.groupBy.mockResolvedValue([
+      prisma.legacyAttendanceRecord.groupBy.mockResolvedValue([
         { status: 'PRESENT', attendanceSessionId: 's-1', _count: { _all: 3 } },
         { status: 'ABSENT', attendanceSessionId: 's-2', _count: { _all: 1 } },
       ]);
@@ -266,8 +272,8 @@ describe('AttendanceService', () => {
   describe('monthlyReport branch coverage', () => {
     it('counts LATE and EXCUSED into the rate and returns null for unmarked sessions', async () => {
       prisma.class.findMany.mockResolvedValue([{ id: 'c-1', name: 'Co ban', status: 'ACTIVE' }]);
-      prisma.attendanceSession.findMany.mockResolvedValue([{ id: 's-1', classId: 'c-1' }]);
-      prisma.attendanceRecord.groupBy.mockResolvedValue([
+      prisma.legacyAttendanceSession.findMany.mockResolvedValue([{ id: 's-1', classId: 'c-1' }]);
+      prisma.legacyAttendanceRecord.groupBy.mockResolvedValue([
         { status: 'PRESENT', attendanceSessionId: 's-1', _count: { _all: 1 } },
         { status: 'LATE', attendanceSessionId: 's-1', _count: { _all: 1 } },
         { status: 'EXCUSED', attendanceSessionId: 's-1', _count: { _all: 2 } },
@@ -276,7 +282,7 @@ describe('AttendanceService', () => {
       // present+late over marked: 2/4 = 50%.
       expect(rows[0]).toMatchObject({ LATE: 1, EXCUSED: 2, attendanceRate: 50 });
 
-      prisma.attendanceRecord.groupBy.mockResolvedValue([]);
+      prisma.legacyAttendanceRecord.groupBy.mockResolvedValue([]);
       const empty = (await service.monthlyReport(admin, 9, 2026)) as Array<Record<string, unknown>>;
       expect(empty[0]).toMatchObject({ markedRecords: 0, attendanceRate: null });
     });

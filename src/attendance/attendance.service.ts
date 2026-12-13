@@ -54,7 +54,7 @@ export class AttendanceService {
     // An admin creating the session records the class's own instructor as the teacher.
     const instructorId = caller.role === 'INSTRUCTOR' ? caller.id : cls.instructorId;
     try {
-      const session = await this.prisma.attendanceSession.create({
+      const session = await this.prisma.legacyAttendanceSession.create({
         data: { classId: dto.classId, sessionDate, instructorId, topic: dto.topic },
       });
       this.audit.record({
@@ -93,7 +93,7 @@ export class AttendanceService {
     }
     const records = await this.prisma.$transaction(
       dto.records.map((record) =>
-        this.prisma.attendanceRecord.upsert({
+        this.prisma.legacyAttendanceRecord.upsert({
           where: {
             attendanceSessionId_studentId: {
               attendanceSessionId: sessionId,
@@ -124,7 +124,7 @@ export class AttendanceService {
     sessionId: string,
   ): Promise<{ items: Array<Record<string, unknown>>; total: number }> {
     await this.assertSessionAccessible(caller, sessionId);
-    const records = await this.prisma.attendanceRecord.findMany({
+    const records = await this.prisma.legacyAttendanceRecord.findMany({
       where: { attendanceSessionId: sessionId },
       include: { student: true },
       orderBy: { createdAt: 'asc' },
@@ -151,19 +151,19 @@ export class AttendanceService {
       ...(query.from === undefined ? {} : { gte: new Date(query.from) }),
       ...(query.to === undefined ? {} : { lte: new Date(query.to) }),
     };
-    const where: Prisma.AttendanceRecordWhereInput = {
+    const where: Prisma.LegacyAttendanceRecordWhereInput = {
       studentId,
       ...(query.from === undefined && query.to === undefined ? {} : { session: { sessionDate } }),
     };
     const [records, total] = await this.prisma.$transaction([
-      this.prisma.attendanceRecord.findMany({
+      this.prisma.legacyAttendanceRecord.findMany({
         where,
         include: { session: { include: { class: { select: { name: true } } } } },
         orderBy: { session: { sessionDate: 'desc' } },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.attendanceRecord.count({ where }),
+      this.prisma.legacyAttendanceRecord.count({ where }),
     ]);
     return {
       items: records.map((record) => ({
@@ -187,7 +187,7 @@ export class AttendanceService {
   ): Promise<Record<string, unknown>> {
     await this.ownership.assertCanAccess(caller, query.studentId);
     const { start, end } = monthRange(query.month);
-    const records = await this.prisma.attendanceRecord.findMany({
+    const records = await this.prisma.legacyAttendanceRecord.findMany({
       where: {
         studentId: query.studentId,
         session: { sessionDate: { gte: start, lt: end } },
@@ -208,7 +208,7 @@ export class AttendanceService {
 
   /** ADMIN sees every session; an INSTRUCTOR only sessions of classes they teach (404 otherwise). */
   private async assertSessionAccessible(caller: AuthenticatedUser, sessionId: string) {
-    const session = await this.prisma.attendanceSession.findUnique({
+    const session = await this.prisma.legacyAttendanceSession.findUnique({
       where: { id: sessionId },
       include: { class: { select: { instructorId: true } } },
     });
@@ -275,14 +275,14 @@ export class AttendanceService {
       select: { id: true, name: true, status: true },
     });
     if (classes.length === 0) return [];
-    const sessions = await this.prisma.attendanceSession.findMany({
+    const sessions = await this.prisma.legacyAttendanceSession.findMany({
       where: {
         classId: { in: classes.map((c) => c.id) },
         sessionDate: { gte: rangeStart, lt: rangeEnd },
       },
       select: { id: true, classId: true },
     });
-    const records = await this.prisma.attendanceRecord.groupBy({
+    const records = await this.prisma.legacyAttendanceRecord.groupBy({
       by: ['status', 'attendanceSessionId'],
       where: { attendanceSessionId: { in: sessions.map((s) => s.id) } },
       _count: { _all: true },

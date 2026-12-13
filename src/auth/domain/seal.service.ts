@@ -3,7 +3,8 @@ import { Injectable } from '@nestjs/common';
 import { EnvService } from '../../config/env.service';
 
 /**
- * AES-256-GCM sealing for TOTP secrets at rest (plan 4.1). Output layout:
+ * AES-256-GCM sealing for sensitive material at rest (plan 4.1; v20: national ID
+ * numbers on people — D1 keeps this infra when TOTP MFA was dropped). Output layout:
  * [12-byte IV][ciphertext][16-byte auth tag] as a single buffer.
  */
 @Injectable()
@@ -13,7 +14,7 @@ export class SealService {
   constructor(env: EnvService) {
     const hex = env.appEncryptionKey;
     if (hex === undefined || hex.length !== 64) {
-      throw new Error('APP_ENCRYPTION_KEY must be 64 hex chars when TOTP sealing is used');
+      throw new Error('APP_ENCRYPTION_KEY must be 64 hex chars when sealing is used');
     }
     this.key = Buffer.from(hex, 'hex');
   }

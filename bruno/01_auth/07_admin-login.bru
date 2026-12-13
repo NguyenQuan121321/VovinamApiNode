@@ -1,5 +1,5 @@
 meta {
-  name: admin login (no MFA enrolled yet)
+  name: admin login
   type: http
   seq: 7
 }
@@ -27,6 +27,6 @@ script:post-response {
 
 tests {
   test("status 200", function() { expect(res.status).to.equal(200); });
-  test("no MFA required on first login", function() { expect(res.body.data.mfaRequired).to.equal(false); });
+  test("no second-factor leg (D1: TOTP MFA removed)", function() { expect(res.body.data).not.to.have.property("mfaRequired"); });
   test("access token issued", function() { expect(res.body.data.tokens.accessToken).to.be.a("string"); });
 }

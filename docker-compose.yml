@@ -15,5 +15,16 @@ services:
       timeout: 3s
       retries: 10
 
+  # The API refuses to start while Redis cannot be pinged (fail-fast REDIS_URL, D1).
+  redis:
+    image: redis:8-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   pgdata:

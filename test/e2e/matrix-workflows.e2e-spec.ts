@@ -3,7 +3,6 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
-import { enrollTotp } from './helpers/mfa';
 
 /**
  * Matrix workflows (rows 11/12/14/23/26/27/28): leave requests with approval,
@@ -83,7 +82,6 @@ describe('Matrix workflows (e2e)', () => {
       });
     }
     adminToken = await login(users.admin);
-    await enrollTotp(app, adminToken);
     studentToken = await login(users.student);
     instructorToken = await login(users.instructor);
     parentToken = await login(users.parent);

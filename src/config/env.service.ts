@@ -31,6 +31,10 @@ export class EnvService {
     return this.get('DATABASE_URL');
   }
 
+  get redisUrl(): string {
+    return this.get('REDIS_URL');
+  }
+
   get jwtSecret(): string {
     return this.get('JWT_SECRET');
   }

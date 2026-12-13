@@ -10,8 +10,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { createMailSender } from './mail/mail.factory';
 import { MAIL_PORT } from './mail/mail.port';
-import { SealService } from './mfa/seal.service';
-import { TotpService } from './mfa/totp.service';
+import { SealService } from './domain/seal.service';
 import { UsedTokenPurgeJob } from './used-token.purge';
 import { EnvService } from '../config/env.service';
 import { APP_LOGGER } from '../logging/pino-logger.factory';
@@ -25,7 +24,6 @@ import { APP_LOGGER } from '../logging/pino-logger.factory';
     RefreshTokenService,
     AuditService,
     SealService,
-    TotpService,
     UsedTokenPurgeJob,
     JwtAuthGuard,
     RolesGuard,

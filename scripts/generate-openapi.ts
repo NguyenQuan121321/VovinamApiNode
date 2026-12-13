@@ -1,6 +1,7 @@
 process.env.SWAGGER_ENABLED = 'true';
 process.env.NODE_ENV ??= 'local';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/unused?schema=public';
+process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
 process.env.JWT_SECRET ??= 'ci-jwt-secret-0123456789abcdef0123456789abcdef';
 process.env.APP_ENCRYPTION_KEY ??=
   'abababababababababababababababababababababababababababababababab';
@@ -14,9 +15,11 @@ import { createApp, buildOpenApiDocumentConfig } from '../src/bootstrap';
 import { enrichOpenApiDocument } from '../src/openapi/enrich-openapi';
 
 /**
- * Generates the committed OpenAPI contract (openapi.json) without opening a
- * database connection: module compilation is enough to build the document, so
- * DATABASE_URL only has to pass validation, never to answer.
+ * Generates the committed OpenAPI contract (openapi.json) without opening any
+ * connection: module compilation is enough to build the document, so DATABASE_URL
+ * and REDIS_URL only have to pass validation, never to answer. Lifecycle hooks
+ * do not run here — NestFactory.create() never calls app.init() — so Prisma is
+ * never asked to connect and the fail-fast Redis ping never fires.
  *
  * CI regenerates this file and fails when it is stale, then runs the same
  * Spectral rules as local contract validation.

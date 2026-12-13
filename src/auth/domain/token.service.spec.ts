@@ -36,9 +36,9 @@ describe('TokenService', () => {
     expect(typeof claims.jti).toBe('string');
   });
 
-  it('rejects an mfa_pending token where an access token is required', () => {
+  it('rejects an action token where an access token is required', () => {
     const service = makeService(false);
-    const token = service.signMfaPendingToken('u-1');
+    const token = service.signActionToken('u-1', 'VERIFY_EMAIL', 600);
     expect(() => service.verify(token, 'access')).toThrow(/unexpected token type/);
   });
 

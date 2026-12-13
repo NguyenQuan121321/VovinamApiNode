@@ -29,12 +29,11 @@ import {
   ChangePasswordDto,
   SensitiveOperationDto,
 } from './dto/account.dto';
-import { MfaLoginVerifyDto, TotpCodeDto, TotpDisableDto } from './dto/mfa.dto';
 import { PageDto } from '../common/pagination.dto';
 import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import { AuthIpThrottleGuard } from './auth-ip-throttle.guard';
 
-// Strict per-IP abuse window on the whole auth surface (register/login/tokens/MFA);
+// Strict per-IP abuse window on the whole auth surface (register/login/tokens);
 // the global per-IP throttle still applies underneath (plan 4.1, S-10).
 @UseGuards(AuthIpThrottleGuard)
 @Controller('auth')
@@ -178,54 +177,5 @@ export class AuthController {
     @Req() req: Request,
   ) {
     return this.auth.deactivate(user.id, dto, user.jti, req.ip);
-  }
-
-  // ── MFA ─────────────────────────────────────────────────────────────────────
-
-  @Post('mfa/login-verify')
-  @HttpCode(200)
-  mfaLoginVerify(@Body() dto: MfaLoginVerifyDto, @Req() req: Request) {
-    return this.auth.mfaLoginVerify(dto, req.ip, req.headers['user-agent']);
-  }
-
-  @Get('mfa/methods')
-  @UseGuards(JwtAuthGuard)
-  mfaMethods(@CurrentUser() user: { id: string }) {
-    return this.auth.mfaMethods(user.id);
-  }
-
-  @Post('mfa/totp/enable')
-  @UseGuards(JwtAuthGuard)
-  totpEnable(@CurrentUser() user: { id: string }) {
-    return this.auth.totpEnable(user.id);
-  }
-
-  @Post('mfa/totp/verify')
-  @UseGuards(JwtAuthGuard)
-  totpVerify(@CurrentUser() user: { id: string }, @Body() dto: TotpCodeDto, @Req() req: Request) {
-    return this.auth.totpVerify(user.id, dto.code, req.ip);
-  }
-
-  @Post('mfa/totp/validate')
-  @UseGuards(JwtAuthGuard)
-  @HttpCode(200)
-  totpValidate(@CurrentUser() user: { id: string }, @Body() dto: TotpCodeDto) {
-    return this.auth.totpValidate(user.id, dto.code);
-  }
-
-  @Post('mfa/totp/disable')
-  @UseGuards(JwtAuthGuard)
-  totpDisable(
-    @CurrentUser() user: { id: string },
-    @Body() dto: TotpDisableDto,
-    @Req() req: Request,
-  ) {
-    return this.auth.totpDisable(user.id, dto, req.ip);
-  }
-
-  @Get('mfa/totp/recovery-codes')
-  @UseGuards(JwtAuthGuard)
-  recoveryCodes(@CurrentUser() user: { id: string }) {
-    return this.auth.recoveryCodesRemaining(user.id);
   }
 }

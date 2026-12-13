@@ -2,7 +2,6 @@ import type { INestApplication } from '@nestjs/common';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authenticator } from 'otplib';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
 import { AuditService } from '../../src/auth/audit/audit.service';
@@ -10,8 +9,8 @@ import { extractToken, readMailLog } from './helpers/mail-log';
 
 /**
  * Closes the e2e coverage gaps left by the lifecycle spec: resend-verification,
- * reset-password, logout-all, per-session revocation, audit log, MFA methods/
- * recovery-codes/disable, and account deletion via DELETE /auth/me.
+ * reset-password, logout-all, per-session revocation, audit log, the removal of
+ * the TOTP surface (D1), and account deletion via DELETE /auth/me.
  */
 describe('Auth endpoint coverage (e2e)', () => {
   let app: INestApplication;
@@ -138,50 +137,30 @@ describe('Auth endpoint coverage (e2e)', () => {
     accessToken = await login(user.email);
   });
 
-  it('mfa/methods, recovery-codes and totp/disable complete the MFA surface', async () => {
-    expect(
-      await get('/api/v1/auth/mfa/methods', accessToken)
-        .expect(200)
-        .then((r) => r.body.data),
-    ).toEqual([{ type: 'totp', enabled: false }]);
+  it('TOTP MFA is gone: no second-factor leg and the former endpoints answer 404 (D1)', async () => {
+    // D1 replaced TOTP with Redis CAPTCHA + lockout (V20-02). Until that lands the
+    // password lockout is the brute-force control, so a second-factor leg must not
+    // silently return and the removed endpoints must stay unrouted.
+    const res = await post('/api/v1/auth/login', { email: user.email, password }).expect(200);
+    expect(res.body.data).not.toHaveProperty('mfaRequired');
+    expect(res.body.data).not.toHaveProperty('mfaToken');
+    expect(res.body.data.tokens?.accessToken).toEqual(expect.any(String));
+    expect(res.body.data.user).not.toHaveProperty('mfaEnabled');
+    const me = await get('/api/v1/auth/me', accessToken).expect(200);
+    expect(me.body.data).not.toHaveProperty('mfaEnabled');
 
-    const enrollment = await post('/api/v1/auth/mfa/totp/enable', {}, accessToken).expect(201);
-    const secret = /secret=([^&]+)/.exec(enrollment.body.data.otpauthUrl)?.[1];
-    await post(
-      '/api/v1/auth/mfa/totp/verify',
-      { code: authenticator.generate(secret as string) },
-      accessToken,
-    ).expect(201);
-
-    expect(
-      await get('/api/v1/auth/mfa/totp/recovery-codes', accessToken)
-        .expect(200)
-        .then((r) => r.body.data),
-    ).toEqual({ remaining: 10 });
-
-    // Disable with the code of the NEXT time step: authenticator.generate would
-    // re-issue the same 6 digits used by /verify within this 30s window and trip
-    // the 120s replay guard. verifyCode accepts a +/-1 step window. The verifier
-    // is built exactly like TotpService.verifyCode builds its own (create resets
-    // plugin options, so the singleton options must be spread in).
-    const nextStepVerifier = authenticator.create({
-      ...authenticator.options,
-      window: 1,
-      epoch: Date.now() + 30_000,
-    });
-    const nextStepCode = nextStepVerifier.generate(secret as string);
-    await post(
-      '/api/v1/auth/mfa/totp/disable',
-      { code: nextStepCode, password },
-      accessToken,
-    ).expect(201);
-    // Disabling MFA revokes every session (sensitive operation) — re-login.
-    accessToken = await login(user.email);
-    expect(
-      await get('/api/v1/auth/mfa/methods', accessToken)
-        .expect(200)
-        .then((r) => r.body.data),
-    ).toEqual([{ type: 'totp', enabled: false }]);
+    for (const path of ['mfa/methods', 'mfa/totp/recovery-codes']) {
+      await get(`/api/v1/auth/${path}`, accessToken).expect(404);
+    }
+    for (const path of [
+      'mfa/login-verify',
+      'mfa/totp/enable',
+      'mfa/totp/verify',
+      'mfa/totp/validate',
+      'mfa/totp/disable',
+    ]) {
+      await post(`/api/v1/auth/${path}`, {}, accessToken).expect(404);
+    }
   });
 
   it('reset-password works through the mailed single-use token', async () => {
