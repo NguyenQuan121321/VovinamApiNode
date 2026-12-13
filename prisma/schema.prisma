@@ -318,6 +318,7 @@ model User {
   reviewedTuitionReliefs     TuitionRelief[]           @relation("TuitionReliefReviewer")
   systemSettingUpdates       SystemSetting[]           @relation("SystemSettingUpdater")
   resultsLockedBeltExams     BeltExam[]                @relation("BeltExamResultsLocker")
+  resultsUnlockedBeltExams   BeltExam[]                @relation("BeltExamResultsUnlocker")
   completedBeltExams         BeltExam[]                @relation("BeltExamCompleter")
 
   @@map("users")
@@ -793,6 +794,7 @@ model Class {
   tuitionReliefs     TuitionRelief[]           @relation("TuitionReliefClass")
   tuitionRates       TuitionRate[]
   trainingSchedules  TrainingSchedule[]
+  promotionProposals PromotionProposal[]       @relation("PromotionProposalClass")
 
   @@index([instructorId])
   @@index([clubId])
@@ -861,6 +863,10 @@ model TrainingSchedule {
   instructor   User          @relation("TrainingScheduleInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
   venueId      String        @map("venue_id") @db.Uuid
   venue        Venue         @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  /// Business date of the session (BA session_date). Stored, not derived from
+  /// startsAt: POST /schedules combines it with a time of day in Vietnamese time,
+  /// so an early session falls on the previous UTC date.
+  sessionDate  DateTime      @map("session_date") @db.Date
   startsAt     DateTime      @map("starts_at")
   endsAt       DateTime      @map("ends_at")
   status       ScheduleState @default(SCHEDULED)
@@ -1096,6 +1102,13 @@ model PromotionProposal {
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
 
+  /// v20 (BA promotion_proposals): the class whose active enrollment is checked
+  /// when the proposal is made or reviewed. NULL on rows written before V20-06.
+  classId  String?  @map("class_id") @db.Uuid
+  class    Class?   @relation("PromotionProposalClass", fields: [classId], references: [id], onDelete: Restrict)
+  /// v20 optimistic locking: reviews compare expectedVersion (UC-21 API contract).
+  version  Int      @default(1)
+
   examResults ExamResult[]
 
   @@index([studentId])
@@ -1146,6 +1159,11 @@ model BeltExam {
   resultsLockedBy     String?   @map("results_locked_by") @db.Uuid
   resultsLockedByUser User?     @relation("BeltExamResultsLocker", fields: [resultsLockedBy], references: [id])
   resultsUnlockReason String?   @map("results_unlock_reason") @db.VarChar(500)
+  /// v20: who reopened the locked results and when (UC-22.18 unlock-results),
+  /// the counterpart of the lock columns above.
+  resultsUnlockedAt     DateTime? @map("results_unlocked_at")
+  resultsUnlockedBy     String?   @map("results_unlocked_by") @db.Uuid
+  resultsUnlockedByUser User?     @relation("BeltExamResultsUnlocker", fields: [resultsUnlockedBy], references: [id])
   completedAt         DateTime? @map("completed_at")
   completedBy         String?   @map("completed_by") @db.Uuid
   completedByUser     User?     @relation("BeltExamCompleter", fields: [completedBy], references: [id])
