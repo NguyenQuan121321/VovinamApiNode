@@ -1,5 +1,7 @@
 # Backend security controls and limits
 
+> **Update 2026-12-13 (V20-01, decision D1).** TOTP MFA is removed: the `TotpCredential` and `RecoveryCode` models, the seven `/api/v1/auth/mfa/*` endpoints (they answer 404) and the MFA gate on ADMIN routes are gone. Until V20-02 ships the Redis CAPTCHA and the HTTP 423 lockout, **ADMIN has no second factor**. Still in force: the database-backed password lockout, `AuthIpThrottleGuard`, and the AES-256-GCM sealing service, which now seals `people.cccd` (`APP_ENCRYPTION_KEY` stays required in production). Redis (`REDIS_URL`) is required to boot. In the text below, "AES-256-GCM sealed TOTP", "ADMIN business routes require MFA enrollment" and "shared MFA failure budgets" describe the superseded v3 state. Decisions: `.agents/v20-alignment/DECISIONS_LOG.md`.
+
 Updated 2026-10-05 for acceptance remediation. Earlier QA reports describe their dated source trees; they do not establish the safety of the current deployment. See `BACKEND_REMEDIATION.md` for new verification and `DEPLOY_RENDER.md` for privileged provisioning.
 
 ## Authentication and authorization

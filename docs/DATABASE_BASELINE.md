@@ -1,5 +1,7 @@
 # VovinamApiNode — Database Baseline (TASK-02)
 
+> **Update 2026-12-13 (V20-01).** The schema now has **51 tables** (50 domain tables plus `_prisma_migrations`), not the 29 described below. Migration `20261209000000_v20_schema_baseline` drops `totp_credentials` and `recovery_codes`, renames the v3 `attendance_sessions` / `attendance_records` to `legacy_attendance_*`, and adds 24 tables: `provinces`, `wards`, `clubs`, `venues`, `people`, `roles`, `app_modules`, `role_permissions`, `masters`, `master_wards`, `instructors`, `club_instructors`, `system_settings`, `training_schedules`, `attendance_sessions`, `attendance_entries`, `attendance_changes`, `attendance_unlock_requests`, `exam_candidates`, `exam_results`, `belt_history`, `tuition_rates`, `tuition_reliefs`, `notification_recipients`. Existing tables only gained nullable or default-backed columns. Reasons and open points: `.agents/v20-alignment/DECISIONS_LOG.md` (E1–E13). The table list below is kept as the v3 record.
+
 Current amendment (2026-10-05): migration `20261005150000_acceptance_reliability`
 adds unique UUID audit event identifiers for retry deduplication and notification
 claim timestamps/indexes for worker lease recovery. The schema has nine migrations

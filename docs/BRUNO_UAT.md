@@ -1,5 +1,7 @@
 # Bruno UAT — setup, execution, and results
 
+> **Update 2026-12-13 (V20-01, decision D1).** The six MFA requests in `bruno/01_auth` are removed, and `07_admin-login.bru` is now the plain ADMIN login that sets `adminToken` for every later folder. The MFA steps in the results below record the earlier state. `bruno/11_payments` belongs to the payment teammate and was not changed.
+
 `bruno/` contains a runnable Bruno collection that performs user-acceptance
 testing of the deployed API over real HTTP: one request per business step,
 chained with environment variables, asserting business outcomes (invoice

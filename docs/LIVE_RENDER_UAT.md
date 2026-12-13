@@ -1,5 +1,7 @@
 # Live Render UAT — Full System Verification Report
 
+> **Update 2026-12-13 (V20-01, decision D1).** TOTP MFA is removed, so the live runner no longer needs `LIVE_UAT_ADMIN_TOTP_SECRET`: a successful admin login always issues the tokens directly. The Render service now also needs `REDIS_URL`, because the API refuses to start while Redis cannot be reached. The report below records the earlier state and has not been re-run against V20-01.
+
 **Target Environment**: Thesis Staging / Integration Deployment (Render)  
 **Base URL**: `https://vovinamapinode.onrender.com`  
 **Run ID**: `uat-mukgjip5-568eb4`  

@@ -1,5 +1,7 @@
 # Backend operations
 
+> **Update 2026-12-13 (V20-01, decision D1).** Redis (`REDIS_URL`) is a hard boot dependency: startup fails fast with `Redis is unreachable at startup: <cause>` while Redis cannot be reached, and log lines never contain the URL's credentials. TOTP MFA is removed; see `SECURITY.md`.
+
 This runbook covers the current Render staging service and a future single-instance VPS. The frontend is owned separately. Real payment-provider selection and final browser origins remain owner decisions. An operational procedure is not evidence that a provider feature has been enabled.
 
 ## Deployment and identity
@@ -10,11 +12,11 @@ Render automatically supplies `RENDER_GIT_COMMIT`. `/version` returns only the c
 
 The Docker entrypoint runs `prisma migrate deploy` before starting Node, so Docker services apply this additive migration even when their Render plan has no pre-deploy command. Prisma serializes deployment migrations; a migration failure prevents the replacement instance from serving traffic. An existing pre-deploy migration remains safe and idempotent. Native Node services must retain an explicit pre-start/pre-deploy migration step. Do not expose a migration or administrator-bootstrap endpoint.
 
-Use the documented seed only through an authorized database connection or deployment shell. Supply unique ADMIN_EMAIL and ADMIN_PASSWORD at runtime, confirm a new identity, and enroll MFA normally. The seed must not be used to reset or take over an existing identity. A missing privileged connection blocks authenticated staging UAT; it is never solved by changing RBAC or disabling MFA.
+Use the documented seed only through an authorized database connection or deployment shell. Supply unique ADMIN_EMAIL and ADMIN_PASSWORD at runtime, confirm a new identity. The seed must not be used to reset or take over an existing identity. A missing privileged connection blocks authenticated staging UAT; it is never solved by changing RBAC or disabling MFA.
 
 ## Configuration and email
 
-Keep secrets in the provider environment or an untracked secret file. Preserve the encryption key across releases; replacing it makes existing TOTP credentials unreadable. Rotate JWT keys by adding the previous key temporarily and revoke sessions where the incident requires it. Never copy tokens or connection strings into reports.
+Keep secrets in the provider environment or an untracked secret file. Preserve the encryption key across releases; replacing it makes the sealed identity data (`people.cccd`) unreadable. Rotate JWT keys by adding the previous key temporarily and revoke sessions where the incident requires it. Never copy tokens or connection strings into reports.
 
 The current thesis staging environment may use simulated payments and intentionally enabled Swagger. Production refuses simulated payments. Deliverable verification/reset/notification mail needs `MAIL_DRIVER=smtp` and validated SMTP settings; `logging` does not deliver mail. Render free web services block common outbound SMTP ports. Use a supported paid SMTP-capable service or an owner-selected HTTPS mail integration before serving real users; credentials and provider selection cannot be invented by this repository.
 
@@ -48,7 +50,7 @@ docker compose -f compose.production.yml run --rm migrate
 docker compose -f compose.production.yml up -d api
 ```
 
-Verify source identity, readiness, HTTPS, exact CORS origins and an authenticated synthetic workflow before switching traffic. Keep one API instance while SharedStore remains process-local; multiple API replicas require shared throttle/MFA replay budgets. Do not introduce horizontal scaling merely because database-backed business locks are safe.
+Verify source identity, readiness, HTTPS, exact CORS origins and an authenticated synthetic workflow before switching traffic. Keep one API instance while SharedStore remains process-local; multiple API replicas require shared throttle and lockout budgets. Redis (`REDIS_URL`, required since V20-01) is shared, but does not back those counters yet. Do not introduce horizontal scaling merely because database-backed business locks are safe.
 
 Application throttling and body limits mitigate application abuse. Provider/CDN/WAF/network controls must address volumetric DDoS. Backups, retention, TLS renewal, security updates and alerts require actual owner-operated infrastructure.
 

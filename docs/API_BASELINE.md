@@ -1,5 +1,7 @@
 # VovinamApiNode — API Baseline (TASK-03)
 
+> **Update 2026-12-13 (V20-01, decision D1).** The seven MFA operations are removed and answer 404: `POST /auth/mfa/login-verify`, `GET /auth/mfa/methods`, `POST /auth/mfa/totp/enable`, `/verify`, `/validate`, `/disable`, and `GET /auth/mfa/totp/recovery-codes`. `POST /auth/login` now always returns `{ tokens, user }`, and `PublicUserResponse` no longer carries `mfaEnabled`. The published contract is 82 paths / 105 operations. No v20 endpoint is published yet; they belong to V20-02…V20-07. The MFA rows below are kept as the v3 record.
+
 Baseline date: 2026-09-24. Status: **APPROVED** — authoritative API baseline for the thesis.
 Produced by TASK-03-API-RECONCILIATION against the approved TASK-01 architecture baseline and
 TASK-02 database baseline. The code corrections below are merged to `main` via PR #22
