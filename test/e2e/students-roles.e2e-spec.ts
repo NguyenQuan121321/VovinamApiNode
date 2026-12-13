@@ -3,7 +3,6 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient, type User } from '@prisma/client';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
-import { enrollTotp } from './helpers/mfa';
 
 /**
  * Role-scoped student access (plan 7.3/7.4, S-01/S-04): the student reads their own
@@ -78,7 +77,6 @@ describe('Students roles and access (e2e)', () => {
       });
     }
     adminToken = await login(users.admin);
-    await enrollTotp(app, adminToken);
     studentToken = await login(users.student);
     parentToken = await login(users.parent);
     parentBToken = await login(users.parentB);
@@ -127,7 +125,9 @@ describe('Students roles and access (e2e)', () => {
   });
 
   it('student cannot use admin-only routes (403), admin can', async () => {
-    await get('/api/v1/students', studentToken).expect(403);
+    // The uniform 403 body was last asserted in the MFA spec that D1 removed; keep it here.
+    const denied = await get('/api/v1/students', studentToken).expect(403);
+    expect(denied.body.message).toBe('Forbidden');
     const list = await get('/api/v1/students', adminToken).expect(200);
     expect(list.body.data.total).toBeGreaterThanOrEqual(1);
   });

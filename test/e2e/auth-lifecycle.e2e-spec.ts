@@ -60,7 +60,8 @@ describe('Auth lifecycle (e2e)', () => {
       email: parent.email,
       password: parent.password,
     }).expect(200);
-    expect(login.body.data.mfaRequired).toBe(false);
+    // D1: the second-factor leg is gone, so login always issues the tokens directly.
+    expect(login.body.data).not.toHaveProperty('mfaRequired');
     const { accessToken, refreshToken } = login.body.data.tokens;
     expect(accessToken).toBeDefined();
     expect(refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -70,7 +71,8 @@ describe('Auth lifecycle (e2e)', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
     expect(me.body.data.email).toBe(parent.email);
-    expect(me.body.data.mfaEnabled).toBe(false);
+    // D1: the public user carries no MFA flag any more.
+    expect(me.body.data).not.toHaveProperty('mfaEnabled');
 
     const sessions = await request(app.getHttpServer())
       .get('/api/v1/auth/sessions')

@@ -33,7 +33,7 @@ open this folder directly as a collection.
 | Folder | Domain | Highlights |
 | --- | --- | --- |
 | `00_health` | healthz / readyz / metrics | metrics token auth |
-| `01_auth` | register → MFA enrollment → logins | anti-enumeration, TOTP computed in-script |
+| `01_auth` | register → logins | anti-enumeration |
 | `02_users` | admin backoffice | role filter, self-protection, audit log |
 | `03_students` | directory, self-service, invite codes | 404 anti-probing, whitelist rejections |
 | `04_parents` | invite-code linking | single-use code, verified unlink rules |
@@ -54,11 +54,11 @@ open this folder directly as a collection.
 
 ## Scripting notes
 
-- Bruno's sandbox has no `require('crypto')`; the webhook-signature and TOTP
-  requests inline verified pure-JS SHA-1/SHA-256/HMAC/Base32 helpers (byte-exact
-  against `node:crypto`).
-- Admin surfaces are gated by the ADMIN MFA policy: the collection enrolls
-  `demo-admin` into TOTP at `01_auth/09-10` and logs in through
-  `POST /auth/mfa/login-verify`.
+- Bruno's sandbox has no `require('crypto')`; the webhook-signature requests
+  inline verified pure-JS SHA-1/SHA-256/HMAC helpers (byte-exact against
+  `node:crypto`).
+- TOTP MFA was removed (v20 decision D1 — Redis CAPTCHA + lockout replaces it in
+  V20-02): `01_auth/07_admin-login` signs `demo-admin` in directly and stores
+  the tokens used by every later folder.
 - Demo credentials come from the `SEED_DEMO_DATA=true` seed — no real
   credentials anywhere.

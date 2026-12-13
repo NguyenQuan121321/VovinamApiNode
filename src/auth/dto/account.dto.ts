@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, Length, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsEmail, IsString, Length, MaxLength, MinLength } from 'class-validator';
 
 export class ChangePasswordDto {
   @ApiProperty({ description: 'Current password (re-authentication).', example: 'VoSinh2026!x' })
@@ -16,15 +16,6 @@ export class ChangePasswordDto {
   @MinLength(8)
   @MaxLength(128)
   newPassword!: string;
-
-  @ApiPropertyOptional({
-    description: 'Current TOTP code; required when MFA is enabled on the account.',
-    example: '123456',
-  })
-  @IsOptional()
-  @IsString()
-  @Length(6, 12)
-  code?: string;
 }
 
 export class ChangeEmailRequestDto {
@@ -63,13 +54,4 @@ export class SensitiveOperationDto {
   @MinLength(1)
   @MaxLength(128)
   password!: string;
-
-  @ApiPropertyOptional({
-    description: 'Current TOTP code; required when MFA is enabled on the account.',
-    example: '123456',
-  })
-  @IsOptional()
-  @IsString()
-  @Length(6, 12)
-  code?: string;
 }

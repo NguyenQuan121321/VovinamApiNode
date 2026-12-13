@@ -4,7 +4,6 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
-import { enrollTotp } from './helpers/mfa';
 import { AuditService } from '../../src/auth/audit/audit.service';
 
 /**
@@ -257,7 +256,6 @@ describe('Billing: invoices and payments (e2e)', () => {
       });
     }
     adminToken = await login(users.admin);
-    await enrollTotp(app, adminToken);
     studentToken = await login(users.student);
     parentToken = await login(users.parent);
     parentBToken = await login(users.parentB);

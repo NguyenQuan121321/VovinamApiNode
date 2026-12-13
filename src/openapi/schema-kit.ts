@@ -573,7 +573,7 @@ export const AuditEntrySchema: JsonSchema = {
     event: str('Event name, e.g. login, user_updated, invoice_created.', 'login'),
     ip: nullableStr('Client IP when recorded.', '203.0.113.7'),
     success: bool('Whether the recorded action succeeded.', true),
-    detail: nullableStr('Truncated detail string (≤500 chars).', 'mfa'),
+    detail: nullableStr('Truncated detail string (≤500 chars).', 'unverified'),
     createdAt: dateTimeStr('Recorded at.', '2026-09-25T00:00:00.000Z'),
   },
 };
@@ -596,13 +596,12 @@ export const SessionSchema: JsonSchema = {
 
 export const PublicUserSchema: JsonSchema = {
   type: 'object',
-  required: ['id', 'email', 'role', 'emailVerified', 'mfaEnabled', 'createdAt'],
+  required: ['id', 'email', 'role', 'emailVerified', 'createdAt'],
   properties: {
     id: str('User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
     email: str('Account email.', 'thao.vovan@example.com'),
     role: enumOf('Role.', ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'], 'STUDENT'),
     emailVerified: bool('Whether the email is verified.', true),
-    mfaEnabled: bool('Whether TOTP MFA is enabled.', false),
     createdAt: dateTimeStr('Account created at.', '2026-09-01T00:00:00.000Z'),
   },
 };

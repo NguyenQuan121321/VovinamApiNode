@@ -1,7 +1,18 @@
-// VovinamApiNode — authoritative schema (docs/DATABASE_BASELINE.md, TASK-02):
-// auth tables (plan section 5.2), app settings, belt ranks, the domain core
-// (students/parents/classes/enrollments/attendance), belts/exams with the invoice
-// chain, payments, notifications/consent, and club announcements (AD-07).
+// VovinamApiNode — authoritative schema.
+// v20 alignment baseline (task V20-01, decisions D1–D4 in
+// .agents/v20-alignment/DECISIONS_LOG.md):
+// - TOTP MFA removed (D1): totp_credentials/recovery_codes dropped; Redis-backed
+//   CAPTCHA + lockout replaces it in V20-02.
+// - Invoices are a superset (D2=A): the v3 money columns stay, v20 columns
+//   (class/period/rate/relief) are additive and nullable. payment_transactions
+//   is untouched — it belongs to the payment teammate (02-PAYMENT-BOUNDARY-CONTRACT.md).
+// - Parent links + consent stay (D3): parentName/parentPhone land on students in V20-04.
+// - Tuition exemption is a per-province system_settings threshold (D4), not a hardcoded level.
+// - The v20 attendance workflow (schedule-keyed) takes the canonical table names;
+//   the v3 tables are renamed legacy_* until V20-05 cuts the module over.
+// - Transitions are additive: every new column on an existing table is nullable
+//   or default-backed, so the current modules keep working until their v20 task.
+//
 // Financial tables use ON DELETE RESTRICT and are never hard-deleted; users and
 // student profiles are soft-delete only (plan 7.2) — no hard delete anywhere.
 
@@ -13,6 +24,8 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// ─── v3 enums (kept) ─────────────────────────────────────────────────────────
 
 enum UserRole {
   ADMIN
@@ -85,6 +98,8 @@ enum InvoiceType {
   TUITION
   EXAM_FEE
   UNIFORM
+  INSURANCE
+  CLUB_FUND
   OTHER
 }
 
@@ -94,6 +109,7 @@ enum InvoiceStatus {
   OVERDUE
   CANCELLED
   REFUNDED
+  WAIVED
 }
 
 enum PaymentGateway {
@@ -137,8 +153,94 @@ enum AnnouncementAudience {
   CLASS
 }
 
-/// Accounts for all four roles. Soft delete only (plan 7.2): deletedAt / isActive,
+enum LeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── v20 enums (BA drop E:\Vovinam_TaiLieu_SoDo, class diagram) ──────────────
+
+enum ActivityState {
+  ACTIVE
+  PAUSED
+}
+
+enum AccountScope {
+  PROVINCE
+  WARD
+  CLUB
+  ASSIGNED
+  SELF
+}
+
+enum PermissionAction {
+  V
+  C
+  E
+  D
+  A
+  P
+}
+
+enum ReviewState {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ScheduleState {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum SessionState {
+  OPEN
+  CLOSED
+}
+
+enum AttendanceEntryStatus {
+  UNMARKED
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+}
+
+enum AttendanceChangeKind {
+  UNDO
+  CORRECTION
+}
+
+enum ReliefKind {
+  REDUCTION
+  EXEMPTION
+}
+
+enum ExamResultState {
+  PENDING
+  PASS
+  FAIL
+  REJECTED
+}
+
+enum AnnouncementState {
+  DRAFT
+  PUBLISHED
+}
+
+/// Accounts for all roles. Soft delete only (plan 7.2): deletedAt / isActive,
 /// never a hard DELETE, so every FK below uses onDelete: Restrict.
+/// v20 scoping columns (person/role/province/ward/club) are nullable during the
+/// v3 → v20 transition; V20-02 makes dynamic roles operational.
 model User {
   id                  String    @id @default(uuid()) @db.Uuid
   email               String    @unique
@@ -153,31 +255,70 @@ model User {
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
-  sessions              Session[]
-  refreshTokens         RefreshToken[]
-  totpCredential        TotpCredential?
-  recoveryCodes         RecoveryCode[]
-  usedTokens            UsedToken[]
-  auditLogs             AuditLog[]
-  appSettingUpdates     AppSetting[]         @relation("AppSettingUpdatedBy")
-  studentProfile        StudentProfile?
-  parentLinks           ParentStudentLink[]  @relation("ParentLink")
-  verifiedLinks         ParentStudentLink[]  @relation("LinkVerifier")
-  taughtClasses         Class[]              @relation("ClassInstructor")
-  attendedSessions      AttendanceSession[]  @relation("SessionInstructor")
-  recordedAttendance    AttendanceRecord[]   @relation("AttendanceRecorder")
-  examinedResults       ExamRegistration[]   @relation("ExamExaminer")
-  createdInvoices       Invoice[]            @relation("InvoiceCreator")
-  cashPayments          PaymentTransaction[] @relation("CashRecorder")
-  authoredAnnouncements Announcement[]       @relation("AnnouncementAuthor")
-  notifications         Notification[]
-  consents              ConsentLog[]
-  consentActions        ConsentLog[]         @relation("ConsentActor")
-  leaveRequestsMade     LeaveRequest[]       @relation("LeaveRequestRequester")
-  leaveRequestsReviewed LeaveRequest[]       @relation("LeaveRequestReviewer")
-  proposalsAuthored     PromotionProposal[]  @relation("ProposalAuthor")
-  proposalsReviewed     PromotionProposal[]  @relation("ProposalReviewer")
-  evaluationsAuthored   StudentEvaluation[]  @relation("EvaluationAuthor")
+  /// v20: 1:0..1 identity row; login moves to people (email/phone) in V20-02.
+  personId String? @unique @map("person_id") @db.Uuid
+  person   Person? @relation("UserPerson", fields: [personId], references: [id], onDelete: Restrict)
+
+  /// v20 dynamic role (users.role stays the operative field during transition).
+  roleId  String? @map("role_id") @db.Uuid
+  roleRef Role?   @relation("UserRoleRef", fields: [roleId], references: [id], onDelete: Restrict)
+
+  provinceId String?       @map("province_id") @db.Uuid
+  province   Province?     @relation("UserProvince", fields: [provinceId], references: [id], onDelete: Restrict)
+  scopeLevel AccountScope? @map("scope_level")
+  wardId     String?       @map("ward_id") @db.Uuid
+  ward       Ward?         @relation("UserWard", fields: [wardId], references: [id], onDelete: Restrict)
+  clubId     String?       @map("club_id") @db.Uuid
+  club       Club?         @relation("UserClub", fields: [clubId], references: [id], onDelete: Restrict)
+
+  /// v20: only role admins with this flag may manage the global role matrix.
+  managesGlobalRoles Boolean @default(false) @map("manages_global_roles")
+
+  sessions                   Session[]
+  refreshTokens              RefreshToken[]
+  usedTokens                 UsedToken[]
+  auditLogs                  AuditLog[]
+  appSettingUpdates          AppSetting[]              @relation("AppSettingUpdatedBy")
+  studentProfile             StudentProfile?
+  parentLinks                ParentStudentLink[]       @relation("ParentLink")
+  verifiedLinks              ParentStudentLink[]       @relation("LinkVerifier")
+  taughtClasses              Class[]                   @relation("ClassInstructor")
+  attendedSessions           LegacyAttendanceSession[] @relation("SessionInstructor")
+  recordedAttendance         LegacyAttendanceRecord[]  @relation("AttendanceRecorder")
+  examinedResults            ExamRegistration[]        @relation("ExamExaminer")
+  createdInvoices            Invoice[]                 @relation("InvoiceCreator")
+  cashPayments               PaymentTransaction[]      @relation("CashRecorder")
+  authoredAnnouncements      Announcement[]            @relation("AnnouncementAuthor")
+  publishedAnnouncements     Announcement[]            @relation("AnnouncementPublisher")
+  notifications              Notification[]
+  notificationRecipients     NotificationRecipient[]
+  consents                   ConsentLog[]
+  consentActions             ConsentLog[]              @relation("ConsentActor")
+  leaveRequestsMade          LeaveRequest[]            @relation("LeaveRequestRequester")
+  leaveRequestsReviewed      LeaveRequest[]            @relation("LeaveRequestReviewer")
+  proposalsAuthored          PromotionProposal[]       @relation("ProposalAuthor")
+  proposalsReviewed          PromotionProposal[]       @relation("ProposalReviewer")
+  evaluationsAuthored        StudentEvaluation[]       @relation("EvaluationAuthor")
+  cancelledEnrollments       Enrollment[]              @relation("EnrollmentCancelledBy")
+  trainingSchedulesTaught    TrainingSchedule[]        @relation("TrainingScheduleInstructor")
+  closedAttendanceSessions   AttendanceSession[]       @relation("AttendanceSessionCloser")
+  unlockedAttendanceSessions AttendanceSession[]       @relation("AttendanceSessionUnlocker")
+  confirmedAttendanceEntries AttendanceEntry[]         @relation("AttendanceEntryConfirmer")
+  attendanceChangeActors     AttendanceChange[]        @relation("AttendanceChangeActor")
+  requestedAttendanceUnlocks AttendanceUnlockRequest[] @relation("UnlockRequestRequester")
+  reviewedAttendanceUnlocks  AttendanceUnlockRequest[] @relation("UnlockRequestReviewer")
+  assignedMasterWards        MasterWard[]              @relation("MasterWardAssignedBy")
+  assignedClubInstructors    ClubInstructor[]          @relation("ClubInstructorAssignedBy")
+  approvedExamCandidates     ExamCandidate[]           @relation("ExamCandidateApprover")
+  createdExamCandidates      ExamCandidate[]           @relation("ExamCandidateCreator")
+  enteredExamResults         ExamResult[]              @relation("ExamResultEnteredBy")
+  reviewedExamResults        ExamResult[]              @relation("ExamResultReviewer")
+  awardedBeltHistory         BeltHistory[]             @relation("BeltHistoryAwardedBy")
+  submittedTuitionReliefs    TuitionRelief[]           @relation("TuitionReliefSubmitter")
+  reviewedTuitionReliefs     TuitionRelief[]           @relation("TuitionReliefReviewer")
+  systemSettingUpdates       SystemSetting[]           @relation("SystemSettingUpdater")
+  resultsLockedBeltExams     BeltExam[]                @relation("BeltExamResultsLocker")
+  completedBeltExams         BeltExam[]                @relation("BeltExamCompleter")
 
   @@map("users")
 }
@@ -217,31 +358,6 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
-/// TOTP secrets sealed with AES-256-GCM using APP_ENCRYPTION_KEY (plan 4.1).
-model TotpCredential {
-  userId          String   @id @map("user_id") @db.Uuid
-  secretEncrypted Bytes    @map("secret_encrypted")
-  enabledAt       DateTime @map("enabled_at")
-  createdAt       DateTime @default(now()) @map("created_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@map("totp_credentials")
-}
-
-model RecoveryCode {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  codeHash  String    @map("code_hash")
-  usedAt    DateTime? @map("used_at")
-  createdAt DateTime  @default(now()) @map("created_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@index([userId])
-  @@map("recovery_codes")
-}
-
 /// Single-use guard for verify-email / reset-password / change-email tokens (plan 5.1).
 /// expiresAt drives the purge job.
 model UsedToken {
@@ -257,6 +373,8 @@ model UsedToken {
   @@map("used_tokens")
 }
 
+/// Append-only audit trail. v20 columns (actor/entity/before/after/scope) are
+/// additive; the V20-08 module enriches writes while v3 events keep working.
 model AuditLog {
   eventId   String   @unique @default(dbgenerated("gen_random_uuid()")) @map("event_id") @db.Uuid
   id        Int      @id @default(autoincrement())
@@ -266,6 +384,19 @@ model AuditLog {
   success   Boolean
   detail    String?  @db.VarChar(500)
   createdAt DateTime @default(now()) @map("created_at")
+
+  /// v20 enrichment (BA audit_logs): structured actor/entity/reason trail.
+  provinceId    String?   @map("province_id") @db.Uuid
+  province      Province? @relation("AuditLogProvince", fields: [provinceId], references: [id], onDelete: Restrict)
+  actorName     String?   @map("actor_name") @db.VarChar(150)
+  actorRole     String?   @map("actor_role") @db.VarChar(50)
+  entityType    String?   @map("entity_type") @db.VarChar(50)
+  entityId      String?   @map("entity_id") @db.Uuid
+  beforeData    Json?     @map("before_data")
+  afterData     Json?     @map("after_data")
+  scopeSnapshot Json?     @map("scope_snapshot")
+  reason        String?   @db.VarChar(500)
+  requestId     String?   @map("request_id") @db.VarChar(64)
 
   user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
 
@@ -287,6 +418,230 @@ model AppSetting {
   @@map("app_settings")
 }
 
+// ─── v20 organization: provinces, wards, clubs, venues (R2 gap fix) ──────────
+
+model Province {
+  id        String        @id @default(uuid()) @db.Uuid
+  code      String        @unique @db.VarChar(20)
+  name      String        @db.VarChar(100)
+  status    ActivityState @default(ACTIVE)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  wards          Ward[]
+  venues         Venue[]
+  users          User[]          @relation("UserProvince")
+  masters        Master[]
+  beltExams      BeltExam[]
+  systemSettings SystemSetting[]
+  auditLogs      AuditLog[]      @relation("AuditLogProvince")
+  announcements  Announcement[]
+
+  @@map("provinces")
+}
+
+model Ward {
+  id         String        @id @default(uuid()) @db.Uuid
+  provinceId String        @map("province_id") @db.Uuid
+  province   Province      @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  /// Unique within the province (BA: mã phường duy nhất trong tỉnh).
+  code       String        @db.VarChar(20)
+  name       String        @db.VarChar(100)
+  address    String?       @db.VarChar(255)
+  status     ActivityState @default(ACTIVE)
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  clubs               Club[]
+  users               User[]          @relation("UserWard")
+  beltExams           BeltExam[]
+  masterWards         MasterWard[]
+  /// Guest exam candidates originating from this ward (UC-22 cross-ward approval).
+  guestExamCandidates ExamCandidate[]
+
+  @@unique([provinceId, code])
+  @@index([provinceId])
+  @@map("wards")
+}
+
+model Club {
+  id             String        @id @default(uuid()) @db.Uuid
+  wardId         String        @map("ward_id") @db.Uuid
+  ward           Ward          @relation(fields: [wardId], references: [id], onDelete: Restrict)
+  /// Unique within the ward (BA: mã câu lạc bộ duy nhất trong phường).
+  code           String        @db.VarChar(20)
+  name           String        @db.VarChar(150)
+  address        String        @db.VarChar(255)
+  /// Fallback monthly tuition when a class has no rate (VND integer).
+  monthlyTuition Int?          @map("monthly_tuition")
+  /// R3: club-level fallback slots (JSON), used only when a class defines none.
+  scheduleSlots  Json?         @map("schedule_slots")
+  status         ActivityState @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  classes         Class[]
+  users           User[]           @relation("UserClub")
+  instructors     Instructor[]
+  clubInstructors ClubInstructor[]
+  hostedBeltExams BeltExam[]       @relation("BeltExamHostClub")
+  examCandidates  ExamCandidate[]
+
+  @@unique([wardId, code])
+  @@index([wardId])
+  @@map("clubs")
+}
+
+/// R2: training venues — classes.default_venue_id and training_schedules.venue_id
+/// reference this table; CRUD lands in V20-03.
+model Venue {
+  id          String        @id @default(uuid()) @db.Uuid
+  provinceId  String        @map("province_id") @db.Uuid
+  province    Province      @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  name        String        @db.VarChar(150)
+  /// Stable lookup key (BA: location_key) for dedupe/import.
+  locationKey String        @map("location_key") @db.VarChar(150)
+  address     String?       @db.VarChar(255)
+  status      ActivityState @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  classes           Class[]            @relation("ClassDefaultVenue")
+  trainingSchedules TrainingSchedule[]
+
+  @@unique([provinceId, locationKey])
+  @@index([provinceId])
+  @@map("venues")
+}
+
+// ─── v20 people, dynamic RBAC & staff ────────────────────────────────────────
+
+/// v20 identity & contact row (BA `people`). Email is stored lowercase-unique
+/// (citext is not expressible in Prisma; services normalize before writing).
+/// cccd is a national ID: sealed with AES-256-GCM (no BA use case reads or
+/// searches it, so a plaintext column would only add exposure).
+model Person {
+  id            String    @id @default(uuid()) @db.Uuid
+  fullName      String    @map("full_name") @db.VarChar(150)
+  email         String?   @unique @db.VarChar(255)
+  phone         String?   @db.VarChar(20)
+  cccdEncrypted Bytes?    @map("cccd_encrypted")
+  address       String?   @db.VarChar(255)
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  userAccount       User?           @relation("UserPerson")
+  studentProfile    StudentProfile? @relation("StudentPerson")
+  masterProfile     Master?
+  instructorProfile Instructor?
+
+  @@index([phone])
+  @@map("people")
+}
+
+/// Dynamic role (BA `roles`); codes are read-only business identifiers.
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(50)
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  users       User[]           @relation("UserRoleRef")
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+/// Functional module for the permission matrix (BA `app_modules`); PK is the code.
+model AppModule {
+  code String @id @db.VarChar(50)
+  name String @db.VarChar(100)
+
+  permissions RolePermission[]
+
+  @@map("app_modules")
+}
+
+/// One matrix cell: role × module × action (V|C|E|D|A|P, BA permission_action).
+model RolePermission {
+  roleId     String           @map("role_id") @db.Uuid
+  role       Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  moduleCode String           @map("module_code") @db.VarChar(50)
+  module     AppModule        @relation(fields: [moduleCode], references: [code], onDelete: Cascade)
+  action     PermissionAction
+
+  @@id([roleId, moduleCode, action])
+  @@map("role_permissions")
+}
+
+/// Võ sư (master) profile (BA `masters`). R5: ward assignments live ONLY in
+/// MasterWard; no scope columns on this table.
+model Master {
+  id            String        @id @default(uuid()) @db.Uuid
+  personId      String        @unique @map("person_id") @db.Uuid
+  person        Person        @relation(fields: [personId], references: [id], onDelete: Restrict)
+  provinceId    String        @map("province_id") @db.Uuid
+  province      Province      @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  qualification String?       @db.VarChar(150)
+  status        ActivityState @default(ACTIVE)
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  masterWards MasterWard[]
+
+  @@index([provinceId])
+  @@map("masters")
+}
+
+/// R5: authoritative master ↔ ward assignment (BA `master_wards`; ward is UQ —
+/// one responsible master per ward).
+model MasterWard {
+  id             String   @id @default(uuid()) @db.Uuid
+  masterId       String   @map("master_id") @db.Uuid
+  master         Master   @relation(fields: [masterId], references: [id], onDelete: Cascade)
+  wardId         String   @unique @map("ward_id") @db.Uuid
+  ward           Ward     @relation(fields: [wardId], references: [id], onDelete: Restrict)
+  assignedBy     String?  @map("assigned_by") @db.Uuid
+  assignedByUser User?    @relation("MasterWardAssignedBy", fields: [assignedBy], references: [id])
+  assignedAt     DateTime @default(now()) @map("assigned_at")
+
+  @@index([masterId])
+  @@map("master_wards")
+}
+
+/// Huấn luyện viên profile (BA `instructors`); primary club + multi-club
+/// assignments through ClubInstructor.
+model Instructor {
+  id            String        @id @default(uuid()) @db.Uuid
+  personId      String        @unique @map("person_id") @db.Uuid
+  person        Person        @relation(fields: [personId], references: [id], onDelete: Restrict)
+  clubId        String        @map("club_id") @db.Uuid
+  club          Club          @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  qualification String?       @db.VarChar(150)
+  status        ActivityState @default(ACTIVE)
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  clubInstructors ClubInstructor[]
+
+  @@index([clubId])
+  @@map("instructors")
+}
+
+/// Multi-club instructor assignment (BA `club_instructors`, UC-08.11/12).
+model ClubInstructor {
+  id             String     @id @default(uuid()) @db.Uuid
+  clubId         String     @map("club_id") @db.Uuid
+  club           Club       @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  instructorId   String     @map("instructor_id") @db.Uuid
+  instructor     Instructor @relation(fields: [instructorId], references: [id], onDelete: Cascade)
+  assignedBy     String?    @map("assigned_by") @db.Uuid
+  assignedByUser User?      @relation("ClubInstructorAssignedBy", fields: [assignedBy], references: [id])
+  assignedAt     DateTime   @default(now()) @map("assigned_at")
+
+  @@unique([clubId, instructorId])
+  @@index([clubId])
+  @@index([instructorId])
+  @@map("club_instructors")
+}
+
+// ─── Configuration / belts (existing, v20 additions) ─────────────────────────
+
 model BeltRank {
   id         Int           @id @default(autoincrement())
   code       String        @unique
@@ -295,22 +650,55 @@ model BeltRank {
   orderIndex Int           @unique @map("order_index")
   isActive   Boolean       @default(true) @map("is_active")
 
+  /// v20 (BA belt_ranks): display color and description for the rank catalog.
+  color       String? @db.VarChar(30)
+  description String? @db.VarChar(255)
+
   students                 StudentProfile[]
   exams                    BeltExam[]          @relation("ExamTargetRank")
   currentRankRegistrations ExamRegistration[]  @relation("RegistrationCurrentRank")
   targetRankRegistrations  ExamRegistration[]  @relation("RegistrationTargetRank")
   proposals                PromotionProposal[] @relation("ProposalTargetRank")
+  candidates               ExamCandidate[]
+  beltHistory              BeltHistory[]
 
   @@map("belt_ranks")
 }
 
+/// Per-province settings (BA `system_settings`); D4: tuition_exempt_min_level
+/// lives here instead of a hardcoded belt level.
+model SystemSetting {
+  id            String        @id @default(uuid()) @db.Uuid
+  provinceId    String        @map("province_id") @db.Uuid
+  province      Province      @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  name          String        @db.VarChar(100)
+  value         Json
+  description   String?       @db.VarChar(255)
+  status        ActivityState @default(ACTIVE)
+  updatedBy     String?       @map("updated_by") @db.Uuid
+  updatedByUser User?         @relation("SystemSettingUpdater", fields: [updatedBy], references: [id])
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  @@unique([provinceId, name])
+  @@index([provinceId])
+  @@map("system_settings")
+}
+
+// ─── Student / parent (v3, unchanged in this task; D3 keeps both flows) ──────
+
 /// One profile per student. Minors (plan 7.1) get a profile WITHOUT a user account;
 /// an adult student self-registers and the admin links/approves the profile
 /// (userId set, status PENDING -> ACTIVE). Soft delete only (plan 7.2).
+/// v20 student fields (parentName/parentPhone, studentCode, province, club) land
+/// with the /students rebuild in V20-04.
 model StudentProfile {
   id                    String        @id @default(uuid()) @db.Uuid
   userId                String?       @unique @map("user_id") @db.Uuid
   user                  User?         @relation(fields: [userId], references: [id])
+  /// v20 identity row: shares the account's person for adult students.
+  personId              String?       @unique @map("person_id") @db.Uuid
+  person                Person?       @relation("StudentPerson", fields: [personId], references: [id], onDelete: Restrict)
   fullName              String        @map("full_name") @db.VarChar(100)
   dob                   DateTime      @db.Date
   gender                Gender
@@ -330,18 +718,25 @@ model StudentProfile {
 
   parentLinks       ParentStudentLink[]
   enrollments       Enrollment[]
-  attendanceRecords AttendanceRecord[]
+  attendanceRecords LegacyAttendanceRecord[]
   examRegistrations ExamRegistration[]
   invoices          Invoice[]
-  leaveRequests     LeaveRequest[]      @relation("LeaveRequestStudent")
-  proposals         PromotionProposal[] @relation("PromotionProposalStudent")
-  evaluations       StudentEvaluation[] @relation("EvaluationStudent")
+  leaveRequests     LeaveRequest[]           @relation("LeaveRequestStudent")
+  proposals         PromotionProposal[]      @relation("PromotionProposalStudent")
+  evaluations       StudentEvaluation[]      @relation("EvaluationStudent")
+  examCandidates    ExamCandidate[]
+  examResults       ExamResult[]
+  beltHistory       BeltHistory[]
+  tuitionReliefs    TuitionRelief[]
+  attendanceEntries AttendanceEntry[]
+  attendanceChanges AttendanceChange[]
 
   @@map("student_profiles")
 }
 
 /// Parent-child link through a single-use invite code (plan 7.1). Direct entry of
-/// student ids is never accepted.
+/// student ids is never accepted. KEPT per D3 alongside the v20
+/// parentName/parentPhone fields.
 model ParentStudentLink {
   id               String           @id @default(uuid()) @db.Uuid
   parentUserId     String           @map("parent_user_id") @db.Uuid
@@ -360,8 +755,12 @@ model ParentStudentLink {
   @@map("parent_student_links")
 }
 
+// ─── Training (v3 classes + v20 additions) ───────────────────────────────────
+
 /// A training class taught by one instructor (plan section 6). "Deleting" a class
 /// means ARCHIVED via PATCH — enrollment/attendance history must survive.
+/// v20 columns (club/defaultVenue/defaultTuition/scheduleSlots) are nullable
+/// during transition; V20-03/V20-04 wire the APIs.
 model Class {
   id           String      @id @default(uuid()) @db.Uuid
   name         String      @db.VarChar(100)
@@ -373,14 +772,30 @@ model Class {
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
+  /// v20 (BA classes): owning club, default venue (R2), fallback monthly tuition
+  /// and per-class schedule slots (R3 fallback).
+  clubId         String? @map("club_id") @db.Uuid
+  club           Club?   @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  defaultVenueId String? @map("default_venue_id") @db.Uuid
+  defaultVenue   Venue?  @relation("ClassDefaultVenue", fields: [defaultVenueId], references: [id], onDelete: Restrict)
+  defaultTuition Int?    @map("default_tuition")
+  scheduleSlots  Json?   @map("schedule_slots")
+
   schedules          ClassSchedule[]
   enrollments        Enrollment[]
-  attendanceSessions AttendanceSession[]
+  attendanceSessions LegacyAttendanceSession[] // legacy (v3, class+date keyed)
+  scheduleSessions   AttendanceSession[]       @relation("ScheduledSessionClass") // v20 (schedule-keyed)
   announcements      Announcement[]
-  leaveRequests      LeaveRequest[]      @relation("LeaveRequestClass")
-  evaluations        StudentEvaluation[] @relation("EvaluationClass")
+  leaveRequests      LeaveRequest[]            @relation("LeaveRequestClass")
+  evaluations        StudentEvaluation[]       @relation("EvaluationClass")
+  invoices           Invoice[]                 @relation("InvoiceClass")
+  examResults        ExamResult[]              @relation("ExamResultClass")
+  tuitionReliefs     TuitionRelief[]           @relation("TuitionReliefClass")
+  tuitionRates       TuitionRate[]
+  trainingSchedules  TrainingSchedule[]
 
   @@index([instructorId])
+  @@index([clubId])
   @@map("classes")
 }
 
@@ -404,8 +819,10 @@ model ClassSchedule {
 
 /// One enrollment period per row (a student may leave and rejoin later, which the
 /// exact-timestamp unique tolerates). The service additionally rejects a second
-/// open or same-day enrollment per (student, class) — the plan's
-/// UQ(student_id, class_id, enrolled_at::date) semantics (plan section 6).
+/// open or same-day enrollment per (student, class) — now also DB-enforced by the
+/// btree_gist exclusion constraint on (student, class, date range).
+/// v20 cancel trail (cancelledAt/By/Reason) backs the batch-transfer flow (V20-04).
+/// enrolled_at ≡ BA joined_on, left_at ≡ BA left_on — no duplicate columns.
 model Enrollment {
   id         String         @id @default(uuid()) @db.Uuid
   studentId  String         @map("student_id") @db.Uuid
@@ -416,14 +833,148 @@ model Enrollment {
   /// NULL while the student is in the class; removal sets this (soft leave).
   leftAt     DateTime?      @map("left_at")
 
+  /// v20 cancellation trail (transfers/reversals, UC-04 batch-transfer).
+  cancelledAt        DateTime? @map("cancelled_at")
+  cancelledBy        String?   @map("cancelled_by") @db.Uuid
+  cancelledByUser    User?     @relation("EnrollmentCancelledBy", fields: [cancelledBy], references: [id])
+  cancellationReason String?   @map("cancellation_reason") @db.VarChar(500)
+
+  attendanceEntries AttendanceEntry[]
+
   @@unique([studentId, classId, enrolledAt])
   @@index([classId])
   @@index([studentId])
   @@map("enrollments")
 }
 
-/// One held lesson: a class on a specific date (plan section 6).
+// ─── v20 training schedules + attendance workflow (canonical names) ──────────
+
+/// One concrete training session of a class (BA `training_schedules`).
+/// Overlap exclusion constraints (class/instructor/venue, btree_gist) are added
+/// in the migration SQL — Prisma cannot express EXCLUDE constraints.
+/// The legacy class+date sessions live in legacy_attendance_sessions until V20-05.
+model TrainingSchedule {
+  id           String        @id @default(uuid()) @db.Uuid
+  classId      String        @map("class_id") @db.Uuid
+  class        Class         @relation(fields: [classId], references: [id], onDelete: Restrict)
+  instructorId String        @map("instructor_id") @db.Uuid
+  instructor   User          @relation("TrainingScheduleInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
+  venueId      String        @map("venue_id") @db.Uuid
+  venue        Venue         @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  startsAt     DateTime      @map("starts_at")
+  endsAt       DateTime      @map("ends_at")
+  status       ScheduleState @default(SCHEDULED)
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  sessions       AttendanceSession[]
+  entries        AttendanceEntry[]
+  changes        AttendanceChange[]
+  unlockRequests AttendanceUnlockRequest[]
+  leaveRequests  LeaveRequest[]            @relation("LeaveRequestSchedule")
+
+  @@index([classId, startsAt])
+  @@index([instructorId, startsAt])
+  @@index([venueId, startsAt])
+  @@index([status])
+  @@map("training_schedules")
+}
+
+/// v20 attendance session: exactly one per training schedule (BA
+/// `attendance_sessions`, PK = schedule). OPEN|CLOSED with the R6 unlock trail.
 model AttendanceSession {
+  /// PK = FK: the session IS the scheduled occurrence.
+  scheduleId   String           @id @map("schedule_id") @db.Uuid
+  schedule     TrainingSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  classId      String           @map("class_id") @db.Uuid
+  class        Class            @relation("ScheduledSessionClass", fields: [classId], references: [id], onDelete: Restrict)
+  status       SessionState     @default(OPEN)
+  closedAt     DateTime?        @map("closed_at")
+  closedBy     String?          @map("closed_by") @db.Uuid
+  closedByUser User?            @relation("AttendanceSessionCloser", fields: [closedBy], references: [id])
+
+  /// R6 unlock trail: an approved unlock request re-opens a CLOSED session.
+  unlockedAt     DateTime? @map("unlocked_at")
+  unlockedBy     String?   @map("unlocked_by") @db.Uuid
+  unlockedByUser User?     @relation("AttendanceSessionUnlocker", fields: [unlockedBy], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Entries are keyed by schedule (BA attendance_entries has no session FK);
+  // queries join entries on the same scheduleId instead of a relation.
+
+  @@index([classId])
+  @@map("attendance_sessions")
+}
+
+/// v20 per-student attendance for one scheduled session (BA `attendance_entries`,
+/// PK = schedule + student). enrollment_id pins the enrollment covering the date.
+model AttendanceEntry {
+  scheduleId      String                @map("schedule_id") @db.Uuid
+  schedule        TrainingSchedule      @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  studentId       String                @map("student_id") @db.Uuid
+  student         StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  enrollmentId    String                @map("enrollment_id") @db.Uuid
+  enrollment      Enrollment            @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  status          AttendanceEntryStatus @default(UNMARKED)
+  confirmedAt     DateTime?             @map("confirmed_at")
+  confirmedBy     String?               @map("confirmed_by") @db.Uuid
+  confirmedByUser User?                 @relation("AttendanceEntryConfirmer", fields: [confirmedBy], references: [id])
+  note            String?               @db.VarChar(200)
+
+  @@id([scheduleId, studentId])
+  @@index([studentId])
+  @@map("attendance_entries")
+}
+
+/// Append-only attendance audit (BA `attendance_changes`): UNDO/CORRECTION trails
+/// with before/after status, actor and reason. Never updated or deleted.
+model AttendanceChange {
+  id           String                @id @default(uuid()) @db.Uuid
+  scheduleId   String                @map("schedule_id") @db.Uuid
+  schedule     TrainingSchedule      @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  studentId    String                @map("student_id") @db.Uuid
+  student      StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  action       AttendanceChangeKind
+  beforeStatus AttendanceEntryStatus @map("before_status")
+  afterStatus  AttendanceEntryStatus @map("after_status")
+  reason       String                @db.VarChar(500)
+  actorId      String                @map("actor_id") @db.Uuid
+  actor        User                  @relation("AttendanceChangeActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorName    String                @map("actor_name") @db.VarChar(150)
+  createdAt    DateTime              @default(now()) @map("created_at")
+
+  @@index([scheduleId, createdAt])
+  @@index([studentId])
+  @@map("attendance_changes")
+}
+
+/// UC-17.18: request to re-open a CLOSED attendance session (BA
+/// `attendance_unlock_requests`). Approval is V20-05; the R6 trail lands on the session.
+model AttendanceUnlockRequest {
+  id              String           @id @default(uuid()) @db.Uuid
+  scheduleId      String           @map("schedule_id") @db.Uuid
+  schedule        TrainingSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  requestedBy     String           @map("requested_by") @db.Uuid
+  requestedByUser User             @relation("UnlockRequestRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  reason          String           @db.VarChar(500)
+  status          ReviewState      @default(PENDING)
+  reviewedBy      String?          @map("reviewed_by") @db.Uuid
+  reviewedByUser  User?            @relation("UnlockRequestReviewer", fields: [reviewedBy], references: [id])
+  reviewedAt      DateTime?        @map("reviewed_at")
+  reviewReason    String?          @map("review_reason") @db.VarChar(500)
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  @@index([scheduleId])
+  @@index([status])
+  @@map("attendance_unlock_requests")
+}
+
+// ─── Legacy v3 attendance (renamed; deleted with the V20-05 cutover) ─────────
+
+/// One held lesson: a class on a specific date (plan section 6). LEGACY v3 shape —
+/// the v20 workflow keys sessions by training schedule; this table is renamed
+/// legacy_* in migration 20261209* and dropped once V20-05 migrates the module.
+model LegacyAttendanceSession {
   id           String   @id @default(uuid()) @db.Uuid
   classId      String   @map("class_id") @db.Uuid
   class        Class    @relation(fields: [classId], references: [id], onDelete: Restrict)
@@ -435,34 +986,129 @@ model AttendanceSession {
   topic        String?  @db.VarChar(200)
   createdAt    DateTime @default(now()) @map("created_at")
 
-  records AttendanceRecord[]
+  records LegacyAttendanceRecord[]
 
   @@unique([classId, sessionDate])
   @@index([instructorId])
-  @@map("attendance_sessions")
+  @@map("legacy_attendance_sessions")
 }
 
-/// Per-student attendance for one session; re-submitting overwrites via upsert
-/// (plan section 8: bulk upsert).
-model AttendanceRecord {
-  id                  String            @id @default(uuid()) @db.Uuid
-  attendanceSessionId String            @map("attendance_session_id") @db.Uuid
-  session             AttendanceSession @relation(fields: [attendanceSessionId], references: [id], onDelete: Cascade)
-  studentId           String            @map("student_id") @db.Uuid
-  student             StudentProfile    @relation(fields: [studentId], references: [id], onDelete: Restrict)
+/// Per-student attendance for one legacy session; re-submitting overwrites via
+/// upsert (plan section 8: bulk upsert). LEGACY — see LegacyAttendanceSession.
+model LegacyAttendanceRecord {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  attendanceSessionId String                  @map("attendance_session_id") @db.Uuid
+  session             LegacyAttendanceSession @relation(fields: [attendanceSessionId], references: [id], onDelete: Cascade)
+  studentId           String                  @map("student_id") @db.Uuid
+  student             StudentProfile          @relation(fields: [studentId], references: [id], onDelete: Restrict)
   status              AttendanceStatus
-  note                String?           @db.VarChar(200)
-  recordedBy          String            @map("recorded_by") @db.Uuid
-  recordedByUser      User              @relation("AttendanceRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
-  createdAt           DateTime          @default(now()) @map("created_at")
-  updatedAt           DateTime          @updatedAt @map("updated_at")
+  note                String?                 @db.VarChar(200)
+  recordedBy          String                  @map("recorded_by") @db.Uuid
+  recordedByUser      User                    @relation("AttendanceRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
+  createdAt           DateTime                @default(now()) @map("created_at")
+  updatedAt           DateTime                @updatedAt @map("updated_at")
 
   @@unique([attendanceSessionId, studentId])
-  @@map("attendance_records")
+  @@map("legacy_attendance_records")
 }
+
+// ─── Leaves / evaluations / promotions (v3, v20 additions) ───────────────────
+
+/// Student absence request for one class session (matrix row 11): the student or
+/// a linked parent creates it, the instructor (own class) or admin reviews it.
+/// Unique per (student, class, date) so one session cannot collect duplicates.
+/// v20: nullable schedule link + optimistic-lock version (used by V20-05).
+model LeaveRequest {
+  id                String             @id @default(uuid()) @db.Uuid
+  studentId         String             @map("student_id") @db.Uuid
+  student           StudentProfile     @relation("LeaveRequestStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  classId           String             @map("class_id") @db.Uuid
+  class             Class              @relation("LeaveRequestClass", fields: [classId], references: [id], onDelete: Restrict)
+  /// Account that submitted the request: the student, the linked parent, or the
+  /// admin creating on a student's behalf (NULL only for admin creation).
+  requestedByUserId String?            @map("requested_by_user_id") @db.Uuid
+  requestedBy       User?              @relation("LeaveRequestRequester", fields: [requestedByUserId], references: [id])
+  sessionDate       DateTime           @map("session_date") @db.Date
+  reason            String             @db.VarChar(500)
+  status            LeaveRequestStatus @default(PENDING)
+  reviewedByUserId  String?            @map("reviewed_by_user_id") @db.Uuid
+  reviewedBy        User?              @relation("LeaveRequestReviewer", fields: [reviewedByUserId], references: [id])
+  reviewedAt        DateTime?
+  reviewNote        String?            @db.VarChar(500)
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  /// v20 (BA leave_requests): the concrete scheduled session this leave covers.
+  scheduleId String?           @map("schedule_id") @db.Uuid
+  schedule   TrainingSchedule? @relation("LeaveRequestSchedule", fields: [scheduleId], references: [id], onDelete: Restrict)
+  /// v20 optimistic locking: reviews compare expectedVersion (UC-17 API contract).
+  version    Int               @default(1)
+
+  @@unique([studentId, classId, sessionDate])
+  @@index([classId, sessionDate])
+  @@index([status])
+  @@map("leave_requests")
+}
+
+/// Periodic instructor evaluation of a student (matrix row 12). One evaluation
+/// per (student, author, period) while the period is given; NULL-period ad-hoc
+/// evaluations are unlimited (Postgres unique never collides on NULLs).
+/// The v20 shape (required classId, month-start period, Decimal rating) lands
+/// with the /evaluations rebuild in V20-05.
+model StudentEvaluation {
+  id           String         @id @default(uuid()) @db.Uuid
+  studentId    String         @map("student_id") @db.Uuid
+  student      StudentProfile @relation("EvaluationStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  authorUserId String         @map("author_user_id") @db.Uuid
+  author       User           @relation("EvaluationAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  classId      String?        @map("class_id") @db.Uuid
+  class        Class?         @relation("EvaluationClass", fields: [classId], references: [id], onDelete: SetNull)
+  periodMonth  Int?           @map("period_month")
+  periodYear   Int?           @map("period_year")
+  /// 1..10; the meaning of the scale is the club's.
+  rating       Int
+  comment      String?        @db.VarChar(1000)
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@unique([studentId, authorUserId, periodMonth, periodYear])
+  @@index([studentId])
+  @@map("student_evaluations")
+}
+
+/// Instructor/master proposal to promote a student (matrix row 14). Recording the
+/// approval is advisory bookkeeping — the belt itself still changes only through
+/// an exam RESULT_PASS (plan 13.4).
+model PromotionProposal {
+  id               String         @id @default(uuid()) @db.Uuid
+  studentId        String         @map("student_id") @db.Uuid
+  student          StudentProfile @relation("PromotionProposalStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  proposedRankId   Int            @map("proposed_rank_id")
+  proposedRank     BeltRank       @relation("ProposalTargetRank", fields: [proposedRankId], references: [id], onDelete: Restrict)
+  proposedByUserId String         @map("proposed_by_user_id") @db.Uuid
+  proposedBy       User           @relation("ProposalAuthor", fields: [proposedByUserId], references: [id], onDelete: Restrict)
+  note             String?        @db.VarChar(500)
+  status           ProposalStatus @default(PENDING)
+  reviewedByUserId String?        @map("reviewed_by_user_id") @db.Uuid
+  reviewedBy       User?          @relation("ProposalReviewer", fields: [reviewedByUserId], references: [id])
+  reviewedAt       DateTime?
+  reviewNote       String?        @db.VarChar(500)
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  examResults ExamResult[]
+
+  @@index([studentId])
+  @@index([status])
+  @@map("promotion_proposals")
+}
+
+// ─── Belts & exams (v3 exams + v20 candidate/result/history workflow) ────────
 
 /// A belt grading event (plan section 6). Registration is only possible while
 /// status is OPEN and before registrationDeadline.
+/// v20 columns (BA belt_exams): multi-unit scoping, examiners, result locking
+/// and the completion gate — all nullable/default-backed during transition.
 model BeltExam {
   id                   String     @id @default(uuid()) @db.Uuid
   code                 String     @unique @db.VarChar(30)
@@ -480,7 +1126,35 @@ model BeltExam {
   createdAt            DateTime   @default(now()) @map("created_at")
   updatedAt            DateTime   @updatedAt @map("updated_at")
 
+  /// v20 (BA belt_exams): organizing unit and host club.
+  provinceId String?   @map("province_id") @db.Uuid
+  province   Province? @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  wardId     String?   @map("ward_id") @db.Uuid
+  ward       Ward?     @relation(fields: [wardId], references: [id], onDelete: Restrict)
+  hostClubId String?   @map("host_club_id") @db.Uuid
+  hostClub   Club?     @relation("BeltExamHostClub", fields: [hostClubId], references: [id], onDelete: Restrict)
+
+  /// v20: exam scope (e.g. PROVINCE|WARD|CLUB), textual rank range, examiner ids.
+  examScope   String? @map("exam_scope") @db.VarChar(30)
+  rankRange   String? @map("rank_range") @db.VarChar(100)
+  examinerIds String? @map("examiner_ids")
+  startTime   String? @map("start_time") @db.VarChar(10)
+
+  /// v20: result lock/unlock trail (UC-22.17/18) and completion gate (UC-22.16).
+  resultsLocked       Boolean   @default(false) @map("results_locked")
+  resultsLockedAt     DateTime? @map("results_locked_at")
+  resultsLockedBy     String?   @map("results_locked_by") @db.Uuid
+  resultsLockedByUser User?     @relation("BeltExamResultsLocker", fields: [resultsLockedBy], references: [id])
+  resultsUnlockReason String?   @map("results_unlock_reason") @db.VarChar(500)
+  completedAt         DateTime? @map("completed_at")
+  completedBy         String?   @map("completed_by") @db.Uuid
+  completedByUser     User?     @relation("BeltExamCompleter", fields: [completedBy], references: [id])
+  /// Optimistic-lock version (BA version bigint; Int matches the repo convention).
+  version             Int       @default(1)
+
   registrations ExamRegistration[]
+  candidates    ExamCandidate[]
+  results       ExamResult[]
 
   @@index([examDate])
   @@map("belt_exams")
@@ -488,6 +1162,8 @@ model BeltExam {
 
 /// One student registered for one exam (plan section 6). On RESULT_PASS the
 /// student's current_belt_rank_id is promoted to the exam's target rank.
+/// The v20 candidate workflow (exam_candidates) runs alongside until V20-06
+/// migrates registrations to the candidate/result model.
 model ExamRegistration {
   id            String                 @id @default(uuid()) @db.Uuid
   examId        String                 @map("exam_id") @db.Uuid
@@ -514,8 +1190,113 @@ model ExamRegistration {
   @@map("exam_registrations")
 }
 
+/// v20 candidate list (BA `exam_candidates`): per-club entries, cross-ward guest
+/// approval, exam-fee invoice link and fee-sent stamp (UC-22.x, API send-fees).
+model ExamCandidate {
+  id             String         @id @default(uuid()) @db.Uuid
+  examId         String         @map("exam_id") @db.Uuid
+  exam           BeltExam       @relation(fields: [examId], references: [id], onDelete: Restrict)
+  studentId      String         @map("student_id") @db.Uuid
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  clubId         String?        @map("club_id") @db.Uuid
+  club           Club?          @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  /// Ward the guest candidate comes from (cross-ward approval flow).
+  sourceWardId   String?        @map("source_ward_id") @db.Uuid
+  sourceWard     Ward?          @relation(fields: [sourceWardId], references: [id], onDelete: Restrict)
+  targetRankId   Int?           @map("target_rank_id")
+  targetRank     BeltRank?      @relation(fields: [targetRankId], references: [id])
+  /// VND integer exam fee for this candidate.
+  fee            Int?
+  /// Exam-fee invoice issued by POST /belt-exams/{id}/send-fees (D2=A boundary).
+  invoiceId      String?        @map("invoice_id") @db.Uuid
+  invoice        Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  feeSentAt      DateTime?      @map("fee_sent_at")
+  approvalStatus ReviewState    @default(PENDING) @map("approval_status")
+  approvedBy     String?        @map("approved_by") @db.Uuid
+  approvedByUser User?          @relation("ExamCandidateApprover", fields: [approvedBy], references: [id])
+  approvedAt     DateTime?      @map("approved_at")
+  rejectReason   String?        @map("reject_reason") @db.VarChar(500)
+  createdBy      String?        @map("created_by") @db.Uuid
+  createdByUser  User?          @relation("ExamCandidateCreator", fields: [createdBy], references: [id])
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@unique([examId, studentId])
+  @@index([studentId])
+  @@index([invoiceId])
+  @@index([clubId])
+  @@map("exam_candidates")
+}
+
+/// v20 four-score result sheet (BA `exam_results`). totalScore is computed by
+/// the service (a GENERATED column would be invisible to Prisma and cause drift).
+/// Two-step approve (PENDING → PASS/FAIL, REJECTED) lands in V20-06.
+model ExamResult {
+  id         String             @id @default(uuid()) @db.Uuid
+  examId     String             @map("exam_id") @db.Uuid
+  exam       BeltExam           @relation(fields: [examId], references: [id], onDelete: Restrict)
+  studentId  String             @map("student_id") @db.Uuid
+  student    StudentProfile     @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  classId    String             @map("class_id") @db.Uuid
+  class      Class              @relation("ExamResultClass", fields: [classId], references: [id], onDelete: Restrict)
+  proposalId String?            @map("proposal_id") @db.Uuid
+  proposal   PromotionProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  quyenScore         Decimal         @map("quyen_score") @db.Decimal(10, 2)
+  theoryFitnessScore Decimal         @map("theory_fitness_score") @db.Decimal(10, 2)
+  basicScore         Decimal         @map("basic_score") @db.Decimal(10, 2)
+  sparringScore      Decimal         @map("sparring_score") @db.Decimal(10, 2)
+  /// Service-computed sum of the four scores (BA GENERATED total_score).
+  totalScore         Decimal?        @map("total_score") @db.Decimal(11, 2)
+  note               String?         @db.VarChar(500)
+  enteredBy          String          @map("entered_by") @db.Uuid
+  enteredByUser      User            @relation("ExamResultEnteredBy", fields: [enteredBy], references: [id], onDelete: Restrict)
+  status             ExamResultState @default(PENDING)
+  reviewedBy         String?         @map("reviewed_by") @db.Uuid
+  reviewedByUser     User?           @relation("ExamResultReviewer", fields: [reviewedBy], references: [id])
+  reviewedName       String?         @map("reviewed_name") @db.VarChar(150)
+  reviewedRole       String?         @map("reviewed_role") @db.VarChar(50)
+  reviewedAt         DateTime?       @map("reviewed_at")
+  reviewReason       String?         @map("review_reason") @db.VarChar(500)
+  version            Int             @default(1)
+  createdAt          DateTime        @default(now()) @map("created_at")
+
+  beltHistory BeltHistory?
+
+  @@unique([examId, studentId])
+  @@index([studentId])
+  @@index([classId])
+  @@map("exam_results")
+}
+
+/// Append-only belt history (BA `belt_history`): one row per promoted rank;
+/// examResultId is UQ so a PASS result can never produce two history rows.
+model BeltHistory {
+  id            String         @id @default(uuid()) @db.Uuid
+  studentId     String         @map("student_id") @db.Uuid
+  student       StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  rankId        Int            @map("rank_id")
+  rank          BeltRank       @relation(fields: [rankId], references: [id], onDelete: Restrict)
+  /// NULL only for manually awarded belts outside an exam result.
+  examResultId  String?        @unique @map("exam_result_id") @db.Uuid
+  examResult    ExamResult?    @relation(fields: [examResultId], references: [id], onDelete: Restrict)
+  awardedOn     DateTime       @map("awarded_on") @db.Date
+  awardedBy     String         @map("awarded_by") @db.Uuid
+  awardedByUser User           @relation("BeltHistoryAwardedBy", fields: [awardedBy], references: [id], onDelete: Restrict)
+  note          String?        @db.VarChar(500)
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([studentId])
+  @@map("belt_history")
+}
+
+// ─── Non-payment billing (D2=A: v3 money columns stay; v20 columns additive) ─
+
 /// Financial record (plan sections 6, 7.5): never hard-deleted; payments arrive
 /// in P4. invoice_no is human-readable and sequential per year (INV-2026-0001).
+/// D2=A superset: TUITION invoices keep the v3 (type, periodMonth, periodYear)
+/// idempotency key; the v20 columns (class/period/rate/relief) are nullable and
+/// become the primary shape when V20-07 rebuilds issuance. payment_transactions
+/// is NOT modified here — payment-teammate boundary (02-PAYMENT-BOUNDARY-CONTRACT.md).
 model Invoice {
   id                    String            @id @default(uuid()) @db.Uuid
   invoiceNo             String            @unique @map("invoice_no") @db.VarChar(20)
@@ -541,8 +1322,27 @@ model Invoice {
   createdAt             DateTime          @default(now()) @map("created_at")
   updatedAt             DateTime          @updatedAt @map("updated_at")
 
-  items    InvoiceItem[]
-  payments PaymentTransaction[]
+  /// v20 (BA invoices, D2=A): class/period/rate/relief breakdown, nullable until
+  /// V20-07. period is the month-start date; the BA (student, class, period)
+  /// uniqueness is deferred to V20-07 (it cannot coexist with the v3 TUITION key
+  /// for multi-class students).
+  classId             String?        @map("class_id") @db.Uuid
+  class               Class?         @relation("InvoiceClass", fields: [classId], references: [id], onDelete: Restrict)
+  period              DateTime?      @db.Date
+  tuitionRateId       String?        @map("tuition_rate_id") @db.Uuid
+  tuitionRate         TuitionRate?   @relation("InvoiceTuitionRate", fields: [tuitionRateId], references: [id], onDelete: Restrict)
+  reliefId            String?        @map("relief_id") @db.Uuid
+  relief              TuitionRelief? @relation("InvoiceRelief", fields: [reliefId], references: [id], onDelete: Restrict)
+  reliefPercent       Decimal?       @map("relief_percent") @db.Decimal(5, 2)
+  baseAmount          Int?           @map("base_amount")
+  adjustedBaseAmount  Int?           @map("adjusted_base_amount")
+  priceOverrideReason String?        @map("price_override_reason") @db.VarChar(500)
+  /// v20 other-fees title (API-190: uniform/insurance/club-fund charges).
+  title               String?        @db.VarChar(150)
+
+  items          InvoiceItem[]
+  payments       PaymentTransaction[]
+  examCandidates ExamCandidate[]
 
   /// Monthly-tuition idempotency (plan 7.7): one TUITION invoice per student per
   /// period. Period columns are NULL for EXAM_FEE/UNIFORM/OTHER invoices, and
@@ -550,6 +1350,7 @@ model Invoice {
   @@unique([studentId, type, periodMonth, periodYear])
   @@index([studentId])
   @@index([status])
+  @@index([classId])
   @@map("invoices")
 }
 
@@ -572,6 +1373,7 @@ model InvoiceItem {
 /// only ever recorded from a verified gateway webhook or an explicit admin CASH
 /// confirmation; the invoice is PAID when the sum of SUCCESS transactions
 /// reaches its total. gateway_txn_id is the DB-layer idempotency guard (S-03).
+/// PAYMENT-TEAMMATE BOUNDARY: this model is not modified by v20 alignment tasks.
 model PaymentTransaction {
   id             String           @id @default(uuid()) @db.Uuid
   invoiceId      String           @map("invoice_id") @db.Uuid
@@ -597,13 +1399,70 @@ model PaymentTransaction {
   @@map("payment_transactions")
 }
 
+/// Per-class monthly tuition rate (BA `tuition_rates`); one rate per class per
+/// month-start period (unique). CRUD lands with /tuition in V20-07.
+model TuitionRate {
+  id        String        @id @default(uuid()) @db.Uuid
+  classId   String        @map("class_id") @db.Uuid
+  class     Class         @relation(fields: [classId], references: [id], onDelete: Restrict)
+  name      String?       @db.VarChar(100)
+  /// Month-start date bucket (BA month_start).
+  period    DateTime      @db.Date
+  /// VND integer monthly rate.
+  amount    Int
+  status    ActivityState @default(ACTIVE)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  invoices Invoice[] @relation("InvoiceTuitionRate")
+
+  @@unique([classId, period])
+  @@index([classId])
+  @@map("tuition_rates")
+}
+
+/// Tuition relief proposal (BA `tuition_reliefs`): REDUCTION/EXEMPTION per
+/// (student, class, period) with hierarchical approval; V20-07 builds /tuition-relief.
+model TuitionRelief {
+  id              String         @id @default(uuid()) @db.Uuid
+  studentId       String         @map("student_id") @db.Uuid
+  student         StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  classId         String         @map("class_id") @db.Uuid
+  class           Class          @relation("TuitionReliefClass", fields: [classId], references: [id], onDelete: Restrict)
+  period          DateTime       @db.Date
+  reliefType      ReliefKind     @map("relief_type")
+  /// 0-100 percent applied to the base amount (BA numeric(5,2)).
+  percent         Decimal        @db.Decimal(5, 2)
+  reason          String         @db.VarChar(500)
+  submittedBy     String         @map("submitted_by") @db.Uuid
+  submittedByUser User           @relation("TuitionReliefSubmitter", fields: [submittedBy], references: [id], onDelete: Restrict)
+  status          ReviewState    @default(PENDING)
+  reviewedBy      String?        @map("reviewed_by") @db.Uuid
+  reviewedByUser  User?          @relation("TuitionReliefReviewer", fields: [reviewedBy], references: [id])
+  reviewedName    String?        @map("reviewed_name") @db.VarChar(150)
+  reviewedRole    String?        @map("reviewed_role") @db.VarChar(50)
+  reviewedAt      DateTime?      @map("reviewed_at")
+  reviewReason    String?        @map("review_reason") @db.VarChar(500)
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  invoices Invoice[] @relation("InvoiceRelief")
+
+  @@unique([studentId, classId, period])
+  @@index([studentId])
+  @@index([classId])
+  @@index([status])
+  @@map("tuition_reliefs")
+}
+
+// ─── Communication (v3 outbox + v20 recipients/workflow links) ───────────────
+
 /// One outbound message on the notification outbox (plan 7.6). Business state
 /// changes and their outbox rows commit in ONE transaction; the in-process
 /// worker then delivers with retry/backoff. INAPP rows are delivered to the
 /// feed at insert (status SENT, readAt set when read). user_id is SET NULL so
 /// delivery history survives account deletion without blocking it.
+/// v20 additions: workflow deep-link columns (BA workflow_module/record_id).
 model Notification {
-  claimedAt     DateTime?           @map("claimed_at")
   id            String              @id @default(uuid()) @db.Uuid
   userId        String?             @map("user_id") @db.Uuid
   user          User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -620,6 +1479,14 @@ model Notification {
   readAt        DateTime?           @map("read_at")
   sentAt        DateTime?           @map("sent_at")
   createdAt     DateTime            @default(now()) @map("created_at")
+  /// Worker lease stamp (acceptance remediation): recovery after stale claims.
+  claimedAt     DateTime?           @map("claimed_at")
+
+  /// v20 (BA notifications): deep-link back to the originating workflow record.
+  workflowModule   String? @map("workflow_module") @db.VarChar(50)
+  workflowRecordId String? @map("workflow_record_id") @db.Uuid
+
+  recipients NotificationRecipient[]
 
   @@index([userId, createdAt])
   @@index([status, nextAttemptAt])
@@ -627,11 +1494,25 @@ model Notification {
   @@map("notifications")
 }
 
+/// v20 fan-out recipient (BA `notification_recipients`): one row per recipient
+/// with a personal read stamp; used by the DRAFT→PUBLISHED announcement fan-out.
+model NotificationRecipient {
+  notificationId String       @map("notification_id") @db.Uuid
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String       @map("user_id") @db.Uuid
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  readAt         DateTime?    @map("read_at")
+
+  @@id([notificationId, userId])
+  @@index([userId])
+  @@map("notification_recipients")
+}
+
 /// Purpose-specific consent record (plan section 6, Decree 13). Append-only:
 /// each grant is a new row; revocation stamps revokedAt on the active row, and
 /// a later re-grant adds another row — history is never erased. The subject is
 /// the account holder (user_id); a verified parent consenting for a linked
-/// minor is recorded in consented_by_user_id (plan 7.1).
+/// minor is recorded in consented_by_user_id (plan 7.1). KEPT per D3.
 model ConsentLog {
   id                String         @id @default(uuid()) @db.Uuid
   userId            String         @map("user_id") @db.Uuid
@@ -652,6 +1533,9 @@ model ConsentLog {
 /// IS the content; the notifications module stays a delivery channel and never
 /// absorbs this domain. audience=CLASS requires classId and audience=ALL forbids
 /// it — enforced in the service (not expressible as a Prisma constraint).
+/// v20 additions (BA announcements): province scoping, DRAFT→PUBLISHED state,
+/// publisher attribution and optimistic-lock version; the default PUBLISHED
+/// keeps v3 behavior (immediate visibility) until V20-08 wires the draft flow.
 model Announcement {
   id            String               @id @default(uuid()) @db.Uuid
   title         String               @db.VarChar(150)
@@ -667,100 +1551,16 @@ model Announcement {
   createdAt     DateTime             @default(now()) @map("created_at")
   updatedAt     DateTime             @updatedAt @map("updated_at")
 
+  provinceId      String?           @map("province_id") @db.Uuid
+  province        Province?         @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  status          AnnouncementState @default(PUBLISHED)
+  publishedBy     String?           @map("published_by") @db.Uuid
+  publishedByUser User?             @relation("AnnouncementPublisher", fields: [publishedBy], references: [id])
+  version         Int               @default(1)
+
   @@index([classId])
   @@index([publishedAt])
   @@map("announcements")
-}
-
-enum LeaveRequestStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  CANCELLED
-}
-
-enum ProposalStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-/// Student absence request for one class session (matrix row 11): the student or
-/// a linked parent creates it, the instructor (own class) or admin reviews it.
-/// Unique per (student, class, date) so one session cannot collect duplicates.
-model LeaveRequest {
-  id                String             @id @default(uuid()) @db.Uuid
-  studentId         String             @map("student_id") @db.Uuid
-  student           StudentProfile     @relation("LeaveRequestStudent", fields: [studentId], references: [id], onDelete: Restrict)
-  classId           String             @map("class_id") @db.Uuid
-  class             Class              @relation("LeaveRequestClass", fields: [classId], references: [id], onDelete: Restrict)
-  /// Account that submitted the request: the student, the linked parent, or the
-  /// admin creating on a student's behalf (NULL only for admin creation).
-  requestedByUserId String?            @map("requested_by_user_id") @db.Uuid
-  requestedBy       User?              @relation("LeaveRequestRequester", fields: [requestedByUserId], references: [id])
-  sessionDate       DateTime           @map("session_date") @db.Date
-  reason            String             @db.VarChar(500)
-  status            LeaveRequestStatus @default(PENDING)
-  reviewedByUserId  String?            @map("reviewed_by_user_id") @db.Uuid
-  reviewedBy        User?              @relation("LeaveRequestReviewer", fields: [reviewedByUserId], references: [id])
-  reviewedAt        DateTime?
-  reviewNote        String?            @db.VarChar(500)
-  createdAt         DateTime           @default(now()) @map("created_at")
-  updatedAt         DateTime           @updatedAt @map("updated_at")
-
-  @@unique([studentId, classId, sessionDate])
-  @@index([classId, sessionDate])
-  @@index([status])
-  @@map("leave_requests")
-}
-
-/// Instructor/master proposal to promote a student (matrix row 14). Recording the
-/// approval is advisory bookkeeping — the belt itself still changes only through
-/// an exam RESULT_PASS (plan 13.4).
-model PromotionProposal {
-  id               String         @id @default(uuid()) @db.Uuid
-  studentId        String         @map("student_id") @db.Uuid
-  student          StudentProfile @relation("PromotionProposalStudent", fields: [studentId], references: [id], onDelete: Restrict)
-  proposedRankId   Int            @map("proposed_rank_id")
-  proposedRank     BeltRank       @relation("ProposalTargetRank", fields: [proposedRankId], references: [id], onDelete: Restrict)
-  proposedByUserId String         @map("proposed_by_user_id") @db.Uuid
-  proposedBy       User           @relation("ProposalAuthor", fields: [proposedByUserId], references: [id], onDelete: Restrict)
-  note             String?        @db.VarChar(500)
-  status           ProposalStatus @default(PENDING)
-  reviewedByUserId String?        @map("reviewed_by_user_id") @db.Uuid
-  reviewedBy       User?          @relation("ProposalReviewer", fields: [reviewedByUserId], references: [id])
-  reviewedAt       DateTime?
-  reviewNote       String?        @db.VarChar(500)
-  createdAt        DateTime       @default(now()) @map("created_at")
-  updatedAt        DateTime       @updatedAt @map("updated_at")
-
-  @@index([studentId])
-  @@index([status])
-  @@map("promotion_proposals")
-}
-
-/// Periodic instructor evaluation of a student (matrix row 12). One evaluation
-/// per (student, author, period) while the period is given; NULL-period ad-hoc
-/// evaluations are unlimited (Postgres unique never collides on NULLs).
-model StudentEvaluation {
-  id           String         @id @default(uuid()) @db.Uuid
-  studentId    String         @map("student_id") @db.Uuid
-  student      StudentProfile @relation("EvaluationStudent", fields: [studentId], references: [id], onDelete: Restrict)
-  authorUserId String         @map("author_user_id") @db.Uuid
-  author       User           @relation("EvaluationAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
-  classId      String?        @map("class_id") @db.Uuid
-  class        Class?         @relation("EvaluationClass", fields: [classId], references: [id], onDelete: SetNull)
-  periodMonth  Int?           @map("period_month")
-  periodYear   Int?           @map("period_year")
-  /// 1..10; the meaning of the scale is the club's.
-  rating       Int
-  comment      String?        @db.VarChar(1000)
-  createdAt    DateTime       @default(now()) @map("created_at")
-  updatedAt    DateTime       @updatedAt @map("updated_at")
-
-  @@unique([studentId, authorUserId, periodMonth, periodYear])
-  @@index([studentId])
-  @@map("student_evaluations")
 }
 
 /// Discount code ("khuyến mãi", matrix row 23) applied at invoice creation.

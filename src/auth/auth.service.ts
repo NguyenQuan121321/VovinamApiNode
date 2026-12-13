@@ -18,15 +18,12 @@ import type { MailPort } from './mail/mail.port';
 import { MAIL_PORT } from './mail/mail.port';
 import { validatePasswordPolicy } from './domain/password-policy';
 import { RefreshTokenService } from './domain/refresh-token.service';
-import { sha256Hex, TokenService, type ActionPurpose } from './domain/token.service';
-import { SealService } from './mfa/seal.service';
-import { generateRecoveryCodes, TotpService, type TotpEnrollment } from './mfa/totp.service';
+import { TokenService, type ActionPurpose } from './domain/token.service';
 import type {
   ChangeEmailRequestDto,
   ChangePasswordDto,
   SensitiveOperationDto,
 } from './dto/account.dto';
-import type { MfaLoginVerifyDto, TotpDisableDto } from './dto/mfa.dto';
 import type {
   EmailOnlyDto,
   LoginDto,
@@ -55,8 +52,6 @@ export interface SessionTokens {
 }
 
 export interface LoginResult {
-  mfaRequired: boolean;
-  mfaToken?: string;
   tokens?: SessionTokens;
   user: PublicUser;
 }
@@ -66,7 +61,6 @@ export interface PublicUser {
   email: string;
   role: string;
   emailVerified: boolean;
-  mfaEnabled: boolean;
   createdAt: Date;
 }
 
@@ -80,8 +74,6 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly refreshTokens: RefreshTokenService,
     private readonly audit: AuditService,
-    private readonly seal: SealService,
-    private readonly totp: TotpService,
     @Inject(MAIL_PORT) private readonly mail: MailPort,
     @Inject(SHARED_STORE) private readonly store: SharedStore,
     @Inject(APP_LOGGER) private readonly logger: Logger,
@@ -299,26 +291,10 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
 
-    const mfaEnabled =
-      (await this.prisma.totpCredential.findUnique({ where: { userId: user.id } })) !== null;
-    if (mfaEnabled) {
-      this.audit.record({
-        userId: user.id,
-        event: 'login',
-        success: true,
-        ip,
-        detail: 'mfa_pending',
-      });
-      return {
-        mfaRequired: true,
-        mfaToken: this.tokens.signMfaPendingToken(user.id),
-        user: toPublicUser(user, true),
-      };
-    }
     const tokens = await this.issueSession(user.id, ip, userAgent);
     await this.alertOnNewIp(user, ip);
     this.audit.record({ userId: user.id, event: 'login', success: true, ip });
-    return { mfaRequired: false, tokens, user: toPublicUser(user, false) };
+    return { tokens, user: toPublicUser(user) };
   }
 
   /** Issues a session plus access/refresh pair. Caller must have fully authenticated the user. */
@@ -486,9 +462,7 @@ export class AuthService {
 
   async me(userId: string): Promise<PublicUser> {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    const mfaEnabled =
-      (await this.prisma.totpCredential.findUnique({ where: { userId } })) !== null;
-    return toPublicUser(user, mfaEnabled);
+    return toPublicUser(user);
   }
 
   async auditLog(
@@ -525,159 +499,6 @@ export class AuthService {
     };
   }
 
-  // ── MFA (TOTP + recovery codes) ─────────────────────────────────────────────
-
-  async totpEnable(userId: string): Promise<Omit<TotpEnrollment, 'secret'>> {
-    const existing = await this.prisma.totpCredential.findUnique({ where: { userId } });
-    if (existing !== null) {
-      throw new ConflictException('MFA is already enabled');
-    }
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    const enrollment = await this.totp.createEnrollment(user.email);
-    this.totp.stashPendingSecret(userId, enrollment.secret);
-    return { otpauthUrl: enrollment.otpauthUrl, qrDataUrl: enrollment.qrDataUrl };
-  }
-
-  async totpVerify(
-    userId: string,
-    code: string,
-    ip?: string,
-  ): Promise<{ recoveryCodes: string[] }> {
-    const secret = this.totp.takePendingSecret(userId);
-    if (secret === undefined) {
-      throw new BadRequestException('No pending MFA enrollment');
-    }
-    if (!this.totp.verifyCode(userId, secret, code)) {
-      throw new UnauthorizedException('Invalid verification code');
-    }
-    const codes = generateRecoveryCodes(10);
-    await this.prisma.$transaction([
-      this.prisma.totpCredential.create({
-        data: {
-          userId,
-          secretEncrypted: this.seal.seal(Buffer.from(secret)),
-          enabledAt: new Date(),
-        },
-      }),
-      ...codes.map((code) =>
-        this.prisma.recoveryCode.create({ data: { userId, codeHash: sha256Hex(code) } }),
-      ),
-    ]);
-    this.audit.record({ userId, event: 'mfa_enabled', success: true, ip });
-    return { recoveryCodes: codes };
-  }
-
-  async totpValidate(userId: string, code: string): Promise<{ valid: boolean }> {
-    const credential = await this.prisma.totpCredential.findUnique({ where: { userId } });
-    if (credential === null) {
-      throw new BadRequestException('MFA is not enabled');
-    }
-    const secret = this.seal.unseal(credential.secretEncrypted).toString();
-    if (!this.totp.validateCode(userId, secret, code)) {
-      throw new UnauthorizedException('Invalid verification code');
-    }
-    return { valid: true };
-  }
-
-  async totpDisable(
-    userId: string,
-    dto: TotpDisableDto,
-    ip?: string,
-  ): Promise<{ disabled: boolean }> {
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    await this.verifySensitiveCredentials(user, dto.password, dto.code);
-    await this.prisma.$transaction([
-      this.prisma.totpCredential.deleteMany({ where: { userId } }),
-      this.prisma.recoveryCode.deleteMany({ where: { userId } }),
-      this.prisma.session.updateMany({
-        where: { userId, revoked: false },
-        data: { revoked: true },
-      }),
-      this.prisma.refreshToken.updateMany({
-        where: { userId, revoked: false },
-        data: { revoked: true },
-      }),
-      this.prisma.user.update({ where: { id: userId }, data: { pwdVersion: { increment: 1 } } }),
-    ]);
-    this.audit.record({ userId, event: 'mfa_disabled', success: true, ip });
-    return { disabled: true };
-  }
-
-  async recoveryCodesRemaining(userId: string): Promise<{ remaining: number }> {
-    const remaining = await this.prisma.recoveryCode.count({ where: { userId, usedAt: null } });
-    return { remaining };
-  }
-
-  async mfaMethods(userId: string): Promise<Array<{ type: string; enabled: boolean }>> {
-    const credential = await this.prisma.totpCredential.findUnique({ where: { userId } });
-    return [{ type: 'totp', enabled: credential !== null }];
-  }
-
-  /** Second login leg when TOTP is enabled: mfa_pending token + TOTP or recovery code. */
-  async mfaLoginVerify(
-    dto: MfaLoginVerifyDto,
-    ip?: string,
-    userAgent?: string,
-  ): Promise<LoginResult> {
-    let userId: string;
-    try {
-      const claims = this.tokens.verify(dto.mfaToken, 'mfa_pending');
-      if (typeof claims.sub !== 'string') {
-        throw new Error('bad claims');
-      }
-      userId = claims.sub;
-    } catch {
-      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    this.totp.assertNotLocked(userId);
-    const credential = await this.prisma.totpCredential.findUnique({ where: { userId } });
-    if (credential === null) {
-      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    const secret = this.seal.unseal(credential.secretEncrypted).toString();
-    const totpOk = this.totp.verifyCode(userId, secret, dto.code);
-    let usedRecoveryCode = false;
-    if (!totpOk && dto.code.length === 8) {
-      const codeHash = sha256Hex(dto.code);
-      const row = await this.prisma.recoveryCode.findFirst({
-        where: { userId, codeHash, usedAt: null },
-      });
-      if (row !== null) {
-        await this.prisma.recoveryCode.update({
-          where: { id: row.id },
-          data: { usedAt: new Date() },
-        });
-        usedRecoveryCode = true;
-      }
-    }
-    if (!totpOk && !usedRecoveryCode) {
-      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (user.deletedAt !== null || !user.isActive) {
-      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    const tokens = await this.issueSession(user.id, ip, userAgent);
-    await this.alertOnNewIp(user, ip);
-    this.audit.record({
-      userId,
-      event: 'login',
-      success: true,
-      ip,
-      detail: usedRecoveryCode ? 'mfa_recovery_used' : 'mfa',
-    });
-    if (usedRecoveryCode) {
-      this.audit.record({ userId, event: 'mfa_recovery_used', success: true, ip });
-      await this.notify(
-        user.email,
-        'MFA_RECOVERY_USED',
-        'A recovery code was used to sign in',
-        'A single-use recovery code was used to sign in to your account. If this was not you, reset your password immediately.',
-      );
-    }
-    return { mfaRequired: false, tokens, user: toPublicUser(user, true) };
-  }
-
   // ── Account lifecycle ───────────────────────────────────────────────────────
 
   async changePassword(
@@ -692,7 +513,7 @@ export class AuthService {
       );
     }
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    await this.verifySensitiveCredentials(user, dto.currentPassword, dto.code);
+    await this.verifySensitiveCredentials(user, dto.currentPassword);
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
@@ -788,7 +609,7 @@ export class AuthService {
     ip?: string,
   ): Promise<{ deactivated: boolean }> {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    await this.verifySensitiveCredentials(user, dto.password, dto.code);
+    await this.verifySensitiveCredentials(user, dto.password);
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
@@ -871,25 +692,11 @@ export class AuthService {
     return { userId: claims.sub, jti: claims.jti, target: claims.target };
   }
 
-  /** Inline confirmation for sensitive operations: password (+ TOTP when enrolled, plan 4.2). */
-  private async verifySensitiveCredentials(
-    user: User,
-    password: string,
-    code?: string,
-  ): Promise<void> {
+  /** Inline confirmation for sensitive operations: current password (plan 4.2). */
+  private async verifySensitiveCredentials(user: User, password: string): Promise<void> {
     const passwordOk = await bcrypt.compare(password, user.passwordHash);
     if (!passwordOk) {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    const credential = await this.prisma.totpCredential.findUnique({ where: { userId: user.id } });
-    if (credential !== null) {
-      if (code === undefined) {
-        throw new BadRequestException('TOTP code required');
-      }
-      const secret = this.seal.unseal(credential.secretEncrypted).toString();
-      if (!this.totp.verifyCode(user.id, secret, code)) {
-        throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-      }
     }
   }
 
@@ -934,13 +741,12 @@ export class AuthService {
   }
 }
 
-export function toPublicUser(user: User, mfaEnabled: boolean): PublicUser {
+export function toPublicUser(user: User): PublicUser {
   return {
     id: user.id,
     email: user.email,
     role: user.role,
     emailVerified: user.emailVerifiedAt !== null,
-    mfaEnabled,
     createdAt: user.createdAt,
   };
 }

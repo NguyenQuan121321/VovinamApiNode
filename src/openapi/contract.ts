@@ -119,8 +119,7 @@ const E401: ErrorSpec = {
 };
 const E403: ErrorSpec = {
   status: 403,
-  description:
-    'Authenticated, but the role does not admit this operation (ADMIN MFA not enrolled also lands here on admin surfaces).',
+  description: 'Authenticated, but the role does not admit this operation.',
 };
 const E404: ErrorSpec = {
   status: 404,
@@ -143,39 +142,12 @@ const Tokens = ref('SessionTokensResponse');
 const auditPage = page(ref('AuditEntryResponse'));
 
 const loginData: JsonSchema = {
-  oneOf: [
-    {
-      type: 'object',
-      title: 'MFA required',
-      required: ['mfaRequired', 'mfaToken', 'user'],
-      properties: {
-        mfaRequired: b('A second factor is required before tokens are issued.', true),
-        mfaToken: s(
-          'Short-lived token; send it with POST /auth/mfa/login-verify.',
-          'eyJhbGciOiJIUzI1NiIs...',
-        ),
-        user: PublicUser,
-      },
-    },
-    {
-      type: 'object',
-      title: 'Session issued',
-      required: ['mfaRequired', 'tokens', 'user'],
-      properties: {
-        mfaRequired: b('No second factor required.', false),
-        tokens: Tokens,
-        user: PublicUser,
-      },
-    },
-  ],
-};
-
-const mfaMethod: JsonSchema = {
   type: 'object',
-  required: ['type', 'enabled'],
+  title: 'Session issued',
+  required: ['tokens', 'user'],
   properties: {
-    type: s('MFA method identifier.', 'totp'),
-    enabled: b('Whether the method is enrolled.', false),
+    tokens: Tokens,
+    user: PublicUser,
   },
 };
 
@@ -457,7 +429,7 @@ const examHistoryItem: JsonSchema = {
 
 /** Tag descriptions surfaced in Swagger UI. */
 export const TAG_DESCRIPTIONS: Record<string, string> = {
-  Auth: 'Registration, login, MFA, sessions and account lifecycle.',
+  Auth: 'Registration, login, sessions and account lifecycle.',
   AdminUsers: 'ADMIN backoffice over user accounts and the system-wide audit log.',
   Students: 'Student profiles: directory, self-service, invite codes and soft deletion.',
   Parents: 'Parent linking via single-use invite codes and child visibility.',
@@ -561,9 +533,9 @@ export const CONTRACT: Record<string, OpContract> = {
     },
   },
   'POST /api/v1/auth/login': {
-    summary: 'Log in (password, optional MFA)',
+    summary: 'Log in (password)',
     description:
-      'Verifies credentials and issues a session (access + refresh token). When TOTP MFA is enrolled the response instead carries a short-lived mfaToken — complete login via POST /auth/mfa/login-verify. Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.',
+      'Verifies credentials and issues a session (access + refresh token). Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.',
     auth: 'public',
     data: loginData,
     errors: [E400, E401, E429],
@@ -677,7 +649,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/auth/me': {
     summary: 'Current account',
     description:
-      'The authenticated account’s id, email, role, verification and MFA status — the "who am I" call for session bootstrap.',
+      'The authenticated account’s id, email, role and verification status — the "who am I" call for session bootstrap.',
     auth: 'bearer',
     data: PublicUser,
     errors: [E401],
@@ -685,7 +657,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/auth/me/audit-log': {
     summary: 'Own security audit log',
     description:
-      'Paginated security events of the calling account (logins, password changes, MFA, token reuse, ...), newest first — the "recent activity" screen.',
+      'Paginated security events of the calling account (logins, password changes, token reuse, ...), newest first — the "recent activity" screen.',
     auth: 'bearer',
     data: auditPage,
     query: [pageParam('page'), pageParam('limit')],
@@ -694,7 +666,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'POST /api/v1/auth/change-password': {
     summary: 'Change own password',
     description:
-      'Re-authenticates with the current password (plus TOTP code when MFA is on), applies the password policy, revokes all sessions and bumps the token version.',
+      'Re-authenticates with the current password, applies the password policy, revokes all sessions and bumps the token version.',
     auth: 'bearer',
     data: {
       type: 'object',
@@ -737,7 +709,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'POST /api/v1/auth/deactivate': {
     summary: 'Deactivate own account',
     description:
-      'Re-authenticates (password + TOTP when enrolled), soft-deletes the account, revokes all sessions and blocks future logins. Financial history is retained (soft deletion).',
+      'Re-authenticates with the current password, soft-deletes the account, revokes all sessions and blocks future logins. Financial history is retained (soft deletion).',
     auth: 'bearer',
     data: {
       type: 'object',
@@ -759,106 +731,6 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E429],
     requestExample: { password: 'VoSinh2026!z' },
-  },
-  'POST /api/v1/auth/mfa/login-verify': {
-    summary: 'Complete MFA login',
-    description:
-      'Exchanges the mfaToken from POST /auth/login (mfaRequired=true) plus a TOTP code (or an 8-char recovery code) for a full session. Failure budget: 5 wrong codes per 5 minutes lock the second factor out temporarily.',
-    auth: 'public',
-    data: {
-      type: 'object',
-      required: ['mfaRequired', 'tokens', 'user'],
-      properties: {
-        mfaRequired: b('Constant false: tokens are issued in the same response.', false),
-        tokens: Tokens,
-        user: PublicUser,
-      },
-    },
-    errors: [E400, E401, E429],
-    requestExample: { mfaToken: 'EXAMPLE_MFA_TOKEN_NOT_A_SECRET', code: '492031' },
-  },
-  'GET /api/v1/auth/mfa/methods': {
-    summary: 'List enrolled MFA methods',
-    description:
-      'Which second factors are enrolled on the account (currently only TOTP). Used to render account-security UI.',
-    auth: 'bearer',
-    data: { type: 'array', items: mfaMethod },
-    errors: [E401],
-  },
-  'POST /api/v1/auth/mfa/totp/enable': {
-    summary: 'Start TOTP enrollment',
-    description:
-      'Generates a TOTP secret (stored sealed) and returns the otpauth URL plus a QR data URL for the authenticator app. Enrollment is only ACTIVE after POST /auth/mfa/totp/verify succeeds; until then login does not require MFA.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['otpauthUrl', 'qrDataUrl'],
-      properties: {
-        otpauthUrl: s(
-          'otpauth:// URL to encode.',
-          'otpauth://totp/VovinamApiNode:thao.vovan%40example.com?secret=...',
-        ),
-        qrDataUrl: s('PNG data URL of the QR code to scan.', 'data:image/png;base64,...'),
-      },
-    },
-    errors: [E401],
-  },
-  'POST /api/v1/auth/mfa/totp/verify': {
-    summary: 'Confirm TOTP enrollment',
-    description:
-      'Confirms the pending enrollment with the first valid code. On success returns the ONE-TIME recovery codes (shown exactly once, store them) and MFA becomes mandatory for this account’s logins.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['recoveryCodes'],
-      properties: {
-        recoveryCodes: {
-          type: 'array',
-          description: 'Single-use 8-character recovery codes; only hashes are stored.',
-          items: { type: 'string', example: 'K7M2PQ4X' },
-        },
-      },
-    },
-    errors: [E400, E401],
-    requestExample: { code: '492031' },
-  },
-  'POST /api/v1/auth/mfa/totp/validate': {
-    summary: 'Validate a TOTP code',
-    description:
-      'Inline second-factor confirmation for sensitive screens (step-up). Shares the failure budget with all other TOTP surfaces (5 fails / 5 minutes).',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['valid'],
-      properties: { valid: b('Constant true; failures answer 401.', true) },
-    },
-    errors: [E400, E401],
-    requestExample: { code: '492031' },
-  },
-  'POST /api/v1/auth/mfa/totp/disable': {
-    summary: 'Disable TOTP MFA',
-    description:
-      'Re-authenticates with password + current TOTP code, removes the enrollment and revokes all sessions.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['disabled'],
-      properties: { disabled: b('Constant true.', true) },
-    },
-    errors: [E400, E401],
-    requestExample: { code: '492031', password: 'VoSinh2026!z' },
-  },
-  'GET /api/v1/auth/mfa/totp/recovery-codes': {
-    summary: 'Recovery codes remaining',
-    description:
-      'How many single-use recovery codes are still unused — the "codes left" indicator.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['remaining'],
-      properties: { remaining: i('Unused recovery codes left.', 7) },
-    },
-    errors: [E401],
   },
 
   // ── Admin users ───────────────────────────────────────────────────────────

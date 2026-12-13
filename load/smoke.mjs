@@ -1,18 +1,17 @@
 // Thesis-scale load smoke (plan 12 / TASK-05): measures throughput, p50/p95/p99
 // latency and error rate for a small endpoint mix, plus process CPU/RSS scraped
 // from /metrics. Uses only the repo's own runtime deps (fetch, @prisma/client,
-// bcryptjs, otplib); not a runtime component.
+// bcryptjs); not a runtime component.
 //
 // Scenarios (recorded workload assumption: ~300 users, one club, single instance):
 //   healthz   GET /healthz           — no auth, no DB: HTTP-stack floor
 //   readyz    GET /readyz            — SELECT 1: DB round-trip + HTTP overhead
 //   classes   GET /api/v1/classes    — any-authenticated indexed DB read (page 1)
-//   invoices  GET /api/v1/invoices   — ADMIN route: exercises the ADMIN MFA guard path
+//   invoices  GET /api/v1/invoices   — ADMIN route: exercises the role-guard path
 //
 // Setup: parses the repo .env (Windows node does not inherit WSL env vars),
 // seeds an ADMIN + INSTRUCTOR directly through Prisma (verified emails; an
-// existing admin with MFA is never overwritten), logs in, enrolls TOTP over the
-// real API (ADMIN MFA enforcement, plan 4.1), then creates a small dataset
+// existing admin is never overwritten), logs in, then creates a small dataset
 // (20 classes, 10 students + invoices) before measuring.
 //
 // Usage: node load/smoke.mjs  (BASE_URL / CONCURRENCY / DURATION_SECONDS optional overrides)
@@ -48,7 +47,6 @@ const METRICS_TOKEN = process.env.METRICS_TOKEN ?? '';
 
 const { PrismaClient } = await import('@prisma/client');
 const { default: bcryptjs } = await import('bcryptjs');
-const { authenticator } = await import('otplib');
 const prisma = new PrismaClient();
 
 async function call(method, path, { token, body } = {}) {
@@ -66,13 +64,7 @@ async function call(method, path, { token, body } = {}) {
 
 async function seedUsers() {
   const passwordHash = await bcryptjs.hash(ADMIN_PASSWORD, 10);
-  // A previous run's TOTP credential would turn the login into an mfa_pending
-  // flow the script cannot complete (the stored secret is sealed from a secret
-  // this run never saw) — reset it; this is throwaway load data.
-  await prisma.totpCredential.deleteMany({
-    where: { user: { email: ADMIN_EMAIL } },
-  });
-  // An existing admin (possibly with MFA enabled) is never overwritten.
+  // An existing admin is never overwritten.
   await prisma.user.upsert({
     where: { email: ADMIN_EMAIL },
     update: {},
@@ -103,26 +95,6 @@ async function loginAdmin() {
   });
   if (login.status !== 200) throw new Error(`admin login failed: ${login.status}`);
   return login.json.data.tokens.accessToken;
-}
-
-/** Enrolls TOTP over the real API (the ADMIN MFA guard requires it for admin routes). */
-async function enrollTotp(token) {
-  const enable = await call('POST', '/api/v1/auth/mfa/totp/enable', { token });
-  if (enable.status !== 201) throw new Error(`totp enable failed: ${enable.status}`);
-  const secret = /secret=([A-Z2-7]+)/.exec(enable.json.data.otpauthUrl)?.[1];
-  if (secret === undefined) throw new Error('no TOTP secret in otpauth URL');
-  const verify = async (epoch) => {
-    const verifier = authenticator.create({ ...authenticator.options, epoch });
-    return call('POST', '/api/v1/auth/mfa/totp/verify', {
-      token,
-      body: { code: verifier.generate(secret) },
-    });
-  };
-  const first = await verify(Date.now());
-  if (first.status !== 201) {
-    const second = await verify(Date.now() + 30_000);
-    if (second.status !== 201) throw new Error(`totp verify failed: ${second.status}`);
-  }
 }
 
 async function seedDataset(token, instructorId) {
@@ -229,7 +201,6 @@ async function runScenario(name, path, token) {
 try {
   const instructorId = await seedUsers();
   const adminToken = await loginAdmin();
-  await enrollTotp(adminToken);
   await seedDataset(adminToken, instructorId);
 
   const metricsBefore = await scrapeProcessMetrics();

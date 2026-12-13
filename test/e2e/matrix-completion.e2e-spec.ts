@@ -4,7 +4,6 @@ import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
 import { AuditService } from '../../src/auth/audit/audit.service';
-import { enrollTotp } from './helpers/mfa';
 
 /**
  * Admin backoffice completion (matrix rows 2/4/5/6/17/24/29/30): user/instructor
@@ -75,7 +74,6 @@ describe('Admin backoffice completion (e2e)', () => {
       });
     }
     adminToken = await login(users.admin);
-    await enrollTotp(app, adminToken);
     studentToken = await login(users.student);
     instructorToken = await login(users.instructor);
     const instructor = await prisma.user.findUniqueOrThrow({ where: { email: users.instructor } });

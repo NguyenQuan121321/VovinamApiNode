@@ -21,13 +21,6 @@ describe('AuthController', () => {
     requestChangeEmail: jest.fn(),
     confirmChangeEmail: jest.fn(),
     deactivate: jest.fn(),
-    mfaLoginVerify: jest.fn(),
-    mfaMethods: jest.fn(),
-    totpEnable: jest.fn(),
-    totpVerify: jest.fn(),
-    totpValidate: jest.fn(),
-    totpDisable: jest.fn(),
-    recoveryCodesRemaining: jest.fn(),
   };
   const controller = new AuthController(auth as never);
 
@@ -94,25 +87,11 @@ describe('AuthController', () => {
     expect(auth.deactivate).toHaveBeenCalledTimes(2);
   });
 
-  it('delegates MFA endpoints', async () => {
-    await controller.mfaLoginVerify({ mfaToken: 'm', code: '123456' } as never, req);
-    await controller.mfaMethods(authedReq.user as never);
-    await controller.totpEnable(authedReq.user as never);
-    await controller.totpVerify(authedReq.user as never, { code: '123456' } as never, req);
-    await controller.totpValidate(authedReq.user as never, { code: '123456' } as never);
-    await controller.totpDisable(authedReq.user as never, {} as never, req);
-    await controller.recoveryCodes(authedReq.user as never);
-    expect(auth.mfaLoginVerify).toHaveBeenCalledWith(
-      { mfaToken: 'm', code: '123456' },
-      '127.0.0.1',
-      'ua',
-    );
-    expect(auth.mfaMethods).toHaveBeenCalledWith('u-1');
-    expect(auth.totpEnable).toHaveBeenCalledWith('u-1');
-    expect(auth.totpVerify).toHaveBeenCalledWith('u-1', '123456', '127.0.0.1');
-    expect(auth.totpValidate).toHaveBeenCalledWith('u-1', '123456');
-    expect(auth.totpDisable).toHaveBeenCalledWith('u-1', {}, '127.0.0.1');
-    expect(auth.recoveryCodesRemaining).toHaveBeenCalledWith('u-1');
+  it('exposes no MFA surface (D1: TOTP replaced by Redis CAPTCHA + lockout in V20-02)', () => {
+    // Regression guard for the removed endpoints: none of the TOTP / recovery-code
+    // handlers may return, otherwise an un-enforced second factor would come back.
+    const members = Object.getOwnPropertyNames(Object.getPrototypeOf(controller));
+    expect(members.filter((name) => /mfa|totp|recovery/i.test(name))).toEqual([]);
   });
 
   it('revokeSession resolves with revoked true', async () => {

@@ -7,7 +7,7 @@ import { EnvService } from '../config/env.service';
 
 /**
  * Strict fixed-window per-IP limiter for the /auth surface (register, login,
- * refresh, verification mail, reset, MFA). The global throttle (RATE_LIMIT_*)
+ * refresh, verification mail, reset). The global throttle (RATE_LIMIT_*)
  * covers the whole API; this second tier closes the abuse windows that only
  * need a handful of requests to matter: credential stuffing, mail bombing via
  * resend/forgot, and verification-token guessing.
