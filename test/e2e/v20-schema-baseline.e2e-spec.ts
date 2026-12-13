@@ -439,15 +439,28 @@ describe('V20-01 schema baseline: exclusion constraints, keys and review columns
           data: { examId: exam.id, studentId: ids.student1, invoiceId: invoice.id, fee: 30_000 },
         });
         try {
+          // Which error Prisma raises for a delete that RESTRICT blocks depends on
+          // the server. Up to PostgreSQL 17 it is SQLSTATE 23503, mapped to P2003.
+          // PostgreSQL 18 gives RESTRICT its own code, 23001, which Prisma does not
+          // map: an unknown-request error that names the constraint.
+          const settings = await prisma.$queryRaw<Array<{ server_version_num: string }>>`
+            SELECT current_setting('server_version_num') AS server_version_num`;
+          // 180006: the first two digits are the major version.
+          const serverMajor = Math.floor(Number(settings[0]?.server_version_num) / 10_000);
+          expect(serverMajor).toBeGreaterThanOrEqual(1);
           const caught = await rejectionOf(() =>
             prisma.invoice.delete({ where: { id: invoice.id } }),
           );
-          // RESTRICT raises SQLSTATE 23001, which Prisma does not map to P2003: the
-          // rejection is an unknown-request error that names the constraint.
-          expect(caught).toBeInstanceOf(Prisma.PrismaClientUnknownRequestError);
-          const message = (caught as Error).message;
-          expect(message).toContain('23001');
-          expect(message).toContain('exam_candidates_invoice_id_fkey');
+          expect(caught).toBeDefined();
+          if (serverMajor >= 18) {
+            expect(caught).toBeInstanceOf(Prisma.PrismaClientUnknownRequestError);
+            const message = (caught as Error).message;
+            expect(message).toContain('23001');
+            expect(message).toContain('exam_candidates_invoice_id_fkey');
+          } else {
+            expect(caught).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+            expect((caught as Prisma.PrismaClientKnownRequestError).code).toBe('P2003');
+          }
         } finally {
           await prisma.examCandidate.delete({ where: { id: candidate.id } });
           await prisma.invoice.delete({ where: { id: invoice.id } });
