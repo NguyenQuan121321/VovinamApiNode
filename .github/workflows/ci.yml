@@ -228,9 +228,20 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://vovinam:vovinam@localhost:5432/vovinam_test?schema=public
+      # The API refuses to boot while Redis cannot be pinged (fail-fast REDIS_URL, D1).
+      REDIS_URL: redis://localhost:6379
       JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
       APP_ENCRYPTION_KEY: abababababababababababababababababababababababababababababababab
     steps:

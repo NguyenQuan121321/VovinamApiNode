@@ -20,6 +20,7 @@ const config: Config = {
     './src/auth/': coverageFloor,
     './src/billing/': coverageFloor,
     './src/classes/': coverageFloor,
+    './src/redis/': coverageFloor,
   },
   testEnvironment: 'node',
   clearMocks: true,

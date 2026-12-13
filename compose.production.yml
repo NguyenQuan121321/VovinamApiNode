@@ -14,6 +14,17 @@ services:
       timeout: 5s
       retries: 10
 
+  # Backs the login-failure counter and CAPTCHA (D1). The API refuses to start
+  # while this service cannot be pinged, so it must be healthy first.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   api:
     image: ${VOVINAM_IMAGE:?VOVINAM_IMAGE must identify a tested immutable image}
     restart: unless-stopped
@@ -26,6 +37,8 @@ services:
       - '127.0.0.1:3000:3000'
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     stop_grace_period: 60s
     healthcheck:

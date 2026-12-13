@@ -6,6 +6,9 @@ import 'reflect-metadata';
 // beforeAll. DATABASE_URL is intentionally not defaulted: e2e needs a real Postgres.
 process.env.NODE_ENV ??= 'test';
 process.env.SWAGGER_ENABLED = 'true';
+// e2e also needs a real Redis: the API refuses to boot while it cannot be pinged
+// (fail-fast REDIS_URL), so this only names the default local instance.
+process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
 process.env.METRICS_TOKEN ??= 'e2e-metrics-token-0123456789';
 process.env.JWT_SECRET ??= 'e2e-jwt-secret-0123456789abcdef0123456789abcdef';
 process.env.APP_ENCRYPTION_KEY ??= 'ab'.repeat(32);

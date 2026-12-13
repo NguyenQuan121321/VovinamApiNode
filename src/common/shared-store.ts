@@ -19,7 +19,9 @@ export interface SharedStore {
 /**
  * Single-instance store behind the SharedStore interface (plan section 3): the jti
  * denylist, lockout and rate-limit counters live here until a Redis-backed
- * implementation is needed for horizontal scaling.
+ * implementation is needed for horizontal scaling. The v20 auth counters are the
+ * exception: `auth:fail:*` and `auth:captcha:*` are Redis-only with no in-memory
+ * fallback (D1, see src/redis).
  */
 @Injectable()
 export class InMemorySharedStore implements SharedStore, OnModuleDestroy {
