@@ -19,6 +19,9 @@ services:
   redis:
     image: redis:8-alpine
     restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - production_redisdata:/data
     healthcheck:
       test: ['CMD-SHELL', 'redis-cli ping']
       interval: 10s
@@ -29,8 +32,8 @@ services:
     image: ${VOVINAM_IMAGE:?VOVINAM_IMAGE must identify a tested immutable image}
     restart: unless-stopped
     env_file: .env.production
+    # Dockerfile defaults NODE_ENV=production; .env.production may set staging or production.
     environment:
-      NODE_ENV: production
       PORT: 3000
       TRUST_PROXY_HOPS: 1
     ports:
@@ -52,15 +55,36 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 30s
 
   migrate:
     profiles: ['operations']
     image: ${VOVINAM_IMAGE:?VOVINAM_IMAGE is required}
     env_file: .env.production
-    command: ['npx', 'prisma', 'migrate', 'deploy']
+    command: ['./node_modules/.bin/prisma', 'migrate', 'deploy']
     depends_on:
       db:
         condition: service_healthy
 
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      VPS_DOMAIN: ${VPS_DOMAIN:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   production_pgdata:
+  production_redisdata:
+  caddy_data:
+  caddy_config:
