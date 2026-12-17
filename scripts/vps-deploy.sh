@@ -114,8 +114,17 @@ fi
 echo "[4/6] Running Prisma migrations..."
 compose run --rm migrate
 
-echo "[5/6] Starting api and caddy..."
-compose up -d --remove-orphans api caddy
+REVERSE_PROXY="$(grep -E '^VPS_REVERSE_PROXY=' "$ENV_FILE" | head -n 1 | cut -d '=' -f 2- || true)"
+if [[ -z "$REVERSE_PROXY" ]]; then
+  REVERSE_PROXY="caddy"
+fi
+
+echo "[5/6] Starting api (reverse proxy mode: ${REVERSE_PROXY})..."
+if [[ "$REVERSE_PROXY" == "caddy" ]]; then
+  compose --profile caddy up -d --remove-orphans api caddy
+else
+  compose up -d --remove-orphans api
+fi
 
 echo "[6/6] Waiting for API readiness on 127.0.0.1:3000/readyz..."
 READY="false"
@@ -136,7 +145,11 @@ if [[ "$READY" != "true" ]]; then
     if [[ -n "$ROLLBACK_IMAGE" && "$ROLLBACK_IMAGE" != "$IMAGE_REF" ]]; then
       echo "Rolling back to previous image ${ROLLBACK_IMAGE}..." >&2
       set_env_image "$ROLLBACK_IMAGE"
-      compose up -d --remove-orphans api caddy || true
+      if [[ "$REVERSE_PROXY" == "caddy" ]]; then
+        compose --profile caddy up -d --remove-orphans api caddy || true
+      else
+        compose up -d --remove-orphans api || true
+      fi
     fi
   fi
   exit 1

@@ -15,7 +15,7 @@ Internet (HTTPS 443 / HTTP 80)
 ```
 
 - PostgreSQL (`db`) and Redis (`redis`) are **never** published on host ports.
-- `api` binds strictly to `127.0.0.1:3000` on the host; external traffic enters only through Caddy on ports `80` and `443`.
+- `api` binds strictly to `127.0.0.1:${HOST_API_PORT:-3000}` on the host; external traffic enters only through Caddy (`VPS_REVERSE_PROXY=caddy`) or an existing host Nginx + Certbot (`VPS_REVERSE_PROXY=nginx`) on ports `80` and `443`.
 - Keep one `api` instance unless shared distributed stores are explicitly tested and enabled (`docs/OPERATIONS.md`).
 
 ## 1. First-Time VPS Provisioning
@@ -95,8 +95,16 @@ bash scripts/vps-deploy.sh vovinam-api:<tag> /opt/vovinam-api --no-pull
 2. Ensures `db` and `redis` are healthy.
 3. Dumps a compressed pre-migration PostgreSQL backup to `backups/` (retaining the 14 newest files).
 4. Runs `compose run --rm migrate` (`./node_modules/.bin/prisma migrate deploy`).
-5. Starts `api` and `caddy` and polls `http://127.0.0.1:3000/readyz`.
+5. Starts `api` (and `caddy` when `VPS_REVERSE_PROXY=caddy`; skips `caddy` when `VPS_REVERSE_PROXY=nginx`) and polls `http://127.0.0.1:3000/readyz` inside the container.
 6. Automatically rolls back `.env.production` and recreates `api` if readiness fails.
+
+### Shared-VPS Host Nginx Mode (`VPS_REVERSE_PROXY=nginx`)
+
+When sharing a VPS where host Nginx already owns ports `80`/`443` (and another service binds `127.0.0.1:3000`):
+
+1. Set `HOST_API_PORT=3001` and `VPS_REVERSE_PROXY=nginx` in `/opt/vovinam-api/.env.production`.
+2. Copy `deploy/nginx-vovinam-api.conf` to `/etc/nginx/sites-available/vovinam-api-node`, update `server_name` and `proxy_pass` port if needed, enable it in `/etc/nginx/sites-enabled/`, test with `nginx -t`, and issue HTTPS via `certbot --nginx -d api.example.com --redirect`.
+3. Note `X-Forwarded-For $remote_addr` in `deploy/nginx-vovinam-api.conf` strips untrusted client-supplied forwarded headers so `TRUST_PROXY_HOPS=1` resolves the true client IP.
 
 ## 4. Custom Domain Migration (from `sslip.io`)
 

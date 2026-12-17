@@ -37,7 +37,7 @@ services:
       PORT: 3000
       TRUST_PROXY_HOPS: 1
     ports:
-      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:${HOST_API_PORT:-3000}:3000'
     depends_on:
       db:
         condition: service_healthy
@@ -67,6 +67,7 @@ services:
         condition: service_healthy
 
   caddy:
+    profiles: ['caddy']
     image: caddy:2.10-alpine
     restart: unless-stopped
     ports:
