@@ -408,46 +408,58 @@ describe('Matrix workflows (e2e)', () => {
   it('promotion proposals: instructor proposes, admin approves (row 14)', async () => {
     const created = await send(
       'post',
-      '/api/v1/promotion-proposals',
-      { studentId: studentProfileId, proposedRankId: targetRank.id, note: 'Technically ready' },
+      '/api/v1/promotions',
+      {
+        studentId: studentProfileId,
+        classId,
+        proposedRankId: targetRank.id,
+        note: 'Technically ready',
+      },
       instructorToken,
     ).expect(201);
     const proposalId = created.body.data.id as string;
+    expect(created.body.data.version).toBe(1);
 
     await send(
       'post',
-      '/api/v1/promotion-proposals',
-      { studentId: studentProfileId, proposedRankId: targetRank.id },
+      '/api/v1/promotions',
+      { studentId: studentProfileId, classId, proposedRankId: targetRank.id },
       instructorToken,
     ).expect(409);
 
     // A rank at or below the student's current rank is not a promotion (409).
     await send(
       'post',
-      '/api/v1/promotion-proposals',
-      { studentId: studentProfileId, proposedRankId: midRank.id },
+      '/api/v1/promotions',
+      { studentId: studentProfileId, classId, proposedRankId: midRank.id },
       instructorToken,
     ).expect(409);
 
-    const own = await get('/api/v1/promotion-proposals', studentToken).expect(200);
+    const own = await get('/api/v1/promotions', studentToken).expect(200);
     expect(own.body.data.total).toBe(1);
 
     await send(
       'post',
-      `/api/v1/promotion-proposals/${proposalId}/review`,
-      { status: 'APPROVED' },
+      `/api/v1/promotions/${proposalId}/actions/approve`,
+      { expectedVersion: 1 },
       instructorToken,
     ).expect(403);
     await send(
       'post',
-      `/api/v1/promotion-proposals/${proposalId}/review`,
-      { status: 'APPROVED' },
+      `/api/v1/promotions/${proposalId}/actions/approve`,
+      { expectedVersion: 99 },
+      adminToken,
+    ).expect(409);
+    await send(
+      'post',
+      `/api/v1/promotions/${proposalId}/actions/approve`,
+      { expectedVersion: 1 },
       adminToken,
     ).expect(200);
     await send(
       'post',
-      `/api/v1/promotion-proposals/${proposalId}/review`,
-      { status: 'REJECTED' },
+      `/api/v1/promotions/${proposalId}/actions/reject`,
+      { expectedVersion: 2, reason: 'Too late' },
       adminToken,
     ).expect(409);
   });

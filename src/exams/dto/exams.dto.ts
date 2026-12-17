@@ -1,13 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsDateString,
-  IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -34,29 +38,59 @@ export class CreateBeltExamDto {
   @IsDateString()
   examDate!: string;
 
+  @ApiPropertyOptional({ description: 'Exam start time HH:mm (VN).', example: '08:00' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'startTime must be HH:mm' })
+  startTime?: string;
+
   @ApiPropertyOptional({ description: 'Exam venue.', example: 'Nhà thi đấu Q.1' })
   @IsOptional()
   @IsString()
   @MaxLength(255)
   location?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'BeltRank id the exam promotes to (must be an active rank).',
     example: 4,
   })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  targetRankId!: number;
+  @Min(1)
+  targetRankId?: number;
 
-  @ApiProperty({ description: 'Exam fee in VND (integer).', example: 150000 })
+  @ApiPropertyOptional({
+    description: 'Alias of targetRankId (BA rankId).',
+    example: 4,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Exam fee in VND (integer, defaults to 0).',
+    example: 150000,
+  })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
   @Max(1_000_000_000)
-  feeAmount!: number;
+  feeAmount?: number;
+
+  @ApiPropertyOptional({ description: 'Alias of feeAmount (BA fee).', example: 150000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  fee?: number;
 
   @ApiPropertyOptional({
-    description: 'Maximum number of active registrations; omit for unbounded.',
+    description: 'Maximum number of active registrations/candidates; omit for unbounded.',
     example: 40,
   })
   @IsOptional()
@@ -66,13 +100,63 @@ export class CreateBeltExamDto {
   @Max(1000)
   capacity?: number;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      'Registration deadline (ISO 8601); must not be after the exam date. Later registrations are rejected.',
+      'Registration deadline (ISO 8601); must not be after the exam date. Defaults to examDate when omitted.',
     example: '2026-03-20',
   })
+  @IsOptional()
   @IsDateString()
-  registrationDeadline!: string;
+  registrationDeadline?: string;
+
+  @ApiPropertyOptional({
+    description: 'Organizing Province UUID.',
+    example: '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  provinceId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Organizing Ward UUID.',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  wardId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Host Club UUID.',
+    example: '8f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  hostClubId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Exam scope level.',
+    enum: ['PROVINCE', 'WARD', 'CLUB'],
+    example: 'WARD',
+  })
+  @IsOptional()
+  @IsIn(['PROVINCE', 'WARD', 'CLUB'])
+  examScope?: 'PROVINCE' | 'WARD' | 'CLUB';
+
+  @ApiPropertyOptional({
+    description: 'Textual rank range covered by the exam.',
+    example: 'LAM_1..VANG_3',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  rankRange?: string;
+
+  @ApiPropertyOptional({
+    description: 'Examiner user ids (array of UUID strings or comma-separated string).',
+    oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+  })
+  @IsOptional()
+  examinerIds?: string | string[];
 }
 
 export class UpdateBeltExamDto {
@@ -93,6 +177,12 @@ export class UpdateBeltExamDto {
   @IsDateString()
   examDate?: string;
 
+  @ApiPropertyOptional({ description: 'Exam start time HH:mm (VN).', example: '08:00' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'startTime must be HH:mm' })
+  startTime?: string;
+
   @ApiPropertyOptional({ description: 'Exam venue.', example: 'Nhà thi đấu Q.1' })
   @IsOptional()
   @IsString()
@@ -106,7 +196,18 @@ export class UpdateBeltExamDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(1)
   targetRankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Alias of targetRankId (BA rankId).',
+    example: 4,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankId?: number;
 
   @ApiPropertyOptional({ description: 'Exam fee in VND (integer).', example: 150000 })
   @IsOptional()
@@ -116,7 +217,18 @@ export class UpdateBeltExamDto {
   @Max(1_000_000_000)
   feeAmount?: number;
 
-  @ApiPropertyOptional({ description: 'Maximum number of active registrations.', example: 40 })
+  @ApiPropertyOptional({ description: 'Alias of feeAmount (BA fee).', example: 150000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  fee?: number;
+
+  @ApiPropertyOptional({
+    description: 'Maximum number of active registrations/candidates.',
+    example: 40,
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -139,19 +251,230 @@ export class UpdateBeltExamDto {
     example: 'OPEN',
   })
   @IsOptional()
-  @IsEnum(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'])
+  @IsIn(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'])
   status?: 'DRAFT' | 'OPEN' | 'CLOSED' | 'COMPLETED' | 'CANCELLED';
+
+  @ApiPropertyOptional({ description: 'Organizing Province UUID.' })
+  @IsOptional()
+  @IsUUID()
+  provinceId?: string;
+
+  @ApiPropertyOptional({ description: 'Organizing Ward UUID.' })
+  @IsOptional()
+  @IsUUID()
+  wardId?: string;
+
+  @ApiPropertyOptional({ description: 'Host Club UUID.' })
+  @IsOptional()
+  @IsUUID()
+  hostClubId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Exam scope level.',
+    enum: ['PROVINCE', 'WARD', 'CLUB'],
+  })
+  @IsOptional()
+  @IsIn(['PROVINCE', 'WARD', 'CLUB'])
+  examScope?: 'PROVINCE' | 'WARD' | 'CLUB';
+
+  @ApiPropertyOptional({ description: 'Textual rank range covered by the exam.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  rankRange?: string;
+
+  @ApiPropertyOptional({
+    description: 'Examiner user ids (array of UUID strings or comma-separated string).',
+    oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+  })
+  @IsOptional()
+  examinerIds?: string | string[];
 }
 
 export class ListExamsQueryDto extends PageDto {
   @ApiPropertyOptional({
-    description: 'Filter by lifecycle status.',
-    enum: ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'],
+    description: 'Filter by lifecycle status or v20 approval status.',
+    enum: ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED', 'PENDING', 'APPROVED', 'REJECTED'],
     example: 'OPEN',
   })
   @IsOptional()
-  @IsEnum(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'])
-  status?: 'DRAFT' | 'OPEN' | 'CLOSED' | 'COMPLETED' | 'CANCELLED';
+  @IsIn(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED', 'PENDING', 'APPROVED', 'REJECTED'])
+  status?:
+    'DRAFT' | 'OPEN' | 'CLOSED' | 'COMPLETED' | 'CANCELLED' | 'PENDING' | 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({
+    description: 'Filter by v20 approval status.',
+    enum: ['PENDING', 'APPROVED', 'REJECTED'],
+    example: 'APPROVED',
+  })
+  @IsOptional()
+  @IsIn(['PENDING', 'APPROVED', 'REJECTED'])
+  approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({ description: 'Filter by Province UUID.' })
+  @IsOptional()
+  @IsUUID()
+  provinceId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by Ward UUID.' })
+  @IsOptional()
+  @IsUUID()
+  wardId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by host Club UUID.' })
+  @IsOptional()
+  @IsUUID()
+  hostClubId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by exam scope.',
+    enum: ['PROVINCE', 'WARD', 'CLUB'],
+  })
+  @IsOptional()
+  @IsIn(['PROVINCE', 'WARD', 'CLUB'])
+  examScope?: 'PROVINCE' | 'WARD' | 'CLUB';
+
+  @ApiPropertyOptional({ description: 'Search by code, title, or location.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class ApproveBeltExamDto {
+  @ApiProperty({ description: 'Optimistic-lock version seen by the reviewer.', example: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({ description: 'Optional approval note.', example: 'Approved' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @ApiPropertyOptional({ description: 'Optional approval note alias.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class RejectBeltExamDto {
+  @ApiProperty({ description: 'Optimistic-lock version seen by the reviewer.', example: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiProperty({ description: 'Mandatory rejection reason.', example: 'Hồ sơ chưa đủ điều kiện' })
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class UnlockBeltExamResultsDto {
+  @ApiProperty({
+    description: 'Mandatory reason for reopening locked exam results (ADMIN only).',
+    example: 'Phúc khảo và cập nhật lại điểm đối kháng',
+  })
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class ListExamCandidatesQueryDto extends PageDto {
+  @ApiPropertyOptional({
+    description: 'Filter by candidate approval state.',
+    enum: ['PENDING', 'APPROVED', 'REJECTED'],
+  })
+  @IsOptional()
+  @IsIn(['PENDING', 'APPROVED', 'REJECTED'])
+  approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({ description: 'Filter by candidate Club UUID.' })
+  @IsOptional()
+  @IsUUID()
+  clubId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by guest candidate source Ward UUID.' })
+  @IsOptional()
+  @IsUUID()
+  sourceWardId?: string;
+
+  @ApiPropertyOptional({ description: 'Search by student name or studentCode.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class AddExamCandidatesDto {
+  @ApiProperty({
+    description: 'StudentProfile UUIDs to add to the exam candidate list.',
+    type: [String],
+    example: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  studentIds!: string[];
+
+  @ApiPropertyOptional({
+    description: 'Override target BeltRank id (defaults to exam targetRankId).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  targetRankId?: number;
+
+  @ApiPropertyOptional({ description: 'Alias of targetRankId.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankId?: number;
+
+  @ApiPropertyOptional({ description: 'Override exam fee in VND (defaults to exam feeAmount).' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  fee?: number;
+}
+
+export class ReviewExamCandidatesDto {
+  @ApiProperty({
+    description: 'ExamCandidate UUIDs to approve or reject.',
+    type: [String],
+    example: ['a1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  candidateIds!: string[];
+
+  @ApiProperty({
+    description: 'Guest candidate review decision.',
+    enum: ['APPROVED', 'REJECTED'],
+    example: 'APPROVED',
+  })
+  @IsIn(['APPROVED', 'REJECTED'])
+  decision!: 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({
+    description: 'Decision reason (required on REJECTED).',
+    example: 'Đủ điều kiện tham dự',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 export class RegisterExamDto {
@@ -171,7 +494,7 @@ export class ExamResultDto {
     enum: ['RESULT_PASS', 'RESULT_FAIL'],
     example: 'RESULT_PASS',
   })
-  @IsEnum(['RESULT_PASS', 'RESULT_FAIL'])
+  @IsIn(['RESULT_PASS', 'RESULT_FAIL'])
   status!: 'RESULT_PASS' | 'RESULT_FAIL';
 
   @ApiPropertyOptional({

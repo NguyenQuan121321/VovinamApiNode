@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -9,60 +10,95 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/guards/roles.decorator';
+import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
-import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RequirePermission } from '../auth/guards/permissions.decorator';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import { PromotionsService } from './promotions.service';
 import {
+  ApproveProposalDto,
+  BulkReviewProposalsDto,
   CreatePromotionProposalDto,
   ListProposalsQueryDto,
-  ReviewProposalDto,
+  RejectProposalDto,
   UpdateProposalDto,
 } from './dto/promotions.dto';
 
 /**
- * Promotion proposals (matrix row 14): HLV proposes (C), Võ sư approves (A),
- * students see their own (V). Instructors propose only for own-class students —
- * the ownership guard enforces it with the uniform 404.
+ * Promotion proposals ("đề xuất thăng đai", UC-21.01..UC-21.14):
+ * HLV/Master/Admin proposes (C), Master/Admin reviews (A) with optimistic
+ * locking (`expectedVersion`) or class-scoped `bulk-review`. Advisory only:
+ * belt rank changes exclusively when an ExamResult is approved as PASS.
  */
-@Controller('promotion-proposals')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@ApiTags('Promotions')
+@Controller('promotions')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class PromotionsController {
   constructor(private readonly promotions: PromotionsService) {}
 
-  @Post()
-  @Roles('ADMIN', 'INSTRUCTOR')
-  create(@CurrentUser() caller: AuthenticatedUser, @Body() dto: CreatePromotionProposalDto) {
-    return this.promotions.create(caller, dto);
-  }
-
   @Get()
-  @Roles('ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT')
+  @RequirePermission('promotions', 'V')
   list(@CurrentUser() caller: AuthenticatedUser, @Query() query: ListProposalsQueryDto) {
     return this.promotions.list(caller, query);
   }
 
+  @Post()
+  @RequirePermission('promotions', 'C')
+  create(@CurrentUser() caller: AuthenticatedUser, @Body() dto: CreatePromotionProposalDto) {
+    return this.promotions.create(caller, dto);
+  }
+
+  @Post('bulk-review')
+  @HttpCode(200)
+  @RequirePermission('promotions', 'A')
+  bulkReview(@CurrentUser() caller: AuthenticatedUser, @Body() dto: BulkReviewProposalsDto) {
+    return this.promotions.bulkReview(caller, dto);
+  }
+
+  @Get(':id')
+  @RequirePermission('promotions', 'V')
+  getById(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.promotions.getById(caller, id);
+  }
+
   @Patch(':id')
-  @Roles('ADMIN', 'INSTRUCTOR')
-  updateNote(
+  @RequirePermission('promotions', 'E')
+  update(
     @CurrentUser() caller: AuthenticatedUser,
     @Param('id', ParseUuidPipe) id: string,
     @Body() dto: UpdateProposalDto,
   ) {
-    return this.promotions.updateNote(caller, id, dto);
+    return this.promotions.update(caller, id, dto);
   }
 
-  @Post(':id/review')
+  @Delete(':id')
+  @RequirePermission('promotions', 'D')
+  remove(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.promotions.remove(caller, id);
+  }
+
+  @Post(':id/actions/approve')
   @HttpCode(200)
-  @Roles('ADMIN')
-  review(
+  @RequirePermission('promotions', 'A')
+  approve(
     @CurrentUser() caller: AuthenticatedUser,
     @Param('id', ParseUuidPipe) id: string,
-    @Body() dto: ReviewProposalDto,
+    @Body() dto: ApproveProposalDto,
   ) {
-    return this.promotions.review(caller, id, dto);
+    return this.promotions.approve(caller, id, dto);
+  }
+
+  @Post(':id/actions/reject')
+  @HttpCode(200)
+  @RequirePermission('promotions', 'A')
+  reject(
+    @CurrentUser() caller: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: RejectProposalDto,
+  ) {
+    return this.promotions.reject(caller, id, dto);
   }
 }

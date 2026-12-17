@@ -1,6 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
 
 export class CreatePromotionProposalDto {
@@ -13,14 +25,32 @@ export class CreatePromotionProposalDto {
   studentId!: string;
 
   @ApiProperty({
+    description: 'Class UUID in which the student holds an active enrollment.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsUUID()
+  classId!: string;
+
+  @ApiPropertyOptional({
     description:
       'BeltRank id proposed; must be an active rank strictly above the student current rank. Advisory only — approval never moves the belt.',
     example: 5,
   })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  proposedRankId!: number;
+  proposedRankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Alias of proposedRankId (BA rankId).',
+    example: 5,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankId?: number;
 
   @ApiPropertyOptional({
     description: 'Motivation shown to the master when reviewing.',
@@ -30,33 +60,152 @@ export class CreatePromotionProposalDto {
   @IsString()
   @MaxLength(500)
   note?: string;
-}
 
-export class ReviewProposalDto {
-  @ApiProperty({
-    description: 'Master decision; only PENDING proposals can be reviewed.',
-    enum: ['APPROVED', 'REJECTED'],
-    example: 'APPROVED',
+  @ApiPropertyOptional({
+    description: 'Alias of note (BA reason).',
+    example: 'Consistent training, ready for the exam',
   })
-  @IsIn(['APPROVED', 'REJECTED'])
-  status!: 'APPROVED' | 'REJECTED';
-
-  @ApiPropertyOptional({ description: 'Decision note.', example: 'Approved — schedule the exam' })
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  reason?: string;
 }
 
 export class UpdateProposalDto {
   @ApiPropertyOptional({
-    description: 'Replacement note; only the author (or an admin) may edit while PENDING.',
+    description: 'Updated Class UUID (must hold active enrollment for the student).',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Updated target BeltRank id (active and higher than current rank).',
+    example: 5,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  proposedRankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Alias of proposedRankId (BA rankId).',
+    example: 5,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Replacement note while PENDING.',
     example: 'Also passed the grading test',
   })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Alias of note (BA reason).',
+    example: 'Also passed the grading test',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class ApproveProposalDto {
+  @ApiProperty({
+    description: 'Optimistic-lock version seen by the reviewer.',
+    example: 1,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({
+    description: 'Optional approval note.',
+    example: 'Approved — schedule exam',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @ApiPropertyOptional({ description: 'Optional approval reason alias.', example: 'Approved' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class RejectProposalDto {
+  @ApiProperty({
+    description: 'Optimistic-lock version seen by the reviewer.',
+    example: 1,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiProperty({
+    description: 'Mandatory rejection reason.',
+    example: 'Hồ sơ chưa đủ điều kiện',
+  })
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class BulkReviewProposalsDto {
+  @ApiProperty({
+    description: 'Class UUID shared by all proposals in the batch.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsUUID()
+  classId!: string;
+
+  @ApiProperty({
+    description: 'Proposal UUIDs in the same class to approve or reject atomically.',
+    type: [String],
+    example: ['d1e2f3a4-1111-4bad-9bdd-2b0d7b3dcb6d'],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsUUID(undefined, { each: true })
+  ids!: string[];
+
+  @ApiProperty({
+    description: 'Batch decision.',
+    enum: ['approve', 'reject', 'APPROVED', 'REJECTED'],
+    example: 'approve',
+  })
+  @IsIn(['approve', 'reject', 'APPROVED', 'REJECTED'])
+  action!: 'approve' | 'reject' | 'APPROVED' | 'REJECTED';
+
+  @ApiProperty({
+    description: 'Map of proposalId -> expectedVersion seen by the reviewer.',
+    example: { 'd1e2f3a4-1111-4bad-9bdd-2b0d7b3dcb6d': 1 },
+  })
+  @IsObject()
+  versions!: Record<string, number>;
+
+  @ApiPropertyOptional({
+    description: 'Decision reason (required when action is reject/REJECTED).',
+    example: 'Đủ điều kiện thi lên đai',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 export class ListProposalsQueryDto extends PageDto {
@@ -66,7 +215,7 @@ export class ListProposalsQueryDto extends PageDto {
     example: 'PENDING',
   })
   @IsOptional()
-  @IsString()
+  @IsIn(['PENDING', 'APPROVED', 'REJECTED'])
   status?: 'PENDING' | 'APPROVED' | 'REJECTED';
 
   @ApiPropertyOptional({
@@ -76,4 +225,21 @@ export class ListProposalsQueryDto extends PageDto {
   @IsOptional()
   @IsUUID()
   studentId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by class.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Case-insensitive search by student name, student code, class name, or note.',
+    example: 'Thao',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
 }
