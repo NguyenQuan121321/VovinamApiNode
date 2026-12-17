@@ -10,6 +10,10 @@ import { PaymentsService } from './payments.service';
 import { PayosGateway } from './payos.gateway';
 import { PAYMENT_GATEWAY_PORT, type PaymentGatewayPort } from './payment-gateway.port';
 import { SimulatedGateway } from './simulated.gateway';
+import { TuitionController } from './tuition.controller';
+import { TuitionReliefController } from './tuition-relief.controller';
+import { TuitionReliefService } from './tuition-relief.service';
+import { TuitionService } from './tuition.service';
 
 /**
  * Invoices and payments (plan sections 6, 7.5, 7.7, 8). The QR gateway is chosen
@@ -33,17 +37,19 @@ export function createPaymentGateway(env: EnvService): PaymentGatewayPort {
 
 @Module({
   imports: [AuthModule, StudentsModule, NotificationsModule],
-  controllers: [BillingController, PaymentsController],
+  controllers: [BillingController, PaymentsController, TuitionController, TuitionReliefController],
   providers: [
     BillingService,
     PaymentsService,
     OverdueInvoiceJob,
+    TuitionService,
+    TuitionReliefService,
     {
       provide: PAYMENT_GATEWAY_PORT,
       inject: [EnvService],
       useFactory: createPaymentGateway,
     },
   ],
-  exports: [BillingService],
+  exports: [BillingService, TuitionService, TuitionReliefService],
 })
 export class BillingModule {}

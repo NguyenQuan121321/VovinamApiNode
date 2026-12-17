@@ -183,6 +183,10 @@ const ExamCandidate = ref('ExamCandidateResponse');
 const ExamResult = ref('ExamResultResponse');
 const BeltHistory = ref('BeltHistoryResponse');
 const Invoice = ref('InvoiceResponse');
+const TuitionRate = ref('TuitionRateResponse');
+const TuitionRelief = ref('TuitionReliefResponse');
+const InvoiceBatchResult = ref('InvoiceBatchResultResponse');
+const OtherFeesResult = ref('OtherFeesResultResponse');
 const Payment = ref('PaymentResponse');
 const DiscountCode = ref('DiscountCodeResponse');
 const Notification = ref('NotificationResponse');
@@ -480,7 +484,12 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   'Exam Results':
     'Four-score exam result sheets, CSV import/template, and ADMIN pass/fail/reject approval.',
   'Belt History': 'Append-only belt promotion history.',
-  Billing: 'Invoices, monthly tuition close, revenue/tuition reports, settings and discount codes.',
+  'Tuition Rates':
+    'Per-class monthly tuition rates (tuition_rates) with one ACTIVE rate per class and month.',
+  'Tuition Relief':
+    'Tuition relief proposals (REDUCTION/EXEMPTION) with hierarchical approval and optimistic locking.',
+  Billing:
+    'Invoices, batch tuition issuance, other fees, revenue/tuition reports, settings and discount codes.',
   Payments: 'QR payment initiation, the gateway webhook and admin cash/refund operations.',
   Notifications: 'In-app notification feed and outbox diagnostics.',
   Consent: 'Purpose-specific consent records with parent proxy for minors.',
@@ -2804,13 +2813,180 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E400, E401, E403, E404],
   },
 
+  // ── Tuition Rates & Tuition Relief (V20-07) ──────────────────────────────
+  'GET /api/v1/tuition': {
+    summary: 'List tuition rates',
+    description:
+      'Role- and scope-filtered list of per-class monthly tuition rates. Supports filters by classId, status, period/month, and search.',
+    auth: 'bearer',
+    data: page(TuitionRate),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      { name: 'classId', description: 'Filter by Class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'status',
+        description: 'Filter by rate lifecycle status.',
+        schema: en('Rate status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'period',
+        description: 'Filter by period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'month',
+        description: 'Alias of period (`YYYY-MM` or `YYYY-MM-DD`).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'search',
+        description: 'Case-insensitive search by rate name or class name.',
+        schema: s('Search term.', 'Cơ bản'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/tuition': {
+    summary: 'Create a class tuition rate (ADMIN)',
+    description:
+      'Creates a monthly tuition rate for a class. Normalizes period to YYYY-MM-01, requires integer amount >= 0, and enforces at most one ACTIVE rate per (classId, period) (409 on conflict).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    status: 201,
+    data: TuitionRate,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      name: 'Học phí tháng 10/2026',
+      period: '2026-10-01',
+      amount: 400000,
+      status: 'ACTIVE',
+    },
+  },
+  'GET /api/v1/tuition/{id}': {
+    summary: 'Get tuition rate detail',
+    description: 'Returns a scope-checked tuition rate by UUID (uniform 404 outside scope).',
+    auth: 'bearer',
+    data: TuitionRate,
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/tuition/{id}': {
+    summary: 'Update a tuition rate (ADMIN)',
+    description:
+      'Updates name, amount, status, or unreferenced classId/period on a tuition rate. Enforces max one ACTIVE rate per (classId, period) and blocks classId/period changes when referenced by invoices.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: TuitionRate,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { amount: 450000 },
+  },
+  'DELETE /api/v1/tuition/{id}': {
+    summary: 'Delete a tuition rate (ADMIN)',
+    description: 'Deletes a tuition rate when not referenced by any invoice (409 otherwise).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted TuitionRate UUID.', 'a1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Always true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'GET /api/v1/tuition-relief': {
+    summary: 'List tuition relief proposals',
+    description:
+      'Scope-filtered list of tuition relief proposals (REDUCTION/EXEMPTION). Supports filters by classId, studentId, status, period/month, and search.',
+    auth: 'bearer',
+    data: page(TuitionRelief),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      { name: 'classId', description: 'Filter by Class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'studentId',
+        description: 'Filter by StudentProfile UUID.',
+        schema: uuid('StudentProfile UUID.'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by review status.',
+        schema: en('Review status.', ['PENDING', 'APPROVED', 'REJECTED'], 'PENDING'),
+      },
+      {
+        name: 'period',
+        description: 'Filter by period (`YYYY-MM` or `YYYY-MM-DD`).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'month',
+        description: 'Alias of period (`YYYY-MM` or `YYYY-MM-DD`).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'search',
+        description: 'Case-insensitive search by reason, student, or class.',
+        schema: s('Search term.', 'chính sách'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/tuition-relief': {
+    summary: 'Create a tuition relief proposal',
+    description:
+      'Proposes a REDUCTION (0 < percent < 100) or EXEMPTION (percent = 100) for a student enrolled for at least 1 day in classId during period (normalized to YYYY-MM-01). Enforces at most one PENDING or APPROVED relief per (studentId, classId, period).',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    status: 201,
+    data: TuitionRelief,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      period: '2026-10-01',
+      reliefType: 'REDUCTION',
+      percent: 25,
+      reason: 'Học sinh thuộc diện gia đình chính sách',
+    },
+  },
+  'GET /api/v1/tuition-relief/{id}': {
+    summary: 'Get tuition relief detail',
+    description: 'Returns a single scope-checked tuition relief proposal by UUID.',
+    auth: 'bearer',
+    data: TuitionRelief,
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/tuition-relief/{id}/actions/approve': {
+    summary: 'Approve a tuition relief proposal',
+    description:
+      'Approves a PENDING tuition relief proposal with expectedVersion optimistic locking (409 on stale version). Blocks self-approval (403) and enforces hierarchical scope authority over the submitter.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: TuitionRelief,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1 },
+  },
+  'POST /api/v1/tuition-relief/{id}/actions/reject': {
+    summary: 'Reject a tuition relief proposal',
+    description:
+      'Rejects a PENDING tuition relief proposal with mandatory reason and expectedVersion optimistic locking (409 on stale version). Blocks self-rejection (403) and enforces hierarchical scope authority.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: TuitionRelief,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Hồ sơ chưa đủ điều kiện' },
+  },
+
   // ── Billing ───────────────────────────────────────────────────────────────
   'GET /api/v1/invoices': {
     summary: 'List invoices',
     description:
-      'Role-scoped: ADMIN everything (optionally filtered by studentId), STUDENT their own, PARENT their linked children’s. INSTRUCTOR has no financial surface. Filters by status and type; newest first. Detail endpoint includes line items.',
+      'Role- and scope-filtered invoice list: ADMIN sees province, MASTER sees assigned wards, STUDENT sees own, PARENT sees linked children. INSTRUCTOR has no financial surface. Supports status, type, studentId, classId, period/month, and search filters.',
     auth: 'bearer',
-    roles: ['ADMIN', 'STUDENT', 'PARENT'],
+    roles: ['ADMIN', 'MASTER', 'STUDENT', 'PARENT'],
     data: page(Invoice),
     dataDescription: 'Invoices without line items (use GET /invoices/{id} for the full detail).',
     query: [
@@ -2821,48 +2997,128 @@ export const CONTRACT: Record<string, OpContract> = {
         description: 'Filter by payment status.',
         schema: en(
           'Invoice status.',
-          ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED'],
+          ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED', 'WAIVED'],
           'UNPAID',
         ),
       },
       {
         name: 'type',
         description: 'Filter by invoice type.',
-        schema: en('Invoice type.', ['TUITION', 'EXAM_FEE', 'UNIFORM', 'OTHER'], 'TUITION'),
+        schema: en(
+          'Invoice type.',
+          ['TUITION', 'EXAM_FEE', 'UNIFORM', 'INSURANCE', 'CLUB_FUND', 'OTHER'],
+          'TUITION',
+        ),
       },
       {
         name: 'studentId',
-        description: 'ADMIN-only filter by student; other roles are always scoped to themselves.',
+        description: 'Filter by StudentProfile UUID (always restricted to caller access).',
         schema: uuid('StudentProfile id.'),
       },
+      { name: 'classId', description: 'Filter by Class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'period',
+        description: 'Filter by period (`YYYY-MM` or `YYYY-MM-DD`).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'month',
+        description: 'Alias of period (`YYYY-MM` or `YYYY-MM-DD`).',
+        schema: s('Billing period.', '2026-10'),
+      },
+      {
+        name: 'search',
+        description: 'Search by invoice code, title, note, student, or class.',
+        schema: s('Search term.', 'INV-2026'),
+      },
     ],
-    errors: [E400, E401, E403],
+    errors: [E400, E401, E403, E404],
   },
   'GET /api/v1/invoices/{id}': {
     summary: 'Invoice detail',
     description:
-      'Full invoice with line items, ownership-guard scoped. Instructors never see invoices (uniform 404).',
+      'Full invoice with line items, scope- and ownership-guard enforced. Instructors never see invoices (uniform 404).',
     auth: 'bearer',
     data: Invoice,
     dataDescription: 'Invoice with `items` present.',
-    errors: [E400, E401, E404],
+    errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/invoices': {
-    summary: 'Issue a manual invoice (ADMIN)',
+    summary: 'Issue a tuition or manual invoice',
     description:
-      'Creates an invoice from explicit line items. TUITION invoices require periodMonth/periodYear (they drive the monthly idempotency key); other types forbid them. total = subtotal − manual discount − discount-code discount, and cannot go below 0 (400). An active discount code is resolved and burned-in at creation time; the invoice number is sequential and unique. The student’s linked account receives an in-app + email notification in the same transaction.',
+      'Dual-mode creation: (1) V20 class TUITION mode (`classId` + `period` for ADMIN/MASTER): verifies active enrollment in period, derives base amount from active tuition_rates or class/club fallback, applies approved tuition_reliefs, supports ADMIN-only paired adjustedBaseAmount + priceOverrideReason, rounds once to integer VND, auto-settles 0 VND as WAIVED, and forbids client amount/discountId; (2) Legacy manual line-item mode (ADMIN only).',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    roles: ['ADMIN', 'MASTER'],
     status: 201,
     data: Invoice,
     dataDescription: 'The created invoice with `items` present.',
-    errors: [E400, E401, E403, E404],
+    errors: [E400, E401, E403, E404, E409],
     requestExample: {
       studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
-      type: 'UNIFORM',
-      items: [{ description: 'Võ phục', quantity: 1, unitAmount: 250000 }],
-      note: 'Võ phục mới',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      period: '2026-10-01',
+      dueDate: '2026-10-10',
     },
+  },
+  'POST /api/v1/invoices/batch': {
+    summary: 'Batch-issue class tuition invoices (ADMIN/MASTER)',
+    description:
+      'Batch-creates TUITION invoices for enrolled students in (classId, period), skipping already-invoiced students and applying the configurable per-province belt-exemption threshold (`system_settings.tuition_exempt_min_level`). Derives pricing server-side, supports ADMIN-only paired price override, and auto-settles 0-VND invoices as WAIVED.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: InvoiceBatchResult,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      period: '2026-10-01',
+      dueDate: '2026-10-10',
+      studentIds: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+    },
+  },
+  'POST /api/v1/invoices/other-fees': {
+    summary: 'Batch-issue non-tuition other fees (ADMIN/MASTER)',
+    description:
+      'Creates UNPAID non-tuition fee invoices (UNIFORM, INSURANCE, CLUB_FUND, EXAM_FEE, OTHER) with title and note for a class or explicit studentIds within caller scope. Multiple other fees per month are allowed and belt-rank tuition exemptions do not apply.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    status: 201,
+    data: OtherFeesResult,
+    errors: [E400, E401, E403, E404],
+    requestExample: {
+      title: 'Đồng phục Vovinam 2026',
+      feeType: 'UNIFORM',
+      amount: 350000,
+      period: '2026-12',
+      dueDate: '2026-12-25',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      note: 'Size M',
+    },
+  },
+  'PATCH /api/v1/invoices/{id}': {
+    summary: 'Update or reprice an unpaid invoice (ADMIN/MASTER)',
+    description:
+      'Updates dueDate/note or reprices an UNPAID invoice (including ADMIN-only paired adjustedBaseAmount + priceOverrideReason). Blocked with 409 whenever the invoice is not UNPAID or has any PENDING/SUCCESS payment transaction.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: Invoice,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { dueDate: '2026-10-20', reprice: true },
+  },
+  'DELETE /api/v1/invoices/{id}': {
+    summary: 'Delete an unpaid unreferenced invoice (ADMIN)',
+    description:
+      'Deletes an UNPAID invoice ONLY when no payment transaction and no exam candidate/registration reference exist (409 otherwise).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted Invoice UUID.', 'f47ac10b-58cc-4372-a567-0e02b2c3d479'),
+        deleted: b('Always true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
   },
   'POST /api/v1/admin/billing/generate-monthly': {
     summary: 'Monthly tuition close (ADMIN)',

@@ -14,6 +14,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RequirePermission } from '../auth/guards/permissions.decorator';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/guards/roles.decorator';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
@@ -24,13 +26,16 @@ import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { BillingService } from './billing.service';
 import { PaymentsService } from './payments.service';
 import {
+  BatchCreateInvoicesDto,
   ConfirmCashDto,
   CreateInvoiceDto,
+  CreateOtherFeesDto,
   GenerateMonthlyDto,
   ListInvoicesQueryDto,
   ListPaymentsQueryDto,
   PaymentOutcomeDto,
   RevenueQueryDto,
+  UpdateInvoiceDto,
 } from './dto/billing.dto';
 import {
   CreateDiscountCodeDto,
@@ -41,27 +46,65 @@ import {
 } from './dto/settings.dto';
 
 @Controller()
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 export class BillingController {
   constructor(private readonly billing: BillingService) {}
 
-  /** Role-scoped list: ADMIN all, STUDENT own, PARENT linked (plan 7.4). */
+  /** Role-scoped list: ADMIN province, MASTER wards, STUDENT own, PARENT linked (plan 7.4). */
   @Get('invoices')
-  @Roles('ADMIN', 'STUDENT', 'PARENT')
+  @Roles('ADMIN', 'MASTER', 'STUDENT', 'PARENT')
+  @RequirePermission('invoices', 'V')
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListInvoicesQueryDto) {
     return this.billing.list(user, query);
   }
 
+  /** Batch tuition issuance for a class and month (API-167, UC-26.13, D4). */
+  @Post('invoices/batch')
+  @Roles('ADMIN', 'MASTER')
+  @RequirePermission('invoices', 'C')
+  @HttpCode(200)
+  createBatch(@CurrentUser() user: AuthenticatedUser, @Body() dto: BatchCreateInvoicesDto) {
+    return this.billing.createBatch(user, dto);
+  }
+
+  /** Batch issuance of other fees (uniform, insurance, club fund, etc.; API-190). */
+  @Post('invoices/other-fees')
+  @Roles('ADMIN', 'MASTER')
+  @RequirePermission('invoices', 'C')
+  createOtherFees(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateOtherFeesDto) {
+    return this.billing.createOtherFees(user, dto);
+  }
+
   /** Detail with items; the service answers 404 for instructors (plan 7.4). */
   @Get('invoices/:id')
+  @RequirePermission('invoices', 'V')
   getById(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
     return this.billing.getById(user, id);
   }
 
   @Post('invoices')
-  @Roles('ADMIN')
+  @Roles('ADMIN', 'MASTER')
+  @RequirePermission('invoices', 'C')
   create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateInvoiceDto) {
     return this.billing.create(user, dto);
+  }
+
+  @Patch('invoices/:id')
+  @Roles('ADMIN', 'MASTER')
+  @RequirePermission('invoices', 'E')
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: UpdateInvoiceDto,
+  ) {
+    return this.billing.update(user, id, dto);
+  }
+
+  @Delete('invoices/:id')
+  @Roles('ADMIN')
+  @RequirePermission('invoices', 'D')
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.billing.remove(user, id);
   }
 
   /** Monthly tuition close, idempotent per (student, period) (plan 7.7). */

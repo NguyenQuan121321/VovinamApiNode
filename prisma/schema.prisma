@@ -1357,13 +1357,18 @@ model Invoice {
   payments       PaymentTransaction[]
   examCandidates ExamCandidate[]
 
-  /// Monthly-tuition idempotency (plan 7.7): one TUITION invoice per student per
-  /// period. Period columns are NULL for EXAM_FEE/UNIFORM/OTHER invoices, and
-  /// Postgres unique constraints treat NULLs as distinct, so those stay unlimited.
-  @@unique([studentId, type, periodMonth, periodYear])
+  /// Monthly-tuition idempotency (D2): uniqueness is enforced via partial
+  /// unique indexes in migration 20261218120000_v20_tuition_reliefs_invoices:
+  /// - invoices_tuition_student_class_period_idx: (student_id, class_id, period)
+  ///   for v20 class-scoped TUITION invoices
+  /// - invoices_tuition_legacy_student_period_idx: (student_id, period_month,
+  ///   period_year) for legacy classless TUITION invoices
+  /// Non-TUITION invoices (EXAM_FEE/UNIFORM/INSURANCE/CLUB_FUND/OTHER) remain
+  /// unrestricted per month.
   @@index([studentId])
   @@index([status])
   @@index([classId])
+  @@index([classId, period, status])
   @@map("invoices")
 }
 
@@ -1412,8 +1417,9 @@ model PaymentTransaction {
   @@map("payment_transactions")
 }
 
-/// Per-class monthly tuition rate (BA `tuition_rates`); one rate per class per
-/// month-start period (unique). CRUD lands with /tuition in V20-07.
+/// Per-class monthly tuition rate (BA `tuition_rates`); max one ACTIVE rate
+/// per (classId, period) enforced by partial unique index
+/// `tuition_rates_one_active_idx`. CRUD lands with /tuition in V20-07.
 model TuitionRate {
   id        String        @id @default(uuid()) @db.Uuid
   classId   String        @map("class_id") @db.Uuid
@@ -1428,13 +1434,15 @@ model TuitionRate {
 
   invoices Invoice[] @relation("InvoiceTuitionRate")
 
-  @@unique([classId, period])
+  @@index([classId, period])
   @@index([classId])
   @@map("tuition_rates")
 }
 
 /// Tuition relief proposal (BA `tuition_reliefs`): REDUCTION/EXEMPTION per
-/// (student, class, period) with hierarchical approval; V20-07 builds /tuition-relief.
+/// (student, class, period) with hierarchical approval; max one PENDING or
+/// APPROVED relief per (studentId, classId, period) enforced by partial unique
+/// index `tuition_reliefs_one_valid_idx`. V20-07 builds /tuition-relief.
 model TuitionRelief {
   id              String         @id @default(uuid()) @db.Uuid
   studentId       String         @map("student_id") @db.Uuid
@@ -1460,7 +1468,8 @@ model TuitionRelief {
 
   invoices Invoice[] @relation("InvoiceRelief")
 
-  @@unique([studentId, classId, period])
+  @@index([studentId, classId, period])
+  @@index([classId, period, status])
   @@index([studentId])
   @@index([classId])
   @@index([status])

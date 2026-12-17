@@ -3,9 +3,11 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -13,9 +15,11 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
+import { MAX_MONEY_AMOUNT } from '../money';
 
 export class CreateInvoiceItemDto {
   @ApiProperty({ description: 'Line item description.', example: 'Tuition for September 2026' })
@@ -51,29 +55,51 @@ export class CreateInvoiceDto {
   @IsUUID()
   studentId!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      'Invoice type. TUITION requires periodMonth/periodYear and is idempotent per (student, period); other types forbid them.',
-    enum: ['TUITION', 'EXAM_FEE', 'UNIFORM', 'OTHER'],
-    example: 'OTHER',
+      'Invoice type. Required for manual line-item invoices; defaults to TUITION when classId/period are provided.',
+    enum: ['TUITION', 'EXAM_FEE', 'UNIFORM', 'INSURANCE', 'CLUB_FUND', 'OTHER'],
+    example: 'TUITION',
   })
-  @IsEnum(['TUITION', 'EXAM_FEE', 'UNIFORM', 'OTHER'])
-  type!: 'TUITION' | 'EXAM_FEE' | 'UNIFORM' | 'OTHER';
+  @IsOptional()
+  @IsEnum(['TUITION', 'EXAM_FEE', 'UNIFORM', 'INSURANCE', 'CLUB_FUND', 'OTHER'])
+  type?: 'TUITION' | 'EXAM_FEE' | 'UNIFORM' | 'INSURANCE' | 'CLUB_FUND' | 'OTHER';
 
-  @ApiProperty({
-    description: 'Line items (1..50). The sum of line amounts must not exceed 2147483647 VND.',
+  @ApiPropertyOptional({
+    description: 'Class UUID for v20 server-priced TUITION invoices.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Billing period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start) for v20 TUITION invoices.',
+    example: '2026-10-01',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  period?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Line items (1..50) for manual non-class invoices. Forbidden when classId/period are supplied.',
     type: CreateInvoiceItemDto,
     isArray: true,
     maxItems: 50,
   })
+  @IsOptional()
   @Type(() => CreateInvoiceItemDto)
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })
-  items!: CreateInvoiceItemDto[];
+  items?: CreateInvoiceItemDto[];
 
   @ApiPropertyOptional({
-    description: 'Manual discount in VND; total = subtotal − discount − code discount; total ≥ 0.',
+    description:
+      'Manual discount in VND for legacy line-item invoices; forbidden on v20 server-priced invoices.',
     example: 0,
   })
   @IsOptional()
@@ -101,7 +127,7 @@ export class CreateInvoiceDto {
   note?: string;
 
   @ApiPropertyOptional({
-    description: 'Billing period month (1..12); required for TUITION, forbidden otherwise.',
+    description: 'Legacy billing period month (1..12) for classless TUITION invoices.',
     example: 9,
   })
   @IsOptional()
@@ -112,7 +138,7 @@ export class CreateInvoiceDto {
   periodMonth?: number;
 
   @ApiPropertyOptional({
-    description: 'Billing period year (2000..2100); required for TUITION, forbidden otherwise.',
+    description: 'Legacy billing period year (2000..2100) for classless TUITION invoices.',
     example: 2026,
   })
   @IsOptional()
@@ -124,41 +150,304 @@ export class CreateInvoiceDto {
 
   @ApiPropertyOptional({
     description:
-      'Active discount code resolved at creation time; its discount is added to any manual discount.',
+      'Active discount code resolved at creation time for legacy manual invoices; forbidden on v20 TUITION invoices.',
     example: 'TET2026',
   })
   @IsOptional()
   @IsString()
   @MaxLength(40)
   discountCode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'ADMIN-only override of base tuition amount (VND). Must be paired with priceOverrideReason.',
+    example: 300000,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_MONEY_AMOUNT)
+  adjustedBaseAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Mandatory explanation when adjustedBaseAmount is provided (ADMIN-only).',
+    example: 'Mid-month prorated adjustment',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  priceOverrideReason?: string;
 }
 
 export class ListInvoicesQueryDto extends PageDto {
   @ApiPropertyOptional({
     description: 'Filter by payment status.',
-    enum: ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED'],
+    enum: ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED', 'WAIVED'],
     example: 'UNPAID',
   })
   @IsOptional()
-  @IsEnum(['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED'])
-  status?: 'UNPAID' | 'PAID' | 'OVERDUE' | 'CANCELLED' | 'REFUNDED';
+  @IsEnum(['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED', 'WAIVED'])
+  status?: 'UNPAID' | 'PAID' | 'OVERDUE' | 'CANCELLED' | 'REFUNDED' | 'WAIVED';
 
   @ApiPropertyOptional({
     description: 'Filter by invoice type.',
-    enum: ['TUITION', 'EXAM_FEE', 'UNIFORM', 'OTHER'],
+    enum: ['TUITION', 'EXAM_FEE', 'UNIFORM', 'INSURANCE', 'CLUB_FUND', 'OTHER'],
     example: 'TUITION',
   })
   @IsOptional()
-  @IsEnum(['TUITION', 'EXAM_FEE', 'UNIFORM', 'OTHER'])
-  type?: 'TUITION' | 'EXAM_FEE' | 'UNIFORM' | 'OTHER';
+  @IsEnum(['TUITION', 'EXAM_FEE', 'UNIFORM', 'INSURANCE', 'CLUB_FUND', 'OTHER'])
+  type?: 'TUITION' | 'EXAM_FEE' | 'UNIFORM' | 'INSURANCE' | 'CLUB_FUND' | 'OTHER';
 
   @ApiPropertyOptional({
-    description: 'ADMIN filter only; other roles are always scoped to their own/linked students.',
+    description: 'Filter by student UUID (scoped to caller access).',
     example: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
   })
   @IsOptional()
   @IsUUID()
   studentId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by class UUID.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by billing period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start).',
+    example: '2026-10',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  period?: string;
+
+  @ApiPropertyOptional({
+    description: 'Alias of `period` (`YYYY-MM` or `YYYY-MM-DD`).',
+    example: '2026-10',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  month?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Case-insensitive search by invoice code, title, note, student name/code, or class name.',
+    example: 'INV-2026',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class BatchCreateInvoicesDto {
+  @ApiProperty({
+    description: 'Target class UUID.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsUUID()
+  classId!: string;
+
+  @ApiProperty({
+    description: 'Billing period (`YYYY-MM` or `YYYY-MM-DD`), normalized to YYYY-MM-01.',
+    example: '2026-10-01',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
+  period!: string;
+
+  @ApiProperty({
+    description: 'Payment due date (ISO 8601).',
+    example: '2026-10-10',
+  })
+  @IsDateString()
+  dueDate!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional list of student UUIDs; when omitted, targets all ACTIVE students enrolled in the class during `period`.',
+    type: String,
+    isArray: true,
+    maxItems: 200,
+    example: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+  })
+  @IsOptional()
+  @Type(() => String)
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  studentIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'ADMIN-only override of base tuition amount (VND). Must be paired with priceOverrideReason.',
+    example: 350000,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_MONEY_AMOUNT)
+  adjustedBaseAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Mandatory explanation when adjustedBaseAmount is provided (ADMIN-only).',
+    example: 'Holiday month discount for the whole class',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  priceOverrideReason?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional free-text note attached to the created invoices.',
+    example: 'October 2026 tuition',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class CreateOtherFeesDto {
+  @ApiProperty({
+    description: 'Fee title displayed to students (2..150 characters).',
+    example: 'Đồng phục Vovinam 2026',
+  })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  title!: string;
+
+  @ApiProperty({
+    description: 'Non-tuition fee category.',
+    enum: ['UNIFORM', 'INSURANCE', 'CLUB_FUND', 'EXAM_FEE', 'OTHER'],
+    example: 'UNIFORM',
+  })
+  @IsEnum(['UNIFORM', 'INSURANCE', 'CLUB_FUND', 'EXAM_FEE', 'OTHER'])
+  feeType!: 'UNIFORM' | 'INSURANCE' | 'CLUB_FUND' | 'EXAM_FEE' | 'OTHER';
+
+  @ApiProperty({
+    description: 'Fee amount per student in VND (integer > 0).',
+    example: 350000,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_MONEY_AMOUNT)
+  amount!: number;
+
+  @ApiPropertyOptional({
+    description: 'Optional period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start).',
+    example: '2026-12',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  period?: string;
+
+  @ApiProperty({
+    description: 'Payment due date (ISO 8601).',
+    example: '2026-12-25',
+  })
+  @IsDateString()
+  dueDate!: string;
+
+  @ApiPropertyOptional({
+    description: 'Class UUID to bill all active enrolled students (or filter `studentIds`).',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Explicit list of target student UUIDs.',
+    type: String,
+    isArray: true,
+    maxItems: 200,
+    example: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+  })
+  @IsOptional()
+  @Type(() => String)
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  studentIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Optional fee note (e.g., uniform size or instructions).',
+    example: 'Size M',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class UpdateInvoiceDto {
+  @ApiPropertyOptional({
+    description: 'Updated payment due date (ISO 8601).',
+    example: '2026-10-20',
+  })
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'ADMIN-only override of base tuition amount (VND), or null to clear an existing override. Must be paired with priceOverrideReason.',
+    type: Number,
+    example: 300000,
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_MONEY_AMOUNT)
+  adjustedBaseAmount?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Mandatory explanation when adjustedBaseAmount is set, or null when clearing the override.',
+    type: String,
+    example: 'Approved late-join proration',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(500)
+  priceOverrideReason?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Updated invoice note.',
+    type: String,
+    example: 'Adjusted due date',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(500)
+  note?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Explicitly trigger server-side re-pricing from current active tuition rate and approved relief (true by default for v20 TUITION invoices).',
+    example: true,
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  reprice?: boolean;
 }
 
 export class GenerateMonthlyDto {

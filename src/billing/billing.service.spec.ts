@@ -1,7 +1,13 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { ActivityState, Prisma } from '@prisma/client';
 import { BillingService, type Tx } from './billing.service';
 import { AuditService } from '../auth/audit/audit.service';
+import type { ScopeService } from '../auth/scope/scope.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 
@@ -19,6 +25,7 @@ const invoice = {
   invoiceNo: 'INV-2026-0001',
   studentId: 'sp-1',
   type: 'TUITION',
+  refExamRegistrationId: null,
   periodMonth: 9,
   periodYear: 2026,
   subtotal: 500000,
@@ -48,17 +55,23 @@ function makePrismaMock() {
       findUnique: jest.fn(),
       findMany: jest.fn(),
       create: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
       count: jest.fn(),
       updateMany: jest.fn(),
       groupBy: jest.fn(),
     },
-    invoiceItem: { create: jest.fn(), createMany: jest.fn() },
-    studentProfile: { findFirst: jest.fn() },
+    invoiceItem: { create: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    studentProfile: { findFirst: jest.fn(), findMany: jest.fn() },
     parentStudentLink: { findMany: jest.fn(), findFirst: jest.fn() },
     appSetting: { findUnique: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
+    systemSetting: { findUnique: jest.fn() },
+    tuitionRate: { findFirst: jest.fn() },
+    tuitionRelief: { findFirst: jest.fn(), findMany: jest.fn() },
     enrollment: { findMany: jest.fn() },
-    paymentTransaction: { findMany: jest.fn(), aggregate: jest.fn() },
-    class: { count: jest.fn() },
+    paymentTransaction: { findMany: jest.fn(), aggregate: jest.fn(), count: jest.fn() },
+    examCandidate: { count: jest.fn() },
+    class: { count: jest.fn(), findUnique: jest.fn() },
     discountCode: {
       findUnique: jest.fn(),
       findMany: jest.fn(),
@@ -67,6 +80,8 @@ function makePrismaMock() {
       delete: jest.fn(),
       count: jest.fn(),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
   };
 }
@@ -84,22 +99,35 @@ function makeService(prisma: PrismaMock) {
     enqueue: jest.fn().mockResolvedValue({ id: 'notif-email' }),
     enqueueInApp: jest.fn().mockResolvedValue({ id: 'notif-inapp' }),
   };
+  const scope = {
+    resolve: jest.fn().mockResolvedValue({ level: 'PROVINCE', provinceId: null }),
+    assertCanAccessClass: jest.fn().mockResolvedValue(undefined),
+    assertCanAccessStudent: jest.fn().mockResolvedValue(undefined),
+    buildStudentWhere: jest.fn().mockReturnValue({}),
+  };
   const service = new BillingService(
     prisma as unknown as PrismaService,
     audit as unknown as AuditService,
     outbox as never,
+    scope as unknown as ScopeService,
   );
-  return { service, auditRecord: audit.record as jest.Mock, outbox };
+  return { service, auditRecord: audit.record as jest.Mock, outbox, scope };
 }
 
 describe('BillingService', () => {
   let prisma: PrismaMock;
   let service: BillingService;
   let auditRecord: jest.Mock;
+  let scopeMock: {
+    resolve: jest.Mock;
+    assertCanAccessClass: jest.Mock;
+    assertCanAccessStudent: jest.Mock;
+    buildStudentWhere: jest.Mock;
+  };
 
   beforeEach(() => {
     prisma = makePrismaMock();
-    ({ service, auditRecord } = makeService(prisma));
+    ({ service, auditRecord, scope: scopeMock } = makeService(prisma));
     prisma.invoice.findMany.mockResolvedValue([{ invoiceNo: 'INV-2026-0007' }]);
     prisma.invoice.create.mockImplementation(
       ({ data }: { data: { invoiceNo: string; total: number } }) =>
@@ -163,36 +191,60 @@ describe('BillingService', () => {
       prisma.invoice.count.mockResolvedValue(1);
 
       await service.list(admin, { page: 1, limit: 20 });
-      expect(prisma.invoice.findMany.mock.calls[0][0].where).toEqual({});
+      expect(prisma.invoice.findMany.mock.calls[0][0].where).toEqual({ AND: [{}] });
 
-      prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1' });
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: ['sp-1'],
+      });
       await service.list(student, { page: 1, limit: 20 });
-      expect(prisma.invoice.findMany.mock.calls[1][0].where).toMatchObject({ studentId: 'sp-1' });
-
-      prisma.studentProfile.findFirst.mockResolvedValue(null);
-      await service.list(student, { page: 1, limit: 20 });
-      expect(prisma.invoice.findMany.mock.calls[2][0].where).toMatchObject({
-        studentId: 'no-profile',
+      expect(prisma.invoice.findMany.mock.calls[1][0].where).toEqual({
+        AND: [{ studentId: { in: ['sp-1'] } }],
       });
 
-      prisma.parentStudentLink.findMany.mockResolvedValue([
-        { studentId: 'sp-1' },
-        { studentId: 'sp-2' },
-      ]);
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: [],
+      });
+      await expect(service.list(student, { page: 1, limit: 20 })).resolves.toMatchObject({
+        items: [],
+        total: 0,
+      });
+
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: ['sp-1', 'sp-2'],
+      });
       await service.list(parent, { page: 1, limit: 20 });
-      expect(prisma.invoice.findMany.mock.calls[3][0].where).toMatchObject({
-        studentId: { in: ['sp-1', 'sp-2'] },
+      expect(prisma.invoice.findMany.mock.calls[2][0].where).toEqual({
+        AND: [{ studentId: { in: ['sp-1', 'sp-2'] } }],
       });
     });
 
     it('guards detail through ownership and includes the items', async () => {
       prisma.invoice.findUnique.mockResolvedValue({ ...invoice, items: [{ id: 'it-1' }] });
-      prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1' });
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: ['sp-1'],
+      });
       const detail = await service.getById(student, 'inv-1');
       expect(detail).toMatchObject({ invoiceNo: 'INV-2026-0001' });
       expect(Array.isArray(detail.items)).toBe(true);
 
-      prisma.studentProfile.findFirst.mockResolvedValue(null);
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: [],
+      });
       await expect(service.getById(student, 'inv-1')).rejects.toBeInstanceOf(NotFoundException);
 
       prisma.invoice.findUnique.mockResolvedValue(null);
@@ -207,6 +259,12 @@ describe('BillingService', () => {
         jti: 'j',
       } as AuthenticatedUser;
       prisma.invoice.findUnique.mockResolvedValue(invoice);
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'ASSIGNED',
+        provinceId: null,
+        clubIds: [],
+        classIds: [],
+      });
       await expect(service.getById(instructor, 'inv-1')).rejects.toBeInstanceOf(NotFoundException);
 
       const linkedParent = {
@@ -215,10 +273,20 @@ describe('BillingService', () => {
         sessionId: 's',
         jti: 'j',
       } as AuthenticatedUser;
-      prisma.parentStudentLink.findFirst.mockResolvedValue({ id: 'link-1' });
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: ['sp-1'],
+      });
       await expect(service.getById(linkedParent, 'inv-1')).resolves.toBeDefined();
 
-      prisma.parentStudentLink.findFirst.mockResolvedValue(null);
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'SELF',
+        provinceId: null,
+        personId: null,
+        studentIds: [],
+      });
       await expect(service.getById(linkedParent, 'inv-1')).rejects.toBeInstanceOf(
         NotFoundException,
       );
@@ -589,6 +657,423 @@ describe('BillingService', () => {
           discountCode: 'GHOST',
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('V20-07 tuition invoice creation, batch, other-fees, update, and delete', () => {
+    const master = {
+      id: 'master-1',
+      role: 'MASTER',
+      sessionId: 's',
+      jti: 'j',
+    } as AuthenticatedUser;
+    const classObj = {
+      id: 'c-1',
+      name: 'Cơ bản A1',
+      defaultTuition: 400_000,
+      club: { monthlyTuition: 350_000, ward: { provinceId: 'prov-1' } },
+    };
+
+    it('creates server-priced class TUITION invoice with approved relief and auto-WAIVED on 0 VND', async () => {
+      prisma.studentProfile.findFirst.mockResolvedValue({
+        id: 'sp-1',
+        status: 'ACTIVE',
+        user: null,
+      });
+      prisma.class.findUnique.mockResolvedValue(classObj);
+      prisma.enrollment.findMany.mockResolvedValue([
+        { enrolledAt: new Date('2026-10-01T00:00:00Z'), leftAt: null, cancelledAt: null },
+      ]);
+      prisma.tuitionRate.findFirst.mockResolvedValue({ id: 'tr-1', amount: 500_000 });
+      prisma.invoice.findFirst.mockResolvedValue(null);
+      prisma.tuitionRelief.findFirst.mockResolvedValue({
+        id: 'rel-1',
+        percent: new Prisma.Decimal(100),
+      });
+      prisma.invoiceItem.create.mockResolvedValue({
+        id: 'item-1',
+        description: 'Tuition 10/2026',
+        quantity: 1,
+        unitAmount: 500_000,
+        amount: 500_000,
+      });
+      prisma.invoice.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({ ...invoice, ...data, id: 'inv-v20' }),
+      );
+
+      const waived = await service.create(admin, {
+        studentId: 'sp-1',
+        classId: 'c-1',
+        period: '2026-10-15',
+      });
+      expect(waived).toMatchObject({
+        status: 'WAIVED',
+        baseAmount: 500_000,
+        reliefPercent: 100,
+        discount: 500_000,
+        total: 0,
+      });
+
+      // MASTER cannot override base amount
+      await expect(
+        service.create(master, {
+          studentId: 'sp-1',
+          classId: 'c-1',
+          period: '2026-10',
+          adjustedBaseAmount: 300_000,
+          priceOverrideReason: 'Reason',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // ADMIN must pair adjustedBaseAmount and priceOverrideReason
+      await expect(
+        service.create(admin, {
+          studentId: 'sp-1',
+          classId: 'c-1',
+          period: '2026-10',
+          adjustedBaseAmount: 300_000,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('runs batch tuition creation respecting system_settings.tuition_exempt_min_level', async () => {
+      prisma.class.findUnique.mockResolvedValue(classObj);
+      prisma.tuitionRate.findFirst.mockResolvedValue({ id: 'tr-1', amount: 500_000 });
+      prisma.systemSetting.findUnique.mockResolvedValue({
+        value: 6,
+        status: ActivityState.ACTIVE,
+      });
+      prisma.enrollment.findMany.mockResolvedValue([
+        {
+          studentId: 'sp-1',
+          enrolledAt: new Date('2026-10-01T00:00:00Z'),
+          leftAt: null,
+          cancelledAt: null,
+          student: {
+            id: 'sp-1',
+            status: 'ACTIVE',
+            deletedAt: null,
+            currentBeltRank: { orderIndex: 2 },
+            user: null,
+          },
+        },
+        {
+          studentId: 'sp-2',
+          enrolledAt: new Date('2026-10-01T00:00:00Z'),
+          leftAt: null,
+          cancelledAt: null,
+          student: {
+            id: 'sp-2',
+            status: 'ACTIVE',
+            deletedAt: null,
+            currentBeltRank: { orderIndex: 6 },
+            user: null,
+          },
+        },
+        {
+          studentId: 'sp-3',
+          enrolledAt: new Date('2026-10-01T00:00:00Z'),
+          leftAt: null,
+          cancelledAt: null,
+          student: {
+            id: 'sp-3',
+            status: 'ACTIVE',
+            deletedAt: null,
+            currentBeltRank: { orderIndex: 1 },
+            user: null,
+          },
+        },
+      ]);
+      prisma.invoice.findMany
+        .mockResolvedValueOnce([{ studentId: 'sp-3' }])
+        .mockResolvedValueOnce([{ invoiceNo: 'INV-2026-0010' }]);
+      prisma.tuitionRelief.findMany.mockResolvedValue([
+        { id: 'rel-1', studentId: 'sp-1', percent: new Prisma.Decimal(20) },
+      ]);
+      prisma.invoice.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({ ...invoice, ...data, id: 'inv-batch-1' }),
+      );
+
+      const summary = await service.createBatch(admin, {
+        classId: 'c-1',
+        period: '2026-10',
+        dueDate: '2026-10-10',
+      });
+      expect(summary).toMatchObject({
+        createdCount: 1,
+        waivedCount: 0,
+        skippedExistingCount: 1,
+        skippedBeltExemptCount: 1,
+      });
+      expect((summary.created as Array<Record<string, unknown>>)[0]).toMatchObject({
+        studentId: 'sp-1',
+        total: 400_000,
+      });
+    });
+
+    it('creates other-fees invoices without tuition-period conflict or belt exemption', async () => {
+      prisma.enrollment.findMany.mockResolvedValue([
+        {
+          studentId: 'sp-2',
+          enrolledAt: new Date('2026-10-01T00:00:00Z'),
+          leftAt: null,
+          cancelledAt: null,
+        },
+      ]);
+      prisma.studentProfile.findMany.mockResolvedValue([{ id: 'sp-2', user: null }]);
+      prisma.invoice.findMany.mockResolvedValue([{ invoiceNo: 'INV-2026-0012' }]);
+      prisma.invoice.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({ ...invoice, ...data, id: 'inv-other-1' }),
+      );
+
+      const res = await service.createOtherFees(master, {
+        title: 'Club Uniform 2026',
+        feeType: 'UNIFORM',
+        amount: 350_000,
+        dueDate: '2026-12-25',
+        classId: 'c-1',
+        note: 'Size M',
+      });
+      expect(res).toMatchObject({ createdCount: 1, totalAmount: 350_000 });
+    });
+
+    it('blocks update and delete on PAID or pending-payment invoices and allows repricing UNPAID', async () => {
+      const v20Invoice = {
+        ...invoice,
+        classId: 'c-1',
+        period: new Date('2026-10-01T00:00:00Z'),
+        baseAmount: 400_000,
+        adjustedBaseAmount: null,
+        priceOverrideReason: null,
+        class: classObj,
+        items: [],
+      };
+      prisma.invoice.findUnique
+        .mockResolvedValueOnce({ ...v20Invoice, status: 'PAID' })
+        .mockResolvedValueOnce({ ...v20Invoice, status: 'PAID' });
+      await expect(
+        service.update(admin, 'inv-1', { dueDate: '2026-10-20' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.invoice.findUnique.mockResolvedValueOnce(v20Invoice).mockResolvedValueOnce(v20Invoice);
+      prisma.paymentTransaction.count.mockResolvedValueOnce(1);
+      await expect(
+        service.update(admin, 'inv-1', { dueDate: '2026-10-20' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      // Reprice UNPAID with ADMIN override
+      prisma.invoice.findUnique.mockResolvedValueOnce(v20Invoice).mockResolvedValueOnce(v20Invoice);
+      prisma.paymentTransaction.count.mockResolvedValueOnce(0);
+      prisma.enrollment.findMany.mockResolvedValue([
+        { enrolledAt: new Date('2026-10-01T00:00:00Z'), leftAt: null, cancelledAt: null },
+      ]);
+      prisma.tuitionRate.findFirst.mockResolvedValue({ id: 'tr-1', amount: 500_000 });
+      prisma.tuitionRelief.findFirst.mockResolvedValue({
+        id: 'rel-1',
+        percent: new Prisma.Decimal(10),
+      });
+      prisma.invoice.update.mockResolvedValue({ ...v20Invoice, subtotal: 300_000, total: 270_000 });
+      await expect(
+        service.update(admin, 'inv-1', {
+          adjustedBaseAmount: 300_000,
+          priceOverrideReason: 'Late start',
+        }),
+      ).resolves.toMatchObject({ total: 270_000 });
+
+      // Delete blocked when payment exists, succeeds when clean
+      prisma.invoice.findUnique.mockResolvedValueOnce(v20Invoice).mockResolvedValueOnce(v20Invoice);
+      prisma.paymentTransaction.count.mockResolvedValueOnce(1);
+      await expect(service.remove(admin, 'inv-1')).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.invoice.findUnique.mockResolvedValueOnce(v20Invoice).mockResolvedValueOnce(v20Invoice);
+      prisma.paymentTransaction.count.mockResolvedValueOnce(0);
+      prisma.examCandidate.count.mockResolvedValueOnce(0);
+      prisma.invoice.delete.mockResolvedValue(v20Invoice);
+      await expect(service.remove(admin, 'inv-1')).resolves.toEqual({ id: 'inv-1', deleted: true });
+    });
+
+    it('covers list filters, scope isolation, v20 create validations, batch explicit studentIds, other-fees validations, and update/delete edge guards', async () => {
+      // List filters & WARD 0-ward empty
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.invoice.count.mockResolvedValue(0);
+      await service.list(admin, {
+        page: 1,
+        limit: 20,
+        status: 'UNPAID',
+        type: 'TUITION',
+        studentId: 'sp-1',
+        classId: 'c-1',
+        period: '2026-10',
+        search: 'INV',
+      });
+      scopeMock.resolve.mockResolvedValueOnce({
+        level: 'WARD',
+        provinceId: 'prov-1',
+        wardIds: [],
+      });
+      await expect(service.list(master, { page: 1, limit: 20 })).resolves.toMatchObject({
+        items: [],
+        total: 0,
+      });
+
+      // V20 create validation errors: missing period, wrong type, client items, duplicate invoice, missing enrollment, no tuition rate
+      await expect(
+        service.create(admin, { studentId: 'sp-1', classId: 'c-1' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.create(admin, {
+          studentId: 'sp-1',
+          classId: 'c-1',
+          period: '2026-10',
+          type: 'UNIFORM',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.create(admin, {
+          studentId: 'sp-1',
+          classId: 'c-1',
+          period: '2026-10',
+          items: [{ description: 'x', quantity: 1, unitAmount: 100 }],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      prisma.studentProfile.findFirst.mockResolvedValue({
+        id: 'sp-1',
+        status: 'ACTIVE',
+        user: { id: 'u-1', email: 's1@example.com' },
+      });
+      prisma.class.findUnique.mockResolvedValue({
+        id: 'c-1',
+        name: 'C1',
+        defaultTuition: null,
+        club: { monthlyTuition: null },
+      });
+      prisma.enrollment.findMany.mockResolvedValue([]);
+      await expect(
+        service.create(admin, { studentId: 'sp-1', classId: 'c-1', period: '2026-10' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.enrollment.findMany.mockResolvedValue([
+        { enrolledAt: new Date('2026-10-01T00:00:00Z'), leftAt: null, cancelledAt: null },
+      ]);
+      prisma.tuitionRate.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(admin, { studentId: 'sp-1', classId: 'c-1', period: '2026-10' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      // Batch with explicit studentIds covering missing, inactive, not enrolled
+      prisma.class.findUnique.mockResolvedValue(classObj);
+      prisma.tuitionRate.findFirst.mockResolvedValue(null);
+      prisma.systemSetting.findUnique.mockResolvedValue(null);
+      prisma.enrollment.findMany.mockResolvedValue([]);
+      prisma.studentProfile.findMany.mockResolvedValue([
+        { id: 'sp-paused', status: 'PAUSED', deletedAt: null, currentBeltRank: null, user: null },
+      ]);
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.tuitionRelief.findMany.mockResolvedValue([]);
+      const batchSkipped = await service.createBatch(admin, {
+        classId: 'c-1',
+        period: '2026-10',
+        dueDate: '2026-10-10',
+        studentIds: ['sp-missing', 'sp-paused'],
+      });
+      expect(batchSkipped).toMatchObject({
+        createdCount: 0,
+        skippedOtherCount: 2,
+      });
+
+      // Other-fees validation branches
+      await expect(
+        service.createOtherFees(admin, {
+          title: 'A',
+          feeType: 'OTHER',
+          amount: 1000,
+          dueDate: '2026-12-25',
+          classId: 'c-1',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.createOtherFees(admin, {
+          title: 'Valid fee',
+          feeType: 'OTHER',
+          amount: 1000,
+          dueDate: '2026-12-25',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      prisma.studentProfile.findMany.mockResolvedValue([]);
+      await expect(
+        service.createOtherFees(admin, {
+          title: 'Valid fee',
+          feeType: 'OTHER',
+          amount: 1000,
+          dueDate: '2026-12-25',
+          studentIds: ['sp-1'],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Update edge branches: empty body 400, MASTER override 403, clearing override with null, non-tuition update
+      await expect(service.update(admin, 'inv-1', {})).rejects.toBeInstanceOf(BadRequestException);
+      const v20Inv = {
+        ...invoice,
+        classId: 'c-1',
+        period: new Date('2026-10-01T00:00:00Z'),
+        baseAmount: 400_000,
+        adjustedBaseAmount: 300_000,
+        priceOverrideReason: 'Old',
+        class: classObj,
+        items: [],
+      };
+      prisma.invoice.findUnique.mockResolvedValue(v20Inv);
+      await expect(
+        service.update(master, 'inv-1', { adjustedBaseAmount: null, priceOverrideReason: null }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      prisma.paymentTransaction.count.mockResolvedValue(0);
+      prisma.enrollment.findMany.mockResolvedValue([
+        { enrolledAt: new Date('2026-10-01T00:00:00Z'), leftAt: null, cancelledAt: null },
+      ]);
+      prisma.tuitionRate.findFirst.mockResolvedValue(null);
+      prisma.tuitionRelief.findFirst.mockResolvedValue(null);
+      prisma.invoice.update.mockResolvedValue({
+        ...v20Inv,
+        adjustedBaseAmount: null,
+        priceOverrideReason: null,
+        total: 400_000,
+      });
+      await expect(
+        service.update(admin, 'inv-1', {
+          adjustedBaseAmount: null,
+          priceOverrideReason: null,
+          note: null,
+        }),
+      ).resolves.toMatchObject({ total: 400_000 });
+
+      // Non-tuition invoice allows dueDate/note update and rejects override
+      prisma.invoice.findUnique.mockResolvedValue({ ...invoice, type: 'UNIFORM', classId: null });
+      await expect(service.update(admin, 'inv-1', { reprice: true })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      prisma.invoice.update.mockResolvedValue({ ...invoice, type: 'UNIFORM', note: 'Updated' });
+      await expect(
+        service.update(admin, 'inv-1', { dueDate: '2026-10-25', note: 'Updated' }),
+      ).resolves.toMatchObject({ note: 'Updated' });
+
+      // Remove guards: non-UNPAID, examCandidate reference, PG18 23001 FK restrict
+      prisma.invoice.findUnique.mockResolvedValue({ ...invoice, status: 'WAIVED' });
+      await expect(service.remove(admin, 'inv-1')).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.invoice.findUnique.mockResolvedValue(invoice);
+      prisma.paymentTransaction.count.mockResolvedValue(0);
+      prisma.examCandidate.count.mockResolvedValue(1);
+      await expect(service.remove(admin, 'inv-1')).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.examCandidate.count.mockResolvedValue(0);
+      prisma.invoice.delete.mockRejectedValueOnce(
+        new Prisma.PrismaClientUnknownRequestError('SQLSTATE 23001 restrict', {
+          clientVersion: '6.12.0',
+        }),
+      );
+      await expect(service.remove(admin, 'inv-1')).rejects.toBeInstanceOf(ConflictException);
     });
   });
 });

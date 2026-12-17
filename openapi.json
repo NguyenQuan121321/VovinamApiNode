@@ -9893,7 +9893,8 @@
                 "PAID",
                 "OVERDUE",
                 "CANCELLED",
-                "REFUNDED"
+                "REFUNDED",
+                "WAIVED"
               ],
               "description": "Invoice status.",
               "example": "UNPAID"
@@ -9910,6 +9911,8 @@
                 "TUITION",
                 "EXAM_FEE",
                 "UNIFORM",
+                "INSURANCE",
+                "CLUB_FUND",
                 "OTHER"
               ],
               "description": "Invoice type.",
@@ -9920,11 +9923,55 @@
             "name": "studentId",
             "in": "query",
             "required": false,
-            "description": "ADMIN-only filter by student; other roles are always scoped to themselves.",
+            "description": "Filter by StudentProfile UUID (always restricted to caller access).",
             "schema": {
               "type": "string",
               "format": "uuid",
               "description": "StudentProfile id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by Class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "description": "Filter by period (`YYYY-MM` or `YYYY-MM-DD`).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Alias of period (`YYYY-MM` or `YYYY-MM-DD`).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Search by invoice code, title, note, student, or class.",
+            "schema": {
+              "type": "string",
+              "description": "Search term.",
+              "example": "INV-2026"
             }
           }
         ],
@@ -10017,13 +10064,23 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Billing"
         ],
         "summary": "List invoices",
-        "description": "Role-scoped: ADMIN everything (optionally filtered by studentId), STUDENT their own, PARENT their linked children’s. INSTRUCTOR has no financial surface. Filters by status and type; newest first. Detail endpoint includes line items.\n\n**Roles:** ADMIN, STUDENT, PARENT.",
+        "description": "Role- and scope-filtered invoice list: ADMIN sees province, MASTER sees assigned wards, STUDENT sees own, PARENT sees linked children. INSTRUCTOR has no financial surface. Supports status, type, studentId, classId, period/month, and search filters.\n\n**Roles:** ADMIN, MASTER, STUDENT, PARENT.",
         "security": [
           {
             "bearer": []
@@ -10042,15 +10099,9 @@
               },
               "example": {
                 "studentId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01",
-                "type": "UNIFORM",
-                "items": [
-                  {
-                    "description": "Võ phục",
-                    "quantity": 1,
-                    "unitAmount": 250000
-                  }
-                ],
-                "note": "Võ phục mới"
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "period": "2026-10-01",
+                "dueDate": "2026-10-10"
               }
             }
           }
@@ -10125,13 +10176,246 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Billing"
         ],
-        "summary": "Issue a manual invoice (ADMIN)",
-        "description": "Creates an invoice from explicit line items. TUITION invoices require periodMonth/periodYear (they drive the monthly idempotency key); other types forbid them. total = subtotal − manual discount − discount-code discount, and cannot go below 0 (400). An active discount code is resolved and burned-in at creation time; the invoice number is sequential and unique. The student’s linked account receives an in-app + email notification in the same transaction.\n\n**Roles:** ADMIN.",
+        "summary": "Issue a tuition or manual invoice",
+        "description": "Dual-mode creation: (1) V20 class TUITION mode (`classId` + `period` for ADMIN/MASTER): verifies active enrollment in period, derives base amount from active tuition_rates or class/club fallback, applies approved tuition_reliefs, supports ADMIN-only paired adjustedBaseAmount + priceOverrideReason, rounds once to integer VND, auto-settles 0 VND as WAIVED, and forbids client amount/discountId; (2) Legacy manual line-item mode (ADMIN only).\n\n**Roles:** ADMIN, MASTER.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/batch": {
+      "post": {
+        "operationId": "BillingController_createBatch",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreateInvoicesDto"
+              },
+              "example": {
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "period": "2026-10-01",
+                "dueDate": "2026-10-10",
+                "studentIds": [
+                  "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InvoiceBatchResultResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Batch-issue class tuition invoices (ADMIN/MASTER)",
+        "description": "Batch-creates TUITION invoices for enrolled students in (classId, period), skipping already-invoiced students and applying the configurable per-province belt-exemption threshold (`system_settings.tuition_exempt_min_level`). Derives pricing server-side, supports ADMIN-only paired price override, and auto-settles 0-VND invoices as WAIVED.\n\n**Roles:** ADMIN, MASTER.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/other-fees": {
+      "post": {
+        "operationId": "BillingController_createOtherFees",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOtherFeesDto"
+              },
+              "example": {
+                "title": "Đồng phục Vovinam 2026",
+                "feeType": "UNIFORM",
+                "amount": 350000,
+                "period": "2026-12",
+                "dueDate": "2026-12-25",
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "note": "Size M"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OtherFeesResultResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Batch-issue non-tuition other fees (ADMIN/MASTER)",
+        "description": "Creates UNPAID non-tuition fee invoices (UNIFORM, INSURANCE, CLUB_FUND, EXAM_FEE, OTHER) with title and note for a class or explicit studentIds within caller scope. Multiple other fees per month are allowed and belt-rank tuition exemptions do not apply.\n\n**Roles:** ADMIN, MASTER.",
         "security": [
           {
             "bearer": []
@@ -10203,6 +10487,16 @@
               }
             }
           },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
             "content": {
@@ -10218,7 +10512,247 @@
           "Billing"
         ],
         "summary": "Invoice detail",
-        "description": "Full invoice with line items, ownership-guard scoped. Instructors never see invoices (uniform 404).",
+        "description": "Full invoice with line items, scope- and ownership-guard enforced. Instructors never see invoices (uniform 404).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "BillingController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInvoiceDto"
+              },
+              "example": {
+                "dueDate": "2026-10-20",
+                "reprice": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InvoiceResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Update or reprice an unpaid invoice (ADMIN/MASTER)",
+        "description": "Updates dueDate/note or reprices an UNPAID invoice (including ADMIN-only paired adjustedBaseAmount + priceOverrideReason). Blocked with 409 whenever the invoice is not UNPAID or has any PENDING/SUCCESS payment transaction.\n\n**Roles:** ADMIN, MASTER.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "BillingController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted Invoice UUID.",
+                          "example": "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Always true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Delete an unpaid unreferenced invoice (ADMIN)",
+        "description": "Deletes an UNPAID invoice ONLY when no payment transaction and no exam candidate/registration reference exist (409 otherwise).\n\n**Roles:** ADMIN.",
         "security": [
           {
             "bearer": []
@@ -12190,6 +12724,1319 @@
         ],
         "summary": "Payment history of an invoice",
         "description": "All settlement attempts of one invoice, newest first, ownership-guard scoped (ADMIN/STUDENT own, PARENT linked).\n\n**Roles:** ADMIN, STUDENT, PARENT.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition": {
+      "get": {
+        "operationId": "TuitionController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by Class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by rate lifecycle status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Rate status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "description": "Filter by period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Alias of period (`YYYY-MM` or `YYYY-MM-DD`).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive search by rate name or class name.",
+            "schema": {
+              "type": "string",
+              "description": "Search term.",
+              "example": "Cơ bản"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TuitionRateResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Rates"
+        ],
+        "summary": "List tuition rates",
+        "description": "Role- and scope-filtered list of per-class monthly tuition rates. Supports filters by classId, status, period/month, and search.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "TuitionController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTuitionRateDto"
+              },
+              "example": {
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "name": "Học phí tháng 10/2026",
+                "period": "2026-10-01",
+                "amount": 400000,
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionRateResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Rates"
+        ],
+        "summary": "Create a class tuition rate (ADMIN)",
+        "description": "Creates a monthly tuition rate for a class. Normalizes period to YYYY-MM-01, requires integer amount >= 0, and enforces at most one ACTIVE rate per (classId, period) (409 on conflict).\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition/{id}": {
+      "get": {
+        "operationId": "TuitionController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionRateResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Rates"
+        ],
+        "summary": "Get tuition rate detail",
+        "description": "Returns a scope-checked tuition rate by UUID (uniform 404 outside scope).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "TuitionController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTuitionRateDto"
+              },
+              "example": {
+                "amount": 450000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionRateResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Rates"
+        ],
+        "summary": "Update a tuition rate (ADMIN)",
+        "description": "Updates name, amount, status, or unreferenced classId/period on a tuition rate. Enforces max one ACTIVE rate per (classId, period) and blocks classId/period changes when referenced by invoices.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "TuitionController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted TuitionRate UUID.",
+                          "example": "a1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Always true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Rates"
+        ],
+        "summary": "Delete a tuition rate (ADMIN)",
+        "description": "Deletes a tuition rate when not referenced by any invoice (409 otherwise).\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition-relief": {
+      "get": {
+        "operationId": "TuitionReliefController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by Class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          },
+          {
+            "name": "studentId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by StudentProfile UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "StudentProfile UUID."
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by review status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "APPROVED",
+                "REJECTED"
+              ],
+              "description": "Review status.",
+              "example": "PENDING"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "description": "Filter by period (`YYYY-MM` or `YYYY-MM-DD`).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Alias of period (`YYYY-MM` or `YYYY-MM-DD`).",
+            "schema": {
+              "type": "string",
+              "description": "Billing period.",
+              "example": "2026-10"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive search by reason, student, or class.",
+            "schema": {
+              "type": "string",
+              "description": "Search term.",
+              "example": "chính sách"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TuitionReliefResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Relief"
+        ],
+        "summary": "List tuition relief proposals",
+        "description": "Scope-filtered list of tuition relief proposals (REDUCTION/EXEMPTION). Supports filters by classId, studentId, status, period/month, and search.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "TuitionReliefController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTuitionReliefDto"
+              },
+              "example": {
+                "studentId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01",
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "period": "2026-10-01",
+                "reliefType": "REDUCTION",
+                "percent": 25,
+                "reason": "Học sinh thuộc diện gia đình chính sách"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionReliefResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Relief"
+        ],
+        "summary": "Create a tuition relief proposal",
+        "description": "Proposes a REDUCTION (0 < percent < 100) or EXEMPTION (percent = 100) for a student enrolled for at least 1 day in classId during period (normalized to YYYY-MM-01). Enforces at most one PENDING or APPROVED relief per (studentId, classId, period).\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition-relief/{id}": {
+      "get": {
+        "operationId": "TuitionReliefController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionReliefResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Relief"
+        ],
+        "summary": "Get tuition relief detail",
+        "description": "Returns a single scope-checked tuition relief proposal by UUID.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition-relief/{id}/actions/approve": {
+      "post": {
+        "operationId": "TuitionReliefController_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveTuitionReliefDto"
+              },
+              "example": {
+                "expectedVersion": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionReliefResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Relief"
+        ],
+        "summary": "Approve a tuition relief proposal",
+        "description": "Approves a PENDING tuition relief proposal with expectedVersion optimistic locking (409 on stale version). Blocks self-approval (403) and enforces hierarchical scope authority over the submitter.\n\n**Roles:** ADMIN, MASTER.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition-relief/{id}/actions/reject": {
+      "post": {
+        "operationId": "TuitionReliefController_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectTuitionReliefDto"
+              },
+              "example": {
+                "expectedVersion": 1,
+                "reason": "Hồ sơ chưa đủ điều kiện"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TuitionReliefResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tuition Relief"
+        ],
+        "summary": "Reject a tuition relief proposal",
+        "description": "Rejects a PENDING tuition relief proposal with mandatory reason and expectedVersion optimistic locking (409 on stale version). Blocks self-rejection (403) and enforces hierarchical scope authority.\n\n**Roles:** ADMIN, MASTER.",
         "security": [
           {
             "bearer": []
@@ -23955,8 +25802,16 @@
       "description": "Append-only belt promotion history."
     },
     {
+      "name": "Tuition Rates",
+      "description": "Per-class monthly tuition rates (tuition_rates) with one ACTIVE rate per class and month."
+    },
+    {
+      "name": "Tuition Relief",
+      "description": "Tuition relief proposals (REDUCTION/EXEMPTION) with hierarchical approval and optimistic locking."
+    },
+    {
       "name": "Billing",
-      "description": "Invoices, monthly tuition close, revenue/tuition reports, settings and discount codes."
+      "description": "Invoices, batch tuition issuance, other fees, revenue/tuition reports, settings and discount codes."
     },
     {
       "name": "Payments",
@@ -25288,6 +27143,121 @@
           }
         }
       },
+      "BatchCreateInvoicesDto": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string",
+            "description": "Target class UUID.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "period": {
+            "type": "string",
+            "description": "Billing period (`YYYY-MM` or `YYYY-MM-DD`), normalized to YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "dueDate": {
+            "type": "string",
+            "description": "Payment due date (ISO 8601).",
+            "example": "2026-10-10"
+          },
+          "studentIds": {
+            "description": "Optional list of student UUIDs; when omitted, targets all ACTIVE students enrolled in the class during `period`.",
+            "maxItems": 200,
+            "example": [
+              "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "adjustedBaseAmount": {
+            "type": "number",
+            "description": "ADMIN-only override of base tuition amount (VND). Must be paired with priceOverrideReason.",
+            "example": 350000
+          },
+          "priceOverrideReason": {
+            "type": "string",
+            "description": "Mandatory explanation when adjustedBaseAmount is provided (ADMIN-only).",
+            "example": "Holiday month discount for the whole class"
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional free-text note attached to the created invoices.",
+            "example": "October 2026 tuition"
+          }
+        },
+        "required": [
+          "classId",
+          "period",
+          "dueDate"
+        ]
+      },
+      "CreateOtherFeesDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Fee title displayed to students (2..150 characters).",
+            "example": "Đồng phục Vovinam 2026"
+          },
+          "feeType": {
+            "type": "string",
+            "description": "Non-tuition fee category.",
+            "enum": [
+              "UNIFORM",
+              "INSURANCE",
+              "CLUB_FUND",
+              "EXAM_FEE",
+              "OTHER"
+            ],
+            "example": "UNIFORM"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Fee amount per student in VND (integer > 0).",
+            "example": 350000
+          },
+          "period": {
+            "type": "string",
+            "description": "Optional period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start).",
+            "example": "2026-12"
+          },
+          "dueDate": {
+            "type": "string",
+            "description": "Payment due date (ISO 8601).",
+            "example": "2026-12-25"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class UUID to bill all active enrolled students (or filter `studentIds`).",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "studentIds": {
+            "description": "Explicit list of target student UUIDs.",
+            "maxItems": 200,
+            "example": [
+              "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional fee note (e.g., uniform size or instructions).",
+            "example": "Size M"
+          }
+        },
+        "required": [
+          "title",
+          "feeType",
+          "amount",
+          "dueDate"
+        ]
+      },
       "CreateInvoiceItemDto": {
         "type": "object",
         "properties": {
@@ -25323,17 +27293,29 @@
           },
           "type": {
             "type": "string",
-            "description": "Invoice type. TUITION requires periodMonth/periodYear and is idempotent per (student, period); other types forbid them.",
+            "description": "Invoice type. Required for manual line-item invoices; defaults to TUITION when classId/period are provided.",
             "enum": [
               "TUITION",
               "EXAM_FEE",
               "UNIFORM",
+              "INSURANCE",
+              "CLUB_FUND",
               "OTHER"
             ],
-            "example": "OTHER"
+            "example": "TUITION"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class UUID for v20 server-priced TUITION invoices.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "period": {
+            "type": "string",
+            "description": "Billing period (`YYYY-MM` or `YYYY-MM-DD`, normalized to month-start) for v20 TUITION invoices.",
+            "example": "2026-10-01"
           },
           "items": {
-            "description": "Line items (1..50). The sum of line amounts must not exceed 2147483647 VND.",
+            "description": "Line items (1..50) for manual non-class invoices. Forbidden when classId/period are supplied.",
             "maxItems": 50,
             "type": "array",
             "items": {
@@ -25342,7 +27324,7 @@
           },
           "discount": {
             "type": "number",
-            "description": "Manual discount in VND; total = subtotal − discount − code discount; total ≥ 0.",
+            "description": "Manual discount in VND for legacy line-item invoices; forbidden on v20 server-priced invoices.",
             "example": 0
           },
           "dueDate": {
@@ -25357,25 +27339,66 @@
           },
           "periodMonth": {
             "type": "number",
-            "description": "Billing period month (1..12); required for TUITION, forbidden otherwise.",
+            "description": "Legacy billing period month (1..12) for classless TUITION invoices.",
             "example": 9
           },
           "periodYear": {
             "type": "number",
-            "description": "Billing period year (2000..2100); required for TUITION, forbidden otherwise.",
+            "description": "Legacy billing period year (2000..2100) for classless TUITION invoices.",
             "example": 2026
           },
           "discountCode": {
             "type": "string",
-            "description": "Active discount code resolved at creation time; its discount is added to any manual discount.",
+            "description": "Active discount code resolved at creation time for legacy manual invoices; forbidden on v20 TUITION invoices.",
             "example": "TET2026"
+          },
+          "adjustedBaseAmount": {
+            "type": "number",
+            "description": "ADMIN-only override of base tuition amount (VND). Must be paired with priceOverrideReason.",
+            "example": 300000
+          },
+          "priceOverrideReason": {
+            "type": "string",
+            "description": "Mandatory explanation when adjustedBaseAmount is provided (ADMIN-only).",
+            "example": "Mid-month prorated adjustment"
           }
         },
         "required": [
-          "studentId",
-          "type",
-          "items"
+          "studentId"
         ]
+      },
+      "UpdateInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "dueDate": {
+            "type": "string",
+            "description": "Updated payment due date (ISO 8601).",
+            "example": "2026-10-20"
+          },
+          "adjustedBaseAmount": {
+            "type": "number",
+            "description": "ADMIN-only override of base tuition amount (VND), or null to clear an existing override. Must be paired with priceOverrideReason.",
+            "example": 300000,
+            "nullable": true
+          },
+          "priceOverrideReason": {
+            "type": "string",
+            "description": "Mandatory explanation when adjustedBaseAmount is set, or null when clearing the override.",
+            "example": "Approved late-join proration",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "description": "Updated invoice note.",
+            "example": "Adjusted due date",
+            "nullable": true
+          },
+          "reprice": {
+            "type": "boolean",
+            "description": "Explicitly trigger server-side re-pricing from current active tuition rate and approved relief (true by default for v20 TUITION invoices).",
+            "example": true
+          }
+        }
       },
       "GenerateMonthlyDto": {
         "type": "object",
@@ -25586,6 +27609,163 @@
         },
         "required": [
           "status"
+        ]
+      },
+      "CreateTuitionRateDto": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string",
+            "description": "Class UUID this tuition rate applies to.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable label for the rate.",
+            "example": "Học phí tháng 10/2026"
+          },
+          "period": {
+            "type": "string",
+            "description": "Billing period (`YYYY-MM` or `YYYY-MM-DD`); normalized to YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Monthly tuition amount in VND (integer >= 0).",
+            "example": 400000
+          },
+          "status": {
+            "type": "string",
+            "description": "Rate status (at most one ACTIVE rate per class and month). Defaults to ACTIVE.",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "classId",
+          "period",
+          "amount"
+        ]
+      },
+      "UpdateTuitionRateDto": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string",
+            "description": "Target class UUID (cannot change once referenced by invoices).",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "name": {
+            "type": "string",
+            "description": "Updated rate label.",
+            "example": "Học phí tháng 10/2026 — Điều chỉnh"
+          },
+          "period": {
+            "type": "string",
+            "description": "Updated billing period (`YYYY-MM` or `YYYY-MM-DD`); cannot change once referenced by invoices.",
+            "example": "2026-11-01"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Updated monthly amount in VND (integer >= 0).",
+            "example": 450000
+          },
+          "status": {
+            "type": "string",
+            "description": "Updated rate status.",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "PAUSED"
+          }
+        }
+      },
+      "CreateTuitionReliefDto": {
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string",
+            "description": "StudentProfile UUID receiving the relief.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class UUID where the student is enrolled during `period`.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "period": {
+            "type": "string",
+            "description": "Billing period (`YYYY-MM` or `YYYY-MM-DD`), normalized to YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "reliefType": {
+            "type": "string",
+            "description": "Relief kind: EXEMPTION requires percent = 100; REDUCTION requires 0 < percent < 100.",
+            "enum": [
+              "REDUCTION",
+              "EXEMPTION"
+            ],
+            "example": "REDUCTION"
+          },
+          "percent": {
+            "type": "number",
+            "description": "Discount percent (0..100, up to 2 decimal places).",
+            "example": 25
+          },
+          "reason": {
+            "type": "string",
+            "description": "Justification for the tuition relief proposal.",
+            "example": "Học sinh thuộc diện gia đình chính sách"
+          }
+        },
+        "required": [
+          "studentId",
+          "classId",
+          "period",
+          "reliefType",
+          "percent",
+          "reason"
+        ]
+      },
+      "ApproveTuitionReliefDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Optimistic-lock version seen before approving.",
+            "example": 1
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional approval note.",
+            "example": "Đã xác minh hồ sơ"
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ]
+      },
+      "RejectTuitionReliefDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Optimistic-lock version seen before rejecting.",
+            "example": 1
+          },
+          "reason": {
+            "type": "string",
+            "description": "Mandatory reason for rejecting the relief proposal.",
+            "example": "Hồ sơ chưa đủ điều kiện"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "reason"
         ]
       },
       "UpdateOwnStudentDto": {
@@ -29416,11 +31596,13 @@
         "required": [
           "id",
           "invoiceNo",
+          "code",
           "studentId",
           "type",
           "subtotal",
           "discount",
           "total",
+          "amount",
           "status",
           "dueDate",
           "issuedAt"
@@ -29436,10 +31618,27 @@
             "description": "Sequential human code INV-<year>-NNNN.",
             "example": "INV-2026-0007"
           },
+          "code": {
+            "type": "string",
+            "description": "BA alias of invoiceNo.",
+            "example": "INV-2026-0007"
+          },
           "studentId": {
             "type": "string",
             "description": "StudentProfile id billed.",
             "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "studentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Billed student full name.",
+            "example": "Võ Văn Thảo"
+          },
+          "studentCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Billed student business code.",
+            "example": "VS-A7K2M9Q4"
           },
           "type": {
             "type": "string",
@@ -29447,34 +31646,102 @@
               "TUITION",
               "EXAM_FEE",
               "UNIFORM",
+              "INSURANCE",
+              "CLUB_FUND",
               "OTHER"
             ],
             "description": "Invoice type.",
             "example": "TUITION"
           },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional fee title (for other fees).",
+            "example": "Đồng phục Vovinam 2026"
+          },
+          "classId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Class UUID for class-scoped tuition/fees.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "className": {
+            "type": "string",
+            "nullable": true,
+            "description": "Class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "description": "Month-start billing period YYYY-MM-01.",
+            "example": "2026-09-01"
+          },
           "periodMonth": {
             "type": "integer",
-            "description": "Billing period month (TUITION only).",
+            "nullable": true,
+            "description": "Billing period month (1..12).",
             "example": 9
           },
           "periodYear": {
             "type": "integer",
-            "description": "Billing period year (TUITION only).",
+            "nullable": true,
+            "description": "Billing period year.",
             "example": 2026
+          },
+          "tuitionRateId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Applied TuitionRate UUID, if any.",
+            "example": null
+          },
+          "reliefId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Applied approved TuitionRelief UUID, if any.",
+            "example": null
+          },
+          "reliefPercent": {
+            "type": "number",
+            "description": "Applied tuition relief percentage (0..100).",
+            "example": 0
+          },
+          "baseAmount": {
+            "type": "integer",
+            "description": "Base rate before override/relief (VND integer).",
+            "example": 400000
+          },
+          "adjustedBaseAmount": {
+            "type": "integer",
+            "nullable": true,
+            "description": "ADMIN-only overridden base amount in VND.",
+            "example": null
+          },
+          "priceOverrideReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reason for ADMIN base-price override.",
+            "example": null
           },
           "subtotal": {
             "type": "integer",
-            "description": "Sum of line items (VND integer).",
+            "description": "Sum of line items (or effective base) (VND integer).",
             "example": 400000
           },
           "discount": {
             "type": "integer",
-            "description": "Total discount applied (manual + discount code) (VND integer).",
+            "description": "Total discount applied (relief + manual/code discount) (VND integer).",
             "example": 0
           },
           "total": {
             "type": "integer",
             "description": "Amount payable = subtotal − discount (VND integer).",
+            "example": 400000
+          },
+          "amount": {
+            "type": "integer",
+            "description": "BA alias of total (VND integer).",
             "example": 400000
           },
           "status": {
@@ -29484,7 +31751,8 @@
               "PAID",
               "OVERDUE",
               "CANCELLED",
-              "REFUNDED"
+              "REFUNDED",
+              "WAIVED"
             ],
             "description": "Payment status.",
             "example": "UNPAID"
@@ -29501,6 +31769,11 @@
             "description": "Issue timestamp.",
             "example": "2026-09-25T00:00:00.000Z"
           },
+          "issuedBy": {
+            "type": "string",
+            "description": "Issuer user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
           "note": {
             "type": "string",
             "nullable": true,
@@ -29509,9 +31782,346 @@
           },
           "items": {
             "type": "array",
-            "description": "Line items; present on the detail/create endpoints only.",
+            "description": "Line items; present on the detail/create/update endpoints.",
             "items": {
               "$ref": "#/components/schemas/InvoiceItemResponse"
+            }
+          }
+        }
+      },
+      "TuitionRateResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "classId",
+          "className",
+          "period",
+          "amount",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "TuitionRate UUID.",
+            "example": "a1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Target class UUID.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "className": {
+            "type": "string",
+            "description": "Target class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "clubName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Rate label.",
+            "example": "Học phí tháng 10/2026"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "description": "Normalized month-start period YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Monthly tuition rate (VND integer).",
+            "example": 400000
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Rate lifecycle status.",
+            "example": "ACTIVE"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-25T00:00:00.000Z"
+          }
+        }
+      },
+      "TuitionReliefResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "studentId",
+          "studentName",
+          "classId",
+          "className",
+          "period",
+          "reliefType",
+          "percent",
+          "reason",
+          "submittedBy",
+          "status",
+          "version",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "TuitionRelief UUID.",
+            "example": "b1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "studentId": {
+            "type": "string",
+            "description": "StudentProfile UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "studentCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Student business code.",
+            "example": "VS-A7K2M9Q4"
+          },
+          "studentName": {
+            "type": "string",
+            "description": "Student full name.",
+            "example": "Võ Văn Thảo"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class UUID.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "className": {
+            "type": "string",
+            "description": "Class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "clubName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "description": "Normalized month-start period YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "reliefType": {
+            "type": "string",
+            "enum": [
+              "REDUCTION",
+              "EXEMPTION"
+            ],
+            "description": "Relief kind.",
+            "example": "REDUCTION"
+          },
+          "percent": {
+            "type": "number",
+            "description": "Relief percentage (0..100).",
+            "example": 25
+          },
+          "reason": {
+            "type": "string",
+            "description": "Proposal justification.",
+            "example": "Gia đình chính sách"
+          },
+          "submittedBy": {
+            "type": "string",
+            "description": "Submitter user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "submittedByName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Submitter display name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "description": "Review status.",
+            "example": "PENDING"
+          },
+          "reviewedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reviewer user UUID.",
+            "example": null
+          },
+          "reviewedName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reviewer display name.",
+            "example": null
+          },
+          "reviewedRole": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reviewer role code.",
+            "example": null
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Review timestamp.",
+            "example": null
+          },
+          "reviewReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Review decision note or rejection reason.",
+            "example": null
+          },
+          "version": {
+            "type": "integer",
+            "description": "Optimistic-lock version.",
+            "example": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-25T00:00:00.000Z"
+          }
+        }
+      },
+      "InvoiceBatchResultResponse": {
+        "type": "object",
+        "required": [
+          "classId",
+          "period",
+          "dueDate",
+          "createdCount",
+          "waivedCount",
+          "skippedExistingCount",
+          "skippedBeltExemptCount",
+          "skippedOtherCount",
+          "created",
+          "skipped"
+        ],
+        "properties": {
+          "classId": {
+            "type": "string",
+            "description": "Target class UUID.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "description": "Normalized month-start period YYYY-MM-01.",
+            "example": "2026-10-01"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Due date YYYY-MM-DD.",
+            "example": "2026-10-10"
+          },
+          "createdCount": {
+            "type": "integer",
+            "description": "Number of invoices created (including WAIVED).",
+            "example": 12
+          },
+          "waivedCount": {
+            "type": "integer",
+            "description": "Number of 0-VND invoices auto-settled as WAIVED.",
+            "example": 1
+          },
+          "skippedExistingCount": {
+            "type": "integer",
+            "description": "Students skipped because an invoice already existed.",
+            "example": 2
+          },
+          "skippedBeltExemptCount": {
+            "type": "integer",
+            "description": "Students skipped by configurable belt-rank exemption.",
+            "example": 1
+          },
+          "skippedOtherCount": {
+            "type": "integer",
+            "description": "Students skipped due to inactive status or missing enrollment.",
+            "example": 0
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceResponse"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "studentId",
+                "reason"
+              ],
+              "properties": {
+                "studentId": {
+                  "type": "string",
+                  "description": "Skipped student UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Skip reason code.",
+                  "example": "belt_rank_exempt"
+                }
+              }
+            }
+          }
+        }
+      },
+      "OtherFeesResultResponse": {
+        "type": "object",
+        "required": [
+          "createdCount",
+          "totalAmount",
+          "items"
+        ],
+        "properties": {
+          "createdCount": {
+            "type": "integer",
+            "description": "Number of other-fee invoices created.",
+            "example": 15
+          },
+          "totalAmount": {
+            "type": "integer",
+            "description": "Sum of created invoice amounts (VND integer).",
+            "example": 5250000
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceResponse"
             }
           }
         }
