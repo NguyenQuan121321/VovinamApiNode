@@ -3,21 +3,32 @@ import { AdminUsersController } from './admin-users.controller';
 describe('AdminUsersController', () => {
   const service = {
     list: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    getById: jest.fn().mockResolvedValue({ id: 'u-1' }),
     create: jest.fn().mockResolvedValue({ id: 'u-1' }),
     update: jest.fn().mockResolvedValue({ id: 'u-1' }),
     deactivate: jest.fn().mockResolvedValue({ deactivated: true }),
     listAuditLog: jest.fn().mockResolvedValue({ items: [], total: 0 }),
   };
   const controller = new AdminUsersController(service as never);
-  const admin = { id: 'admin-1', role: 'ADMIN', sessionId: 's', jti: 'j' } as never;
+  const admin = {
+    id: 'admin-1',
+    role: 'ADMIN',
+    roleId: 'r-admin',
+    managesGlobalRoles: true,
+    sessionId: 's',
+    jti: 'j',
+  } as never;
 
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
   it('delegates user management to the service', async () => {
-    await controller.list({ page: 1, limit: 20 });
-    expect(service.list).toHaveBeenCalledWith({ page: 1, limit: 20 });
+    await controller.list(admin, { page: 1, limit: 20 });
+    expect(service.list).toHaveBeenCalledWith(admin, { page: 1, limit: 20 });
+
+    await controller.getById(admin, 'u-1');
+    expect(service.getById).toHaveBeenCalledWith(admin, 'u-1');
 
     const createDto = {
       email: 'a@example.com',

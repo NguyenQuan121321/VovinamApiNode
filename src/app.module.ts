@@ -17,6 +17,7 @@ import { LoggingModule } from './logging/logging.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
+import { RbacModule } from './rbac/rbac.module';
 import { BillingModule } from './billing/billing.module';
 import { ClassesModule } from './classes/classes.module';
 import { AttendanceModule } from './attendance/attendance.module';
@@ -48,6 +49,7 @@ import { EvaluationsModule } from './evaluations/evaluations.module';
     RedisModule,
     HealthModule,
     AuthModule,
+    RbacModule,
     BillingModule,
     ClassesModule,
     AttendanceModule,

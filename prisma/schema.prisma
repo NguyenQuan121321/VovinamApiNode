@@ -27,11 +27,16 @@ datasource db {
 
 // ─── v3 enums (kept) ─────────────────────────────────────────────────────────
 
+/// v3 static roles plus the DYNAMIC sentinel (V20-02): accounts on a dynamic
+/// (non-legacy) role carry role = DYNAMIC and the authoritative roleId. The
+/// sentinel never appears in API input or @Roles decorators; it only makes the
+/// enum able to point at dynamic roles without reshaping the column (E1).
 enum UserRole {
   ADMIN
   INSTRUCTOR
   STUDENT
   PARENT
+  DYNAMIC
 }
 
 enum UsedTokenPurpose {

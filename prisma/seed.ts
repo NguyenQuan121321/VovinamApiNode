@@ -261,6 +261,9 @@ async function main(): Promise<void> {
         passwordHash: await bcrypt.hash(password, 10),
         role: 'ADMIN',
         emailVerifiedAt: new Date(),
+        scopeLevel: 'PROVINCE',
+        provinceId: province.id,
+        managesGlobalRoles: true,
       },
       update: {},
     });
@@ -271,7 +274,7 @@ async function main(): Promise<void> {
     console.info('SEED_DEMO_DATA not enabled; skipping demo dataset');
     return;
   }
-  await seedDemoDataset();
+  await seedDemoDataset(province.id);
 }
 
 /** 8-char invite codes from the same unambiguous alphabet the students module uses. */
@@ -302,7 +305,7 @@ function daysFromNow(days: number): Date {
  * Gated behind SEED_DEMO_DATA=true and all-or-nothing idempotent: the marker
  * account below skips the whole block once it exists.
  */
-async function seedDemoDataset(): Promise<void> {
+async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
   const DEMO_PASSWORD = 'Demo#2026';
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
   const marker = await prisma.user.findUnique({ where: { email: 'demo-instructor@example.com' } });
@@ -318,6 +321,9 @@ async function seedDemoDataset(): Promise<void> {
       passwordHash,
       role: 'ADMIN',
       emailVerifiedAt: new Date(),
+      scopeLevel: 'PROVINCE',
+      provinceId: defaultProvinceId,
+      managesGlobalRoles: true,
     },
     update: {},
   });

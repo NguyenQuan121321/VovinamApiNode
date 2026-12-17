@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
+import { PermissionsGuard } from './guards/permissions.guard';
+import { RequirePermission } from './guards/permissions.decorator';
 import { Roles } from './guards/roles.decorator';
 import { CurrentUser } from './guards/current-user.decorator';
 import type { AuthenticatedUser } from './guards/authenticated-request';
@@ -24,29 +26,36 @@ import {
 } from './dto/users.dto';
 
 /**
- * Admin backoffice for user accounts (matrix rows 2/5/6: manage users and
- * instructor/master accounts) and the system-wide audit trail (row 30). The
- * RolesGuard applies to all of these routes automatically.
+ * Admin backoffice for user accounts (UC-09.01..UC-09.16) and the system-wide
+ * audit trail. User routes enforce DB role_permissions via PermissionsGuard and
+ * hierarchical scoping via ScopeService; audit-log stays ADMIN-gated until
+ * V20-08 builds /audit.
  */
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 @Controller()
 export class AdminUsersController {
   constructor(private readonly adminUsers: AdminUsersService) {}
 
   @Get('users')
-  @Roles('ADMIN')
-  list(@Query() query: ListUsersQueryDto) {
-    return this.adminUsers.list(query);
+  @RequirePermission('users', 'V')
+  list(@CurrentUser() caller: AuthenticatedUser, @Query() query: ListUsersQueryDto) {
+    return this.adminUsers.list(caller, query);
+  }
+
+  @Get('users/:id')
+  @RequirePermission('users', 'V')
+  getById(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.adminUsers.getById(caller, id);
   }
 
   @Post('users')
-  @Roles('ADMIN')
+  @RequirePermission('users', 'C')
   create(@CurrentUser() caller: AuthenticatedUser, @Body() dto: CreateUserDto) {
     return this.adminUsers.create(caller, dto);
   }
 
   @Patch('users/:id')
-  @Roles('ADMIN')
+  @RequirePermission('users', 'E')
   update(
     @CurrentUser() caller: AuthenticatedUser,
     @Param('id', ParseUuidPipe) id: string,
@@ -56,7 +65,7 @@ export class AdminUsersController {
   }
 
   @Delete('users/:id')
-  @Roles('ADMIN')
+  @RequirePermission('users', 'D')
   deactivate(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
     return this.adminUsers.deactivate(caller, id);
   }

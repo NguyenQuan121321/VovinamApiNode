@@ -58,7 +58,11 @@ describe('RedisService', () => {
     const { service, client } = makeService();
 
     // Nothing is attempted before onModuleInit.
-    expect(Redis).toHaveBeenLastCalledWith(REDIS_URL, { lazyConnect: true });
+    expect(Redis).toHaveBeenLastCalledWith(REDIS_URL, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 2,
+      connectTimeout: 3_000,
+    });
     expect(client.connect).not.toHaveBeenCalled();
 
     await service.onModuleInit();

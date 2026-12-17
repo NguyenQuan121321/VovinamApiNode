@@ -6,6 +6,8 @@ import { EnvService } from '../config/env.service';
 import type { Env } from '../config/env.validation';
 import { AuditService } from './audit/audit.service';
 import { AuthService, INVALID_CREDENTIALS_MESSAGE, INVALID_TOKEN_MESSAGE } from './auth.service';
+import { CaptchaService } from './captcha.service';
+import { LoginThrottleService } from './login-throttle.service';
 import { RefreshTokenService } from './domain/refresh-token.service';
 import { TokenService } from './domain/token.service';
 import type { MailMessage, MailPort } from './mail/mail.port';
@@ -17,8 +19,21 @@ function makePrismaMock() {
     user: {
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
       update: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
+    person: {
+      findUnique: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockResolvedValue({ id: 'p-new' }),
+      update: jest.fn(),
+    },
+    role: { findUnique: jest.fn().mockResolvedValue(null) },
+    province: {
+      findUnique: jest.fn().mockResolvedValue({ id: 'prov-hcm' }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'prov-hcm' }),
     },
     session: {
       create: jest.fn(),
@@ -41,7 +56,27 @@ function makePrismaMock() {
 
 type PrismaMock = ReturnType<typeof makePrismaMock>;
 
-function makeService(prisma: PrismaMock) {
+function makeThrottleMock() {
+  return {
+    lockRemainingSeconds: jest.fn().mockResolvedValue(0),
+    failCount: jest.fn().mockResolvedValue(0),
+    recordFailure: jest.fn().mockResolvedValue(1),
+    clearFailures: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+type ThrottleMock = ReturnType<typeof makeThrottleMock>;
+
+function makeCaptchaMock() {
+  return {
+    issue: jest.fn(),
+    consume: jest.fn().mockResolvedValue(true),
+  };
+}
+
+type CaptchaMock = ReturnType<typeof makeCaptchaMock>;
+
+function makeService(prisma: PrismaMock, envValues: Record<string, unknown> = {}) {
   prisma.$transaction.mockImplementation(async (arg: unknown) =>
     Array.isArray(arg)
       ? Promise.all(arg as Promise<unknown>[])
@@ -57,12 +92,15 @@ function makeService(prisma: PrismaMock) {
       REFRESH_TOKEN_TTL: '30d',
       MAX_LOGIN_ATTEMPTS: 5,
       LOGIN_LOCKOUT_DURATION: '15m',
-      APP_ENCRYPTION_KEY: 'ab'.repeat(32),
+      AUTH_MAX_ACCOUNTS_PER_PHONE: 10,
+      ...envValues,
     }) as ConfigService<Env, true>,
   );
   const tokens = new TokenService(env);
   const audit = new AuditService(prisma as never);
   const store = new InMemorySharedStore();
+  const throttle = makeThrottleMock();
+  const captcha = makeCaptchaMock();
   const sentMail: Array<MailMessage> = [];
   const mail: MailPort = {
     send: jest.fn(async (message: MailMessage) => {
@@ -76,17 +114,21 @@ function makeService(prisma: PrismaMock) {
     tokens,
     new RefreshTokenService(),
     audit,
+    throttle as unknown as LoginThrottleService,
+    captcha as unknown as CaptchaService,
     mail,
     store,
     logger as never,
   );
-  return { service, tokens, sentMail, prisma, store };
+  return { service, tokens, sentMail, prisma, store, throttle, captcha };
 }
 
 const verifiedUser = (overrides: Record<string, unknown> = {}) => ({
   id: 'u-1',
   email: 'parent@example.com',
   role: 'PARENT',
+  roleId: null,
+  personId: 'p-1',
   passwordHash: '$2a$10$abcdefghijklmnopqrstuvwxyz012345678901234567890123456789012', // not a real hash; compare mocked
   emailVerifiedAt: new Date(),
   failedLoginAttempts: 0,
@@ -126,15 +168,49 @@ describe('AuthService — registration', () => {
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('creates the account, mails a verification token and audits it', async () => {
+  it('rejects invalid phone formats and R8 cap overflow before creating the account', async () => {
+    await expect(service.register({ ...registerDto, phone: '12345' })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+
+    prisma.user.count.mockResolvedValue(10);
+    await expect(service.register({ ...registerDto, phone: '0901234567' })).rejects.toThrow(
+      /too many accounts/,
+    );
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('creates the account with its identity row, mails a verification token and audits it', async () => {
     prisma.user.findUnique.mockResolvedValue(null);
     prisma.user.create.mockResolvedValue(verifiedUser());
-    const result = await service.register(registerDto, '10.0.0.1');
+    const result = await service.register(registerDto);
     expect(result).toEqual({ email: 'parent@example.com', requiresVerification: true });
-    expect(prisma.user.create).toHaveBeenCalledTimes(1);
+    expect(prisma.person.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ fullName: 'Phu Huynh', email: 'parent@example.com' }),
+      }),
+    );
+    expect(prisma.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          personId: 'p-new',
+          provinceId: 'prov-hcm',
+          scopeLevel: 'SELF',
+        }),
+      }),
+    );
     expect(sentMail).toHaveLength(1);
     expect(sentMail[0]?.templateCode).toBe('VERIFY_EMAIL');
     expect(sentMail[0]?.to).toBe('parent@example.com');
+  });
+
+  it('normalizes +84/84 phone forms onto the identity row', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue(verifiedUser());
+    await service.register({ ...registerDto, phone: '+84 901-234-567' });
+    expect(prisma.person.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ phone: '0901234567' }) }),
+    );
   });
 
   it('responds identically for duplicate emails and notifies the existing account', async () => {
@@ -206,10 +282,12 @@ describe('AuthService — login, lockout and sessions', () => {
   let prisma: PrismaMock;
   let service: AuthService;
   let sentMail: Array<MailMessage>;
+  let throttle: ThrottleMock;
+  let captcha: CaptchaMock;
 
   beforeEach(() => {
     prisma = makePrismaMock();
-    ({ service, sentMail } = makeService(prisma));
+    ({ service, sentMail, throttle, captcha } = makeService(prisma));
     prisma.user.findUnique.mockResolvedValue(verifiedUser());
     prisma.user.findUniqueOrThrow.mockResolvedValue(verifiedUser());
     prisma.session.create.mockResolvedValue({ id: 's-1' });
@@ -226,7 +304,7 @@ describe('AuthService — login, lockout and sessions', () => {
     expect(sentMail).toHaveLength(0);
   });
 
-  it('counts failures and locks the account at the threshold', async () => {
+  it('keeps the per-account DB lockout on the email path (401 + ACCOUNT_LOCKED mail)', async () => {
     prisma.user.findUnique.mockResolvedValue(
       verifiedUser({ passwordHash: 'hash', failedLoginAttempts: 4 }),
     );
@@ -240,6 +318,66 @@ describe('AuthService — login, lockout and sessions', () => {
       }),
     );
     expect(sentMail.some((m) => m.templateCode === 'ACCOUNT_LOCKED')).toBe(true);
+  });
+
+  it('answers 423 with a countdown when the identifier reaches the lock threshold (UC-01.01 A4)', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    throttle.recordFailure.mockResolvedValue(5);
+    throttle.lockRemainingSeconds.mockResolvedValue(540);
+    await expect(
+      service.login({ email: 'ghost@example.com', password: 'Whatever1' }),
+    ).rejects.toMatchObject({
+      status: 423,
+      response: { data: { locked: true, retryAfterSeconds: 540 } },
+    });
+
+    // Subsequent attempts are refused before any credential check.
+    throttle.lockRemainingSeconds.mockResolvedValue(500);
+    await expect(
+      service.login({ email: 'ghost@example.com', password: 'Whatever1' }),
+    ).rejects.toMatchObject({ status: 423 });
+    expect(bcrypt.compare).not.toHaveBeenCalled();
+  });
+
+  it('demands the one-shot CAPTCHA from the 3rd failure and consumes it atomically', async () => {
+    prisma.user.findUnique.mockResolvedValue(verifiedUser());
+    (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+
+    // Missing challenge fields: 400 + captchaRequired, no attempt consumed.
+    throttle.failCount.mockResolvedValue(3);
+    await expect(
+      service.login({ email: 'parent@example.com', password: 'Wrong999' }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { data: { captchaRequired: true, remainingAttempts: 2 } },
+    });
+    expect(throttle.recordFailure).not.toHaveBeenCalled();
+
+    // Wrong answer: consumed token counts as a failed attempt.
+    captcha.consume.mockResolvedValueOnce(false);
+    await expect(
+      service.login({
+        email: 'parent@example.com',
+        password: 'Wrong999',
+        captchaToken: 'tok',
+        captchaAnswer: 'ZZZZZ',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(captcha.consume).toHaveBeenCalledWith('tok', 'ZZZZZ');
+    expect(throttle.recordFailure).toHaveBeenCalledWith('parent@example.com');
+
+    // Correct answer: proceeds to credential verification (still 401 here), and
+    // the wrong password counts as a second failure (wrong captcha was the first).
+    captcha.consume.mockResolvedValueOnce(true);
+    await expect(
+      service.login({
+        email: 'parent@example.com',
+        password: 'Wrong999',
+        captchaToken: 'tok',
+        captchaAnswer: 'AB3XY',
+      }),
+    ).rejects.toThrow(INVALID_CREDENTIALS_MESSAGE);
+    expect(throttle.recordFailure).toHaveBeenCalledTimes(2);
   });
 
   it('rejects correct passwords for locked, disabled and unverified accounts with state mails', async () => {
@@ -266,7 +404,7 @@ describe('AuthService — login, lockout and sessions', () => {
     expect(sentMail.some((m) => m.templateCode === 'LOGIN_BLOCKED_UNVERIFIED')).toBe(true);
   });
 
-  it('issues tokens on success and sends a new-IP alert the first time', async () => {
+  it('issues tokens on success, clears the Redis counter, and alerts on a new IP', async () => {
     prisma.user.findUnique.mockResolvedValue(verifiedUser());
     prisma.auditLog.count.mockResolvedValue(0);
     const result = await service.login(
@@ -278,7 +416,158 @@ describe('AuthService — login, lockout and sessions', () => {
     expect(result).not.toHaveProperty('mfaToken');
     expect(result.tokens?.accessToken).toBeDefined();
     expect(result.tokens?.refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(throttle.clearFailures).toHaveBeenCalledWith('parent@example.com');
     expect(sentMail.some((m) => m.templateCode === 'LOGIN_NEW_IP')).toBe(true);
+  });
+
+  it('logs in by normalized Vietnamese phone through people (UC-01.01)', async () => {
+    prisma.user.findMany.mockResolvedValue([verifiedUser({ id: 'u-phone' })]);
+    prisma.auditLog.count.mockResolvedValue(1);
+    const result = await service.login(
+      { identifier: '+84 901-234-567', password: 'Correct1' },
+      '203.0.113.9',
+    );
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ person: { phone: '0901234567' } }),
+      }),
+    );
+    expect(result.tokens?.sessionId).toBe('s-1');
+    expect(throttle.clearFailures).toHaveBeenCalledWith('0901234567');
+  });
+
+  it('falls back to the linked identity email when the exact users.email misses (case-twin)', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.person.findUnique.mockResolvedValue({ userAccount: verifiedUser({ id: 'u-twin' }) });
+    prisma.auditLog.count.mockResolvedValue(1);
+    const result = await service.login({ identifier: 'PARENT@example.com', password: 'Correct1' });
+    expect(prisma.person.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { email: 'parent@example.com' } }),
+    );
+    expect(result.user?.id).toBe('u-twin');
+  });
+
+  it('returns a capped selection list when several active accounts match the phone password (A1)', async () => {
+    const accountA = verifiedUser({ id: 'u-a', email: 'a@example.com', personId: 'p-a' });
+    const accountB = verifiedUser({ id: 'u-b', email: 'b@example.com', personId: 'p-b' });
+    prisma.user.findMany.mockResolvedValue([accountA, accountB]);
+    prisma.person.findMany.mockResolvedValue([
+      { id: 'p-a', fullName: 'Account A' },
+      { id: 'p-b', fullName: 'Account B' },
+    ]);
+
+    const result = await service.login({ identifier: '0901234567', password: 'Correct1' });
+    expect(result.requiresAccountSelection).toBe(true);
+    expect(result.tokens).toBeUndefined();
+    expect(result.accounts).toEqual([
+      {
+        accountId: 'u-a',
+        email: 'a@example.com',
+        fullName: 'Account A',
+        role: 'PARENT',
+        scopeLevel: null,
+      },
+      {
+        accountId: 'u-b',
+        email: 'b@example.com',
+        fullName: 'Account B',
+        role: 'PARENT',
+        scopeLevel: null,
+      },
+    ]);
+    expect(prisma.session.create).not.toHaveBeenCalled();
+    expect(throttle.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('caps the selection list at AUTH_MAX_ACCOUNTS_PER_PHONE (R8)', async () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      verifiedUser({ id: `u-${i}`, email: `u${i}@example.com`, personId: `p-${i}` }),
+    );
+    prisma.user.findMany.mockResolvedValue(many);
+    prisma.person.findMany.mockResolvedValue(
+      many.map((u, i) => ({ id: u.personId, fullName: `Name ${i}` })),
+    );
+    const capped = makeService(prisma, { AUTH_MAX_ACCOUNTS_PER_PHONE: 3 });
+    const result = await capped.service.login({ identifier: '0901234567', password: 'Correct1' });
+    expect(result.accounts).toHaveLength(3);
+  });
+
+  it('re-verifies the password against the chosen accountId before issuing a session (A1 follow-up)', async () => {
+    const accountA = verifiedUser({ id: 'u-a', email: 'a@example.com', personId: 'p-a' });
+    const accountB = verifiedUser({ id: 'u-b', email: 'b@example.com', personId: 'p-b' });
+    prisma.user.findMany.mockResolvedValue([accountA, accountB]);
+    prisma.auditLog.count.mockResolvedValue(1);
+
+    (bcrypt.compare as jest.Mock).mockImplementation(async (password: string, hash: string) => {
+      return password === 'Correct1' && hash === accountB.passwordHash;
+    });
+    const result = await service.login({
+      identifier: '0901234567',
+      password: 'Correct1',
+      accountId: 'u-b',
+    });
+    expect(result.tokens?.sessionId).toBe('s-1');
+    expect(result.requiresAccountSelection).toBeUndefined();
+
+    // Wrong accountId (not among the candidates) equalizes timing via dummy bcrypt and fails uniformly.
+    (bcrypt.compare as jest.Mock).mockClear();
+    (bcrypt.compare as jest.Mock).mockImplementation(async () => true);
+    prisma.user.findMany.mockResolvedValueOnce([accountA]);
+    await expect(
+      service.login({ identifier: '0901234567', password: 'Correct1', accountId: 'u-b' }),
+    ).rejects.toThrow(INVALID_CREDENTIALS_MESSAGE);
+    expect(bcrypt.compare).toHaveBeenCalledTimes(1);
+    expect(throttle.recordFailure).toHaveBeenCalledWith('0901234567');
+  });
+
+  it('increments the Redis failure counter on disabled, locked, and unverified accounts and resolves dynamic roleRef.code', async () => {
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+    prisma.user.findUnique.mockResolvedValue(verifiedUser({ isActive: false }));
+    throttle.recordFailure.mockResolvedValueOnce(5);
+    throttle.lockRemainingSeconds.mockResolvedValueOnce(600);
+    await expect(
+      service.login({ email: 'parent@example.com', password: 'Correct1' }),
+    ).rejects.toMatchObject({ status: 423 });
+
+    const dynamicUser = verifiedUser({
+      id: 'u-dyn',
+      role: 'DYNAMIC',
+      roleRef: { code: 'R-CUSTOM' },
+    });
+    prisma.user.findUnique.mockResolvedValue(dynamicUser);
+    prisma.user.findUniqueOrThrow.mockResolvedValue(dynamicUser);
+    prisma.auditLog.count.mockResolvedValue(1);
+    const loginResult = await service.login({ email: 'parent@example.com', password: 'Correct1' });
+    expect(loginResult.user?.role).toBe('R-CUSTOM');
+
+    prisma.refreshToken.findUnique.mockResolvedValueOnce({
+      id: 'rt-dyn',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      sessionId: 's-1',
+      user: dynamicUser,
+    });
+    prisma.refreshToken.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.session.findUniqueOrThrow.mockResolvedValueOnce({
+      id: 's-1',
+      expiresAt: new Date(Date.now() + 86_400_000),
+      revoked: false,
+    });
+    const refreshed = await service.refresh('G'.repeat(43));
+    const claims = JSON.parse(
+      Buffer.from(refreshed.accessToken.split('.')[1] as string, 'base64').toString('utf8'),
+    ) as { role: string };
+    expect(claims.role).toBe('R-CUSTOM');
+  });
+
+  it('rejects malformed identifiers and missing credentials before touching Redis', async () => {
+    await expect(service.login({ password: 'Whatever1' } as never)).rejects.toThrow(
+      /identifier or email/,
+    );
+    await expect(
+      service.login({ identifier: 'not-an-identifier', password: 'Whatever1' }),
+    ).rejects.toThrow(/Invalid identifier format/);
+    expect(throttle.lockRemainingSeconds).not.toHaveBeenCalled();
   });
 
   it('rotates refresh tokens and revokes everything on replay', async () => {
@@ -530,17 +819,37 @@ describe('AuthService — account lifecycle', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     prisma.user.findUnique.mockResolvedValue(null);
+    prisma.person.findUnique.mockResolvedValue(null);
     const token = new TokenService(makeEnv()).signActionToken(
       'u-1',
       'CHANGE_EMAIL',
       60,
-      'fresh@example.com',
+      'Fresh@example.com',
     );
     const result = await service.confirmChangeEmail(token);
     expect(result).toEqual({ changed: true });
     expect(prisma.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ email: 'fresh@example.com' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ email: 'Fresh@example.com' }) }),
     );
+    expect(prisma.person.update).toHaveBeenCalledWith({
+      where: { id: 'p-1' },
+      data: { email: 'fresh@example.com' },
+    });
+
+    // When another Person holds the lowercased email (case-twin), clear people.email instead of leaving the old one.
+    prisma.person.findUnique.mockResolvedValueOnce({ id: 'p-other' });
+    const twinToken = new TokenService(makeEnv()).signActionToken(
+      'u-1',
+      'CHANGE_EMAIL',
+      60,
+      'Twin@example.com',
+    );
+    await expect(service.confirmChangeEmail(twinToken)).resolves.toEqual({ changed: true });
+    expect(prisma.person.update).toHaveBeenLastCalledWith({
+      where: { id: 'p-1' },
+      data: { email: null },
+    });
+
     (prisma.usedToken.create as jest.Mock).mockRejectedValueOnce(new Error('P2002'));
     await expect(service.confirmChangeEmail(token)).rejects.toThrow(INVALID_TOKEN_MESSAGE);
   });

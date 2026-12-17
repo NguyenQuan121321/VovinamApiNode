@@ -15,6 +15,11 @@ import type { AuthenticatedRequest, AuthenticatedUser } from './authenticated-re
  * Bearer-token guard (plan 4.1): verifies signature/type/issuer, rejects denylisted
  * jti (logout), stale pwd_version (credential changes), deactivated accounts and
  * revoked or expired sessions. Every failure is a uniform 401.
+ *
+ * The caller's role is the dynamic role CODE (V20-02): the linked roles row's
+ * code, falling back to the legacy enum value when the account predates its
+ * role link. The resolution happens here so every consumer downstream (guards,
+ * services) reads one consistent value.
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -43,7 +48,10 @@ export class JwtAuthGuard implements CanActivate {
     if (this.store.get(`jti:denylist:${jti}`) !== undefined) {
       throw new UnauthorizedException('Unauthorized');
     }
-    const user = await this.prisma.user.findUnique({ where: { id: sub } });
+    const user = await this.prisma.user.findUnique({
+      where: { id: sub },
+      include: { roleRef: true },
+    });
     if (user === null || user.deletedAt !== null || !user.isActive || user.pwdVersion !== pwdver) {
       throw new UnauthorizedException('Unauthorized');
     }
@@ -51,12 +59,24 @@ export class JwtAuthGuard implements CanActivate {
     if (session === null || session.revoked || session.expiresAt <= new Date()) {
       throw new UnauthorizedException('Unauthorized');
     }
+    const roleCode = user.roleRef?.code ?? user.role;
+    // Legacy accounts may lack the role link: resolve it from the code so the
+    // dynamic RBAC still sees the seeded system role. The roles rows are
+    // guaranteed by the migrations (both insert them idempotently).
+    const roleId = user.roleRef?.id ?? (await this.resolveRoleIdByCode(user.role));
     (request as AuthenticatedRequest).user = {
       id: user.id,
-      role: user.role,
+      role: roleCode,
+      roleId,
+      managesGlobalRoles: user.managesGlobalRoles,
       sessionId: sid,
       jti,
     } satisfies AuthenticatedUser;
     return true;
+  }
+
+  private async resolveRoleIdByCode(code: string): Promise<string | null> {
+    const role = await this.prisma.role.findUnique({ where: { code }, select: { id: true } });
+    return role?.id ?? null;
   }
 }

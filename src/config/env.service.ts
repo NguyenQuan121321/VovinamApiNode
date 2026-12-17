@@ -67,6 +67,11 @@ export class EnvService {
     return this.get('LOGIN_LOCKOUT_DURATION');
   }
 
+  /** R8: active accounts allowed per phone number (login fan-out bound). */
+  get authMaxAccountsPerPhone(): number {
+    return this.get('AUTH_MAX_ACCOUNTS_PER_PHONE');
+  }
+
   get rateLimitTtlSeconds(): number {
     return this.get('RATE_LIMIT_TTL_SECONDS');
   }

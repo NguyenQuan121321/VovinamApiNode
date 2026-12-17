@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 # Least privilege (GITHUB_TOKEN stays read-only; no job needs write access).
 permissions:
