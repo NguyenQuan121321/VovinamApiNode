@@ -123,12 +123,22 @@ expect "exclusion constraints present" \
 expect "v3 enrollments accepted by the exclusion constraint" \
   "SELECT count(*) FROM enrollments" "5"
 # Each case-twin pair shares one lower-case email, and people.email is unique:
-# exactly one account of each pair can own the identity row.
+# V20-01 links one account per pair; V20-02 (20261215000000_v20_auth_rbac) gives
+# the remaining case-twin accounts an identity row with email IS NULL and
+# populates provinces, scope_level, manages_global_roles, and role_permissions.
 expect "one account linked per case-twin email" \
   "SELECT count(*) FROM users u JOIN people p ON p.id = u.person_id
    WHERE lower(u.email) IN ('alpha@example.com', 'beta@example.com') AND p.email = lower(u.email)" "2"
-expect "unlinked accounts left for V20-02" \
-  "SELECT count(*) FROM users WHERE person_id IS NULL" "2"
+expect "every user account linked to an identity row after V20-02" \
+  "SELECT count(*) FROM users WHERE person_id IS NULL" "0"
+expect "case-twin accounts get identity rows without an email" \
+  "SELECT count(*) FROM users u JOIN people p ON p.id = u.person_id WHERE p.email IS NULL" "2"
+expect "active admin keeps manages_global_roles" \
+  "SELECT count(*) FROM users WHERE manages_global_roles = true" "1"
+expect "all accounts receive default province and scope" \
+  "SELECT count(*) FROM users WHERE province_id IS NOT NULL AND scope_level IS NOT NULL" "6"
+expect "seeded app modules" "SELECT count(*) FROM app_modules" "29"
+expect "seeded role permissions" "SELECT count(*) FROM role_permissions" "245"
 expect "soft-deleted account still gets its identity row" \
   "SELECT count(*) FROM users u JOIN people p ON p.id = u.person_id WHERE u.email = 'gamma@example.com' AND p.email = 'gamma@example.com'" "1"
 expect "every account points at the role of its own code" \
@@ -147,7 +157,7 @@ expect "soft-deleted profile is left alone" \
   "SELECT count(*) FROM student_profiles WHERE full_name = 'Minor Six' AND person_id IS NULL" "1"
 expect "soft-deleted profile gets no identity row" \
   "SELECT count(*) FROM people WHERE full_name = 'Minor Six'" "0"
-expect "identity rows in total" "SELECT count(*) FROM people" "6"
+expect "identity rows in total" "SELECT count(*) FROM people" "8"
 
 # ── 3. The backfill alone, re-run on accounts created since the baseline ──────
 # The section is extracted by its boundary comments so that the test runs the
@@ -156,7 +166,7 @@ BACKFILL=$(awk '/^-- BackfillIdentity/ { on = 1 } /^-- ExcludeConstraint/ { on =
   "prisma/migrations/$BASELINE/migration.sql")
 [ -n "$BACKFILL" ] || { echo "::error title=Upgrade check::backfill section not found in $BASELINE"; exit 1; }
 printf '%s\n' "$BACKFILL" | sql -f - > /dev/null
-expect "second run changes nothing (identity rows)" "SELECT count(*) FROM people" "6"
+expect "second run changes nothing (identity rows)" "SELECT count(*) FROM people" "8"
 sql <<'EOF'
 -- What the v3 register and admin flows still write today: no identity row, no dynamic role.
 INSERT INTO "users" (id, email, password_hash, role, updated_at)
@@ -173,7 +183,7 @@ expect "late account got its role by the re-run" \
   "SELECT count(*) FROM users u JOIN roles r ON r.id = u.role_id WHERE u.email = 'late@example.com' AND r.code = 'STUDENT'" "1"
 expect "late profile linked by the re-run" \
   "SELECT count(*) FROM student_profiles sp JOIN people p ON p.id = sp.person_id WHERE sp.full_name = 'Late Eight'" "1"
-expect "identity rows after the re-run" "SELECT count(*) FROM people" "8"
-expect "unlinked accounts after the re-run" "SELECT count(*) FROM users WHERE person_id IS NULL" "2"
+expect "identity rows after the re-run" "SELECT count(*) FROM people" "10"
+expect "unlinked accounts after the re-run" "SELECT count(*) FROM users WHERE person_id IS NULL" "0"
 
 echo "Populated-database upgrade check passed."
