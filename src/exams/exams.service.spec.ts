@@ -86,6 +86,7 @@ const createdRegistration = {
 function makePrismaMock() {
   return {
     $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     beltExam: {
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
@@ -765,6 +766,7 @@ describe('ExamsService', () => {
         invoiceIds: ['inv-new-1'],
       });
       expect(billing.nextInvoiceNo).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       expect(prisma.examCandidate.update).toHaveBeenCalledWith(
         expect.objectContaining({

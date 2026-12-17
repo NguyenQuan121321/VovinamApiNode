@@ -710,7 +710,7 @@ export class ExamsService {
 
     const summary = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "belt_exams" WHERE id = ${examId}::uuid FOR UPDATE`;
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(7062026)`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7062026)`;
 
       const exam = await tx.beltExam.findUnique({ where: { id: examId } });
       if (exam === null) {
