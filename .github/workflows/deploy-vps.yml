@@ -105,10 +105,16 @@ jobs:
         run: |
           KEY_PATH="$RUNNER_TEMP/vps_key"
           KNOWN_HOSTS_PATH="$RUNNER_TEMP/vps_known_hosts"
-          printf '%s\n' "$VPS_SSH_KEY" > "$KEY_PATH"
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
           chmod 600 "$KEY_PATH"
+          if ! ssh-keygen -y -P "" -f "$KEY_PATH" >/dev/null 2>&1; then
+            echo "::error::VPS_SSH_KEY is not a valid unencrypted OpenSSH private key. Make sure you pasted the private key (starts with BEGIN OPENSSH PRIVATE KEY), not the .pub file."
+            exit 1
+          fi
+          echo "Using SSH key fingerprint:"
+          ssh-keygen -lf "$KEY_PATH"
           if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_PATH"
+            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" | tr -d '\r' > "$KNOWN_HOSTS_PATH"
             chmod 644 "$KNOWN_HOSTS_PATH"
             echo "SSH_STRICT_MODE=yes" >> "$GITHUB_ENV"
           else
@@ -122,30 +128,34 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_ACTOR: ${{ github.actor }}
         run: |
-          PORT="${VPS_PORT:-22}"
-          APP_DIR="${VPS_APP_DIR:-/opt/vovinam-api}"
+          HOST="$(printf '%s' "$VPS_HOST" | tr -d '\r\n ')"
+          USER_NAME="$(printf '%s' "$VPS_USER" | tr -d '\r\n ')"
+          PORT="$(printf '%s' "${VPS_PORT:-22}" | tr -d '\r\n ')"
+          APP_DIR="$(printf '%s' "${VPS_APP_DIR:-/opt/vovinam-api}" | tr -d '\r\n')"
           KEY_PATH="$RUNNER_TEMP/vps_key"
           KNOWN_HOSTS_PATH="$RUNNER_TEMP/vps_known_hosts"
-          SSH_ARGS=(-i "$KEY_PATH" -p "$PORT" -o BatchMode=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH")
-          SCP_ARGS=(-i "$KEY_PATH" -P "$PORT" -o BatchMode=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH")
+          SSH_ARGS=(-i "$KEY_PATH" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH")
+          SCP_ARGS=(-i "$KEY_PATH" -P "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH")
 
-          ssh "${SSH_ARGS[@]}" "$VPS_USER@$VPS_HOST" "mkdir -p '$APP_DIR/deploy' '$APP_DIR/scripts' '$APP_DIR/backups'"
-          scp "${SCP_ARGS[@]}" compose.production.yml "$VPS_USER@$VPS_HOST:$APP_DIR/compose.production.yml"
-          scp "${SCP_ARGS[@]}" deploy/Caddyfile "$VPS_USER@$VPS_HOST:$APP_DIR/deploy/Caddyfile"
-          scp "${SCP_ARGS[@]}" scripts/vps-deploy.sh "$VPS_USER@$VPS_HOST:$APP_DIR/scripts/vps-deploy.sh"
+          ssh "${SSH_ARGS[@]}" "$USER_NAME@$HOST" "mkdir -p '$APP_DIR/deploy' '$APP_DIR/scripts' '$APP_DIR/backups'"
+          scp "${SCP_ARGS[@]}" compose.production.yml "$USER_NAME@$HOST:$APP_DIR/compose.production.yml"
+          scp "${SCP_ARGS[@]}" deploy/Caddyfile "$USER_NAME@$HOST:$APP_DIR/deploy/Caddyfile"
+          scp "${SCP_ARGS[@]}" scripts/vps-deploy.sh "$USER_NAME@$HOST:$APP_DIR/scripts/vps-deploy.sh"
 
-          printf '%s' "$GHCR_TOKEN" | ssh "${SSH_ARGS[@]}" "$VPS_USER@$VPS_HOST" "docker login ghcr.io -u '$GHCR_ACTOR' --password-stdin"
-          ssh "${SSH_ARGS[@]}" "$VPS_USER@$VPS_HOST" "chmod +x '$APP_DIR/scripts/vps-deploy.sh' && bash '$APP_DIR/scripts/vps-deploy.sh' '$IMAGE_REF' '$APP_DIR'"
+          printf '%s' "$GHCR_TOKEN" | ssh "${SSH_ARGS[@]}" "$USER_NAME@$HOST" "docker login ghcr.io -u '$GHCR_ACTOR' --password-stdin"
+          ssh "${SSH_ARGS[@]}" "$USER_NAME@$HOST" "chmod +x '$APP_DIR/scripts/vps-deploy.sh' && bash '$APP_DIR/scripts/vps-deploy.sh' '$IMAGE_REF' '$APP_DIR'"
 
       - name: Clean up GHCR session on VPS and local SSH key
         if: always()
         run: |
-          PORT="${VPS_PORT:-22}"
+          HOST="$(printf '%s' "$VPS_HOST" | tr -d '\r\n ')"
+          USER_NAME="$(printf '%s' "$VPS_USER" | tr -d '\r\n ')"
+          PORT="$(printf '%s' "${VPS_PORT:-22}" | tr -d '\r\n ')"
           KEY_PATH="$RUNNER_TEMP/vps_key"
           KNOWN_HOSTS_PATH="$RUNNER_TEMP/vps_known_hosts"
-          if [ -n "$VPS_HOST" ] && [ -n "$VPS_USER" ] && [ -f "$KEY_PATH" ]; then
-            ssh -i "$KEY_PATH" -p "$PORT" -o BatchMode=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH" \
-              "$VPS_USER@$VPS_HOST" "docker logout ghcr.io >/dev/null 2>&1 || true" || true
+          if [ -n "$HOST" ] && [ -n "$USER_NAME" ] && [ -f "$KEY_PATH" ]; then
+            ssh -i "$KEY_PATH" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o "StrictHostKeyChecking=$SSH_STRICT_MODE" -o "UserKnownHostsFile=$KNOWN_HOSTS_PATH" \
+              "$USER_NAME@$HOST" "docker logout ghcr.io >/dev/null 2>&1 || true" || true
           fi
           rm -f "$KEY_PATH" "$KNOWN_HOSTS_PATH"
 
