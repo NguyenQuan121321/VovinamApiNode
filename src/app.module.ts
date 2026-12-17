@@ -18,6 +18,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
 import { RbacModule } from './rbac/rbac.module';
+import { OrganizationModule } from './organization/organization.module';
+import { StaffModule } from './staff/staff.module';
 import { BillingModule } from './billing/billing.module';
 import { ClassesModule } from './classes/classes.module';
 import { AttendanceModule } from './attendance/attendance.module';
@@ -50,6 +52,8 @@ import { EvaluationsModule } from './evaluations/evaluations.module';
     HealthModule,
     AuthModule,
     RbacModule,
+    OrganizationModule,
+    StaffModule,
     BillingModule,
     ClassesModule,
     AttendanceModule,

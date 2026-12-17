@@ -816,6 +816,322 @@ export const SessionTokensSchema: JsonSchema = {
   },
 };
 
+export const ProvinceSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'code', 'name', 'status', 'wardCount', 'venueCount', 'createdAt'],
+  properties: {
+    id: str('Province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    code: str('Province code.', 'HCM'),
+    name: str('Province display name.', 'Thành phố Hồ Chí Minh'),
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    wardCount: int('Number of wards in the province.', 4),
+    venueCount: int('Number of venues in the province.', 6),
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const WardSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'provinceId',
+    'provinceName',
+    'code',
+    'name',
+    'status',
+    'clubCount',
+    'createdAt',
+  ],
+  properties: {
+    id: str('Ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+    provinceId: str('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    provinceName: str('Owning province name.', 'Thành phố Hồ Chí Minh'),
+    code: str('Server-generated read-only ward code (unique within province).', 'W-AB12CD34'),
+    name: str('Ward display name.', 'Phường Bến Nghé'),
+    address: nullableStr('Ward address.', '45 Lê Lợi, Q.1'),
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    clubCount: int('Number of clubs in this ward.', 2),
+    masterId: nullableStr('Assigned responsible Master UUID, if any.', null),
+    masterName: nullableStr('Assigned responsible Master full name, if any.', null),
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const ClubInstructorAssignmentSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'clubId', 'instructorId', 'fullName', 'assignedAt'],
+  properties: {
+    id: str('ClubInstructor assignment UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a10'),
+    clubId: str('Club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+    instructorId: str('Instructor profile UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06'),
+    fullName: str('Instructor full name.', 'Trần Quốc Bảo'),
+    assignedBy: nullableStr('Assigning user UUID.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    assignedAt: dateTimeStr('Assignment timestamp.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const ClubSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'wardId',
+    'wardName',
+    'provinceId',
+    'code',
+    'name',
+    'address',
+    'status',
+    'classCount',
+    'instructorCount',
+    'instructors',
+    'createdAt',
+  ],
+  properties: {
+    id: str('Club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+    wardId: str('Owning ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+    wardName: str('Owning ward name.', 'Phường Bến Nghé'),
+    provinceId: str('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    code: str('Server-generated read-only club code (unique within ward).', 'C-EF56GH78'),
+    name: str('Club display name.', 'CLB Vovinam Tao Đàn'),
+    address: str('Club training address.', '12 Đường Võ Đạo, Q.1'),
+    monthlyTuition: nullableInt('Fallback monthly tuition in VND.', 300000),
+    scheduleSlots: {
+      type: 'array',
+      nullable: true,
+      description: 'Optional fallback weekly schedule slots.',
+      items: {
+        type: 'object',
+        required: ['weekday', 'startTime', 'endTime'],
+        properties: {
+          weekday: int('Weekday 0..6.', 1),
+          startTime: str('Start HH:mm.', '18:00'),
+          endTime: str('End HH:mm.', '19:30'),
+        },
+      },
+    },
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    classCount: int('Number of classes in this club.', 3),
+    instructorCount: int('Number of assigned instructors.', 2),
+    instructors: {
+      type: 'array',
+      description: 'Instructors assigned to this club via club_instructors.',
+      items: {
+        type: 'object',
+        required: ['id', 'instructorId', 'fullName', 'status', 'assignedAt'],
+        properties: {
+          id: str('ClubInstructor row UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a10'),
+          instructorId: str('Instructor UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06'),
+          fullName: str('Instructor full name.', 'Trần Quốc Bảo'),
+          status: enumOf('Instructor status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+          assignedAt: dateTimeStr('Assignment timestamp.', '2026-09-01T00:00:00.000Z'),
+        },
+      },
+    },
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const VenueSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'provinceId',
+    'provinceName',
+    'name',
+    'locationKey',
+    'status',
+    'classCount',
+    'scheduleCount',
+    'createdAt',
+  ],
+  properties: {
+    id: str('Venue UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a08'),
+    provinceId: str('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    provinceName: str('Owning province name.', 'Thành phố Hồ Chí Minh'),
+    name: str('Venue display name.', 'Nhà thi đấu Quận 1'),
+    locationKey: str('Normalized unique key within province.', 'NHA-THI-DAU-QUAN-1'),
+    address: nullableStr('Venue street address.', '123 Nguyễn Du, Q.1'),
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    classCount: int('Classes referencing this default venue.', 2),
+    scheduleCount: int('Training schedules held at this venue.', 12),
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const OrganizationNavigationSchema: JsonSchema = {
+  type: 'object',
+  required: ['provinces'],
+  properties: {
+    provinces: {
+      type: 'array',
+      description: 'Scope-filtered Province -> Wards -> Clubs tree.',
+      items: {
+        type: 'object',
+        required: ['id', 'code', 'name', 'status', 'wards'],
+        properties: {
+          id: str('Province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+          code: str('Province code.', 'HCM'),
+          name: str('Province name.', 'Thành phố Hồ Chí Minh'),
+          status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+          wards: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'code', 'name', 'status', 'clubs'],
+              properties: {
+                id: str('Ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+                code: str('Ward code.', 'W-AB12CD34'),
+                name: str('Ward name.', 'Phường Bến Nghé'),
+                status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+                clubs: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['id', 'code', 'name', 'status'],
+                    properties: {
+                      id: str('Club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+                      code: str('Club code.', 'C-EF56GH78'),
+                      name: str('Club name.', 'CLB Vovinam Tao Đàn'),
+                      status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+export const LookupsSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'beltRanks',
+    'provinces',
+    'venues',
+    'wards',
+    'clubs',
+    'classes',
+    'instructors',
+    'roles',
+  ],
+  properties: {
+    beltRanks: { type: 'array', items: { type: 'object' } },
+    provinces: { type: 'array', items: { type: 'object' } },
+    venues: { type: 'array', items: { type: 'object' } },
+    wards: { type: 'array', items: { type: 'object' } },
+    clubs: { type: 'array', items: { type: 'object' } },
+    classes: { type: 'array', items: { type: 'object' } },
+    instructors: { type: 'array', items: { type: 'object' } },
+    roles: { type: 'array', items: { type: 'object' } },
+  },
+};
+
+export const MasterSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'personId',
+    'provinceId',
+    'provinceName',
+    'fullName',
+    'status',
+    'wardIds',
+    'wards',
+    'createdAt',
+  ],
+  properties: {
+    id: str('Master profile UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a09'),
+    personId: str('Linked Person identity UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03'),
+    provinceId: str('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    provinceName: str('Owning province name.', 'Thành phố Hồ Chí Minh'),
+    fullName: str('Full name.', 'Nguyễn Minh An'),
+    email: nullableStr('Optional contact email.', 'master.an@example.com'),
+    phone: nullableStr('Optional normalized contact phone.', '0901234567'),
+    address: nullableStr('Optional contact address.', '12 Nguyễn Trãi, Q.1'),
+    qualification: nullableStr('Coaching qualification.', 'Chuẩn Hồng đai'),
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    userId: nullableStr('Linked login User UUID when provisioned.', null),
+    wardIds: {
+      type: 'array',
+      description: 'Assigned ward UUIDs from master_wards (empty array for 0-ward isolation).',
+      items: { type: 'string', format: 'uuid' },
+    },
+    wards: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'code', 'name', 'assignedAt'],
+        properties: {
+          id: str('Ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+          code: str('Ward code.', 'W-AB12CD34'),
+          name: str('Ward name.', 'Phường Bến Nghé'),
+          assignedAt: dateTimeStr('Assignment timestamp.', '2026-09-01T00:00:00.000Z'),
+        },
+      },
+    },
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const InstructorSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'personId',
+    'clubId',
+    'clubCode',
+    'clubName',
+    'wardId',
+    'wardName',
+    'provinceId',
+    'fullName',
+    'status',
+    'assignedClubIds',
+    'assignedClubs',
+    'createdAt',
+  ],
+  properties: {
+    id: str('Instructor profile UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06'),
+    personId: str('Immutable linked Person UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03'),
+    clubId: str('Immutable origin club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+    clubCode: str('Origin club code.', 'C-EF56GH78'),
+    clubName: str('Origin club name.', 'CLB Vovinam Tao Đàn'),
+    wardId: str('Origin ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+    wardName: str('Origin ward name.', 'Phường Bến Nghé'),
+    provinceId: str('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    fullName: str('Full name.', 'Trần Quốc Bảo'),
+    email: nullableStr('Optional contact email.', 'hlv.bao@example.com'),
+    phone: nullableStr('Optional normalized contact phone.', '0901234567'),
+    address: nullableStr('Optional contact address.', '12 Đường Võ Đạo, Q.1'),
+    qualification: nullableStr('Coaching qualification.', 'HLV cấp II'),
+    status: enumOf('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    userId: nullableStr('Linked login User UUID when provisioned.', null),
+    assignedClubIds: {
+      type: 'array',
+      description: 'Additional club UUIDs assigned via club_instructors.',
+      items: { type: 'string', format: 'uuid' },
+    },
+    assignedClubs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'code', 'name', 'wardId', 'assignedAt'],
+        properties: {
+          id: str('Club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+          code: str('Club code.', 'C-EF56GH78'),
+          name: str('Club name.', 'CLB Vovinam Tao Đàn'),
+          wardId: str('Ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+          assignedAt: dateTimeStr('Assignment timestamp.', '2026-09-01T00:00:00.000Z'),
+        },
+      },
+    },
+    createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
 /** Response component schemas registered verbatim into components.schemas. */
 export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   StudentProfileResponse: StudentSchema,
@@ -849,4 +1165,13 @@ export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   AppModuleResponse: AppModuleSchema,
   PermissionsMatrixResponse: PermissionsMatrixSchema,
   SessionTokensResponse: SessionTokensSchema,
+  ProvinceResponse: ProvinceSchema,
+  WardResponse: WardSchema,
+  ClubResponse: ClubSchema,
+  ClubInstructorAssignmentResponse: ClubInstructorAssignmentSchema,
+  VenueResponse: VenueSchema,
+  OrganizationNavigationResponse: OrganizationNavigationSchema,
+  LookupsResponse: LookupsSchema,
+  MasterResponse: MasterSchema,
+  InstructorResponse: InstructorSchema,
 };

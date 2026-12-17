@@ -3644,6 +3644,3785 @@
         ]
       }
     },
+    "/api/v1/wards": {
+      "get": {
+        "operationId": "WardsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on code, name, or address.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "Bến Nghé"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter wards hosting a class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          },
+          {
+            "name": "provinceId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by province UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Province UUID."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/WardResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Wards"
+        ],
+        "summary": "List wards",
+        "description": "Paginated list of wards scoped to ADMIN province or MASTER assigned wards, filterable by search, status, provinceId, or classId.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "WardsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWardDto"
+              },
+              "example": {
+                "name": "Phường Bến Nghé",
+                "address": "45 Lê Lợi, Q.1",
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/WardResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Wards"
+        ],
+        "summary": "Create a ward (ADMIN)",
+        "description": "Creates a ward in the province with a server-generated read-only code (W-xxxxxxxx). Restricted to ADMIN with DB permission wards:C.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/wards/{id}": {
+      "get": {
+        "operationId": "WardsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/WardResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Wards"
+        ],
+        "summary": "Get ward detail",
+        "description": "Returns ward details and assigned master summary. Foreign or unassigned wards answer the uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "WardsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWardDto"
+              },
+              "example": {
+                "name": "Phường Đa Kao",
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/WardResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Wards"
+        ],
+        "summary": "Update a ward (ADMIN)",
+        "description": "Updates ward name, address, or status (code is read-only and immutable). Restricted to ADMIN with DB permission wards:E.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "WardsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted ward UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Wards"
+        ],
+        "summary": "Delete a ward (ADMIN)",
+        "description": "Deletes an unused ward. Returns 409 when clubs, exams, users, or master assignments depend on it.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clubs": {
+      "get": {
+        "operationId": "ClubsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on code, name, or address.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "Tao Đàn"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward UUID."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter clubs containing a class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ClubResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "List clubs",
+        "description": "Paginated list of clubs scoped to ADMIN province or MASTER assigned wards, filterable by search, status, wardId, or classId.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ClubsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClubDto"
+              },
+              "example": {
+                "wardId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05",
+                "name": "CLB Vovinam Tao Đàn",
+                "address": "12 Đường Võ Đạo, Q.1",
+                "monthlyTuition": 300000
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClubResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Create a club",
+        "description": "Creates a club inside an accessible ward with a server-generated read-only code (C-xxxxxxxx), required address, and optional monthlyTuition/scheduleSlots.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clubs/{id}": {
+      "get": {
+        "operationId": "ClubsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClubResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Get club detail",
+        "description": "Returns club details, class count, and assigned instructors. Foreign or unassigned clubs answer the uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "ClubsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClubDto"
+              },
+              "example": {
+                "name": "CLB Vovinam Tao Đàn 2",
+                "monthlyTuition": 350000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClubResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Update a club",
+        "description": "Updates club name, address, wardId (same province), monthlyTuition, scheduleSlots, or status. Code remains read-only.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "ClubsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted club UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Delete a club",
+        "description": "Deletes an unused club within caller scope. Returns 409 when classes, users, instructors, or exam records reference it.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clubs/{id}/instructors": {
+      "post": {
+        "operationId": "ClubsController_assignInstructor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignClubInstructorDto"
+              },
+              "example": {
+                "instructorId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClubInstructorAssignmentResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Assign an instructor to a club",
+        "description": "Assigns an active instructor to an additional club in club_instructors after verifying no cross-club weekly schedule overlap.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clubs/{id}/instructors/{instructorId}": {
+      "delete": {
+        "operationId": "ClubsController_unassignInstructor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instructorId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "clubId",
+                        "instructorId",
+                        "unassigned"
+                      ],
+                      "properties": {
+                        "clubId": {
+                          "type": "string",
+                          "description": "Club UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+                        },
+                        "instructorId": {
+                          "type": "string",
+                          "description": "Instructor UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+                        },
+                        "unassigned": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Unassign an instructor from a club",
+        "description": "Removes a club_instructors assignment when the instructor does not own active classes or upcoming scheduled sessions in that club.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/venues": {
+      "get": {
+        "operationId": "VenuesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on name, locationKey, or address.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "Nhà thi đấu"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "provinceId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by province UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Province UUID."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/VenueResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Venues"
+        ],
+        "summary": "List training venues",
+        "description": "Paginated list of province-scoped training venues (R2 gap resolution), filterable by search, status, and provinceId.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "VenuesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVenueDto"
+              },
+              "example": {
+                "name": "Nhà thi đấu Quận 1",
+                "address": "123 Nguyễn Du, Q.1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VenueResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Venues"
+        ],
+        "summary": "Create a training venue",
+        "description": "Creates a province-scoped training venue with an automatically normalized locationKey when omitted.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/venues/{id}": {
+      "get": {
+        "operationId": "VenuesController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VenueResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Venues"
+        ],
+        "summary": "Get venue detail",
+        "description": "Returns venue metadata and reference counts within the caller province. Foreign venues answer 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "VenuesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVenueDto"
+              },
+              "example": {
+                "address": "125 Nguyễn Du, Q.1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VenueResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Venues"
+        ],
+        "summary": "Update a training venue",
+        "description": "Updates venue name, locationKey, address, or status within the caller province.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "VenuesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted venue UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a08"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Venues"
+        ],
+        "summary": "Delete a training venue",
+        "description": "Deletes an unused venue within the caller province. Returns 409 when classes or training schedules reference it.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provinces": {
+      "get": {
+        "operationId": "ProvincesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on code or name.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "HCM"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ProvinceResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Provinces"
+        ],
+        "summary": "List provinces (read-only)",
+        "description": "Read-only paginated list of provinces scoped to the caller (R2 reference lookup; scoped callers see only their own province).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/organization/navigation": {
+      "get": {
+        "operationId": "OrganizationController_navigation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OrganizationNavigationResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Organization"
+        ],
+        "summary": "Get organization navigation tree",
+        "description": "Returns the hierarchical Province -> Wards -> Clubs tree filtered strictly to the caller allowed scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lookups": {
+      "get": {
+        "operationId": "LookupsController_getLookups",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/LookupsResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Lookups"
+        ],
+        "summary": "Get scoped UI lookups",
+        "description": "Returns scope-filtered reference lists (beltRanks, provinces, venues, wards, clubs, classes, instructors, roles) for UI dropdowns without leaking out-of-scope records or PII.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/masters": {
+      "get": {
+        "operationId": "MastersController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on name, email, phone, or qualification.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "An"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by assigned ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward UUID."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter masters overseeing a class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MasterResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "List master profiles",
+        "description": "Paginated list of master (Võ sư) profiles scoped to ADMIN province or MASTER assigned wards (0 assigned wards yields an empty dataset).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MastersController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMasterDto"
+              },
+              "example": {
+                "fullName": "Nguyễn Minh An",
+                "email": "master.an@example.com",
+                "phone": "0901234567",
+                "qualification": "Chuẩn Hồng đai",
+                "wardIds": []
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MasterResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "Create a master profile",
+        "description": "Creates a master profile with optional email/phone, optional qualification, and zero or more assigned wards in master_wards.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/masters/{id}": {
+      "get": {
+        "operationId": "MastersController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MasterResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "Get master detail",
+        "description": "Returns master profile and assigned wards. Out-of-scope masters answer the uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "MastersController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMasterDto"
+              },
+              "example": {
+                "phone": "0901234568",
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MasterResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "Update a master profile",
+        "description": "Updates master details, status, or assigned wards. Setting status to PAUSED suspends the linked user account and revokes all active sessions.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "MastersController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted master UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a09"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "Delete a master profile",
+        "description": "Deletes a master profile, suspends any linked login account, and revokes all active sessions.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/masters/{id}/wards": {
+      "put": {
+        "operationId": "MastersController_setWards",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMasterWardsDto"
+              },
+              "example": {
+                "wardIds": [
+                  "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MasterResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Masters"
+        ],
+        "summary": "Assign wards to a master",
+        "description": "Atomically replaces a master assigned wards in master_wards (pass an empty array for 0-ward isolation) and synchronizes any linked user account.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/instructors": {
+      "get": {
+        "operationId": "InstructorsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring match on name, email, phone, or qualification.",
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "example": "Bảo"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by primary or assigned club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club UUID."
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward UUID."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter instructors teaching a class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class UUID."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/InstructorResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "List instructor profiles",
+        "description": "Paginated list of instructor profiles scoped to ADMIN province or MASTER assigned wards, filterable by search, status, clubId, wardId, or classId.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "InstructorsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInstructorDto"
+              },
+              "example": {
+                "clubId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07",
+                "fullName": "Trần Quốc Bảo",
+                "phone": "0901234567",
+                "qualification": "HLV cấp II"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InstructorResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Create an instructor profile",
+        "description": "Creates an instructor profile attached to an accessible origin club. Email is optional when a login account is not yet provisioned.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/instructors/{id}": {
+      "get": {
+        "operationId": "InstructorsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InstructorResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Get instructor detail",
+        "description": "Returns instructor profile and assigned clubs. Out-of-scope instructors answer the uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "InstructorsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInstructorDto"
+              },
+              "example": {
+                "qualification": "HLV cấp III",
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InstructorResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Update an instructor profile",
+        "description": "Updates instructor contact details, qualification, or status (personId and origin clubId are immutable). Setting PAUSED suspends the linked user account and revokes active sessions.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "InstructorsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted instructor UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Delete an instructor profile",
+        "description": "Deletes an instructor profile when no active classes or upcoming schedules depend on them, suspending any linked login account and revoking active sessions.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/invoices": {
       "get": {
         "operationId": "BillingController_list",
@@ -13241,6 +17020,38 @@
       "description": "Runtime module x role permission matrix (VCEDAP)."
     },
     {
+      "name": "Wards",
+      "description": "Province-scoped administrative wards with server-generated codes."
+    },
+    {
+      "name": "Clubs",
+      "description": "Ward-scoped clubs and multi-club instructor assignments."
+    },
+    {
+      "name": "Venues",
+      "description": "Province-scoped training venues referenced by classes and schedules."
+    },
+    {
+      "name": "Provinces",
+      "description": "Read-only province directory scoped to the caller."
+    },
+    {
+      "name": "Organization",
+      "description": "Hierarchical Province -> Wards -> Clubs navigation tree."
+    },
+    {
+      "name": "Lookups",
+      "description": "Scope-filtered UI reference lookups without cross-unit exposure."
+    },
+    {
+      "name": "Masters",
+      "description": "Ward-level master (Võ sư) profiles and master_wards assignments."
+    },
+    {
+      "name": "Instructors",
+      "description": "Instructor (Huấn luyện viên) profiles and session revocation on pause."
+    },
+    {
       "name": "Students",
       "description": "Student profiles: directory, self-service, invite codes and soft deletion."
     },
@@ -13793,6 +17604,441 @@
         "required": [
           "matrix"
         ]
+      },
+      "CreateWardDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ward display name.",
+            "example": "Phường Bến Nghé"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID (defaults to caller province).",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "address": {
+            "type": "string",
+            "description": "Ward office or contact address.",
+            "example": "45 Lê Lợi, Q.1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateWardDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Updated ward display name.",
+            "example": "Phường Đa Kao"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated address (null clears it).",
+            "example": "45 Lê Lợi, Q.1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "PAUSED"
+          }
+        }
+      },
+      "ScheduleSlotDto": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "number",
+            "description": "Day of week (0 = Sunday .. 6 = Saturday).",
+            "example": 1
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Start time in 24h HH:mm format.",
+            "example": "18:00"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "End time in 24h HH:mm format.",
+            "example": "19:30"
+          }
+        },
+        "required": [
+          "weekday",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "CreateClubDto": {
+        "type": "object",
+        "properties": {
+          "wardId": {
+            "type": "string",
+            "description": "Owning ward UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+          },
+          "name": {
+            "type": "string",
+            "description": "Club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "address": {
+            "type": "string",
+            "description": "Club training address.",
+            "example": "12 Đường Võ Đạo, Q.1"
+          },
+          "monthlyTuition": {
+            "type": "number",
+            "description": "Default monthly tuition in VND (>= 0).",
+            "example": 300000
+          },
+          "scheduleSlots": {
+            "description": "Optional fallback weekly schedule slots for classes in this club.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleSlotDto"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "wardId",
+          "name",
+          "address"
+        ]
+      },
+      "UpdateClubDto": {
+        "type": "object",
+        "properties": {
+          "wardId": {
+            "type": "string",
+            "description": "Move club to another ward UUID in the same province."
+          },
+          "name": {
+            "type": "string",
+            "description": "Updated club name."
+          },
+          "address": {
+            "type": "string",
+            "description": "Updated training address."
+          },
+          "monthlyTuition": {
+            "type": "number",
+            "nullable": true,
+            "description": "Updated default monthly tuition in VND (null clears it)."
+          },
+          "scheduleSlots": {
+            "nullable": true,
+            "description": "Updated fallback weekly schedule slots (null clears them).",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleSlotDto"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ]
+          }
+        }
+      },
+      "AssignClubInstructorDto": {
+        "type": "object",
+        "properties": {
+          "instructorId": {
+            "type": "string",
+            "description": "Instructor profile UUID to assign to the club.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+          }
+        },
+        "required": [
+          "instructorId"
+        ]
+      },
+      "CreateVenueDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Venue display name.",
+            "example": "Nhà thi đấu Quận 1"
+          },
+          "locationKey": {
+            "type": "string",
+            "description": "Stable lookup key within province (auto-derived from name when omitted).",
+            "example": "NHA-THI-DAU-Q1"
+          },
+          "address": {
+            "type": "string",
+            "description": "Venue street address.",
+            "example": "123 Nguyễn Du, Q.1"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID (defaults to caller province)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateVenueDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Updated venue name."
+          },
+          "locationKey": {
+            "type": "string",
+            "description": "Updated location key (normalized uppercase slug)."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated venue address (null clears it)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ]
+          }
+        }
+      },
+      "CreateMasterDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "description": "Master full name.",
+            "example": "Nguyễn Minh An"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact email (may be omitted when account is not yet provisioned).",
+            "example": "master.an@example.com"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional Vietnamese phone number (+84/84 normalized to 0).",
+            "example": "0901234567"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact address.",
+            "example": "12 Nguyễn Trãi, Q.1"
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Vovinam rank or coaching qualification.",
+            "example": "Chuẩn Hồng đai"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID (defaults to caller province)."
+          },
+          "wardIds": {
+            "description": "Assigned ward UUIDs (empty array allowed for 0-ward isolation).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "fullName"
+        ]
+      },
+      "UpdateMasterDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "description": "Updated full name."
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated contact email (null clears it if not linked to a login account)."
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated phone number (null clears it)."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated address (null clears it)."
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated qualification (null clears it)."
+          },
+          "wardIds": {
+            "description": "Replace assigned ward UUIDs in master_wards (pass [] to clear all wards).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Setting PAUSED suspends the linked user account and revokes active sessions."
+          }
+        }
+      },
+      "SetMasterWardsDto": {
+        "type": "object",
+        "properties": {
+          "wardIds": {
+            "description": "Authoritative ward UUID list for this master (pass [] for 0-ward isolation).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "wardIds"
+        ]
+      },
+      "CreateInstructorDto": {
+        "type": "object",
+        "properties": {
+          "clubId": {
+            "type": "string",
+            "description": "Primary (origin) club UUID; immutable once created.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Instructor full name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact email (may be omitted when account is not yet provisioned)."
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional Vietnamese phone number (+84/84 normalized to 0)."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact address."
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Coaching qualification.",
+            "example": "HLV cấp II"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "clubId",
+          "fullName"
+        ]
+      },
+      "UpdateInstructorDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "description": "Updated full name."
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated contact email (null clears it if not linked to a login account)."
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated phone number (null clears it)."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated address (null clears it)."
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated qualification (null clears it)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Setting PAUSED suspends the linked user account and revokes active sessions."
+          }
+        }
       },
       "CreateInvoiceItemDto": {
         "type": "object",
@@ -16839,6 +21085,891 @@
             "type": "string",
             "description": "Session created by this login (manageable under GET /auth/sessions).",
             "example": "d6e7f8a9-0a0a-4bad-9bdd-2b0d7b3dcb6d"
+          }
+        }
+      },
+      "ProvinceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "status",
+          "wardCount",
+          "venueCount",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "code": {
+            "type": "string",
+            "description": "Province code.",
+            "example": "HCM"
+          },
+          "name": {
+            "type": "string",
+            "description": "Province display name.",
+            "example": "Thành phố Hồ Chí Minh"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "wardCount": {
+            "type": "integer",
+            "description": "Number of wards in the province.",
+            "example": 4
+          },
+          "venueCount": {
+            "type": "integer",
+            "description": "Number of venues in the province.",
+            "example": 6
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "WardResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "provinceId",
+          "provinceName",
+          "code",
+          "name",
+          "status",
+          "clubCount",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Ward UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "provinceName": {
+            "type": "string",
+            "description": "Owning province name.",
+            "example": "Thành phố Hồ Chí Minh"
+          },
+          "code": {
+            "type": "string",
+            "description": "Server-generated read-only ward code (unique within province).",
+            "example": "W-AB12CD34"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ward display name.",
+            "example": "Phường Bến Nghé"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ward address.",
+            "example": "45 Lê Lợi, Q.1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "clubCount": {
+            "type": "integer",
+            "description": "Number of clubs in this ward.",
+            "example": 2
+          },
+          "masterId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned responsible Master UUID, if any.",
+            "example": null
+          },
+          "masterName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned responsible Master full name, if any.",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "ClubResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "wardId",
+          "wardName",
+          "provinceId",
+          "code",
+          "name",
+          "address",
+          "status",
+          "classCount",
+          "instructorCount",
+          "instructors",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Club UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+          },
+          "wardId": {
+            "type": "string",
+            "description": "Owning ward UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+          },
+          "wardName": {
+            "type": "string",
+            "description": "Owning ward name.",
+            "example": "Phường Bến Nghé"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "code": {
+            "type": "string",
+            "description": "Server-generated read-only club code (unique within ward).",
+            "example": "C-EF56GH78"
+          },
+          "name": {
+            "type": "string",
+            "description": "Club display name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "address": {
+            "type": "string",
+            "description": "Club training address.",
+            "example": "12 Đường Võ Đạo, Q.1"
+          },
+          "monthlyTuition": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Fallback monthly tuition in VND.",
+            "example": 300000
+          },
+          "scheduleSlots": {
+            "type": "array",
+            "nullable": true,
+            "description": "Optional fallback weekly schedule slots.",
+            "items": {
+              "type": "object",
+              "required": [
+                "weekday",
+                "startTime",
+                "endTime"
+              ],
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "description": "Weekday 0..6.",
+                  "example": 1
+                },
+                "startTime": {
+                  "type": "string",
+                  "description": "Start HH:mm.",
+                  "example": "18:00"
+                },
+                "endTime": {
+                  "type": "string",
+                  "description": "End HH:mm.",
+                  "example": "19:30"
+                }
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "classCount": {
+            "type": "integer",
+            "description": "Number of classes in this club.",
+            "example": 3
+          },
+          "instructorCount": {
+            "type": "integer",
+            "description": "Number of assigned instructors.",
+            "example": 2
+          },
+          "instructors": {
+            "type": "array",
+            "description": "Instructors assigned to this club via club_instructors.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "instructorId",
+                "fullName",
+                "status",
+                "assignedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "ClubInstructor row UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a10"
+                },
+                "instructorId": {
+                  "type": "string",
+                  "description": "Instructor UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+                },
+                "fullName": {
+                  "type": "string",
+                  "description": "Instructor full name.",
+                  "example": "Trần Quốc Bảo"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ACTIVE",
+                    "PAUSED"
+                  ],
+                  "description": "Instructor status.",
+                  "example": "ACTIVE"
+                },
+                "assignedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Assignment timestamp.",
+                  "example": "2026-09-01T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "ClubInstructorAssignmentResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "clubId",
+          "instructorId",
+          "fullName",
+          "assignedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ClubInstructor assignment UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a10"
+          },
+          "clubId": {
+            "type": "string",
+            "description": "Club UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+          },
+          "instructorId": {
+            "type": "string",
+            "description": "Instructor profile UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Instructor full name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "assignedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigning user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "assignedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Assignment timestamp.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "VenueResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "provinceId",
+          "provinceName",
+          "name",
+          "locationKey",
+          "status",
+          "classCount",
+          "scheduleCount",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Venue UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a08"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "provinceName": {
+            "type": "string",
+            "description": "Owning province name.",
+            "example": "Thành phố Hồ Chí Minh"
+          },
+          "name": {
+            "type": "string",
+            "description": "Venue display name.",
+            "example": "Nhà thi đấu Quận 1"
+          },
+          "locationKey": {
+            "type": "string",
+            "description": "Normalized unique key within province.",
+            "example": "NHA-THI-DAU-QUAN-1"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Venue street address.",
+            "example": "123 Nguyễn Du, Q.1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "classCount": {
+            "type": "integer",
+            "description": "Classes referencing this default venue.",
+            "example": 2
+          },
+          "scheduleCount": {
+            "type": "integer",
+            "description": "Training schedules held at this venue.",
+            "example": 12
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "OrganizationNavigationResponse": {
+        "type": "object",
+        "required": [
+          "provinces"
+        ],
+        "properties": {
+          "provinces": {
+            "type": "array",
+            "description": "Scope-filtered Province -> Wards -> Clubs tree.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "code",
+                "name",
+                "status",
+                "wards"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Province UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "Province code.",
+                  "example": "HCM"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Province name.",
+                  "example": "Thành phố Hồ Chí Minh"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ACTIVE",
+                    "PAUSED"
+                  ],
+                  "description": "Activity state.",
+                  "example": "ACTIVE"
+                },
+                "wards": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "code",
+                      "name",
+                      "status",
+                      "clubs"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "Ward UUID.",
+                        "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+                      },
+                      "code": {
+                        "type": "string",
+                        "description": "Ward code.",
+                        "example": "W-AB12CD34"
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "Ward name.",
+                        "example": "Phường Bến Nghé"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "ACTIVE",
+                          "PAUSED"
+                        ],
+                        "description": "Activity state.",
+                        "example": "ACTIVE"
+                      },
+                      "clubs": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "code",
+                            "name",
+                            "status"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "description": "Club UUID.",
+                              "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+                            },
+                            "code": {
+                              "type": "string",
+                              "description": "Club code.",
+                              "example": "C-EF56GH78"
+                            },
+                            "name": {
+                              "type": "string",
+                              "description": "Club name.",
+                              "example": "CLB Vovinam Tao Đàn"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "ACTIVE",
+                                "PAUSED"
+                              ],
+                              "description": "Activity state.",
+                              "example": "ACTIVE"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LookupsResponse": {
+        "type": "object",
+        "required": [
+          "beltRanks",
+          "provinces",
+          "venues",
+          "wards",
+          "clubs",
+          "classes",
+          "instructors",
+          "roles"
+        ],
+        "properties": {
+          "beltRanks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "provinces": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "wards": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "instructors": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "MasterResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "personId",
+          "provinceId",
+          "provinceName",
+          "fullName",
+          "status",
+          "wardIds",
+          "wards",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Master profile UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a09"
+          },
+          "personId": {
+            "type": "string",
+            "description": "Linked Person identity UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "provinceName": {
+            "type": "string",
+            "description": "Owning province name.",
+            "example": "Thành phố Hồ Chí Minh"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Full name.",
+            "example": "Nguyễn Minh An"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact email.",
+            "example": "master.an@example.com"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional normalized contact phone.",
+            "example": "0901234567"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact address.",
+            "example": "12 Nguyễn Trãi, Q.1"
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Coaching qualification.",
+            "example": "Chuẩn Hồng đai"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked login User UUID when provisioned.",
+            "example": null
+          },
+          "wardIds": {
+            "type": "array",
+            "description": "Assigned ward UUIDs from master_wards (empty array for 0-ward isolation).",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "wards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "code",
+                "name",
+                "assignedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Ward UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "Ward code.",
+                  "example": "W-AB12CD34"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Ward name.",
+                  "example": "Phường Bến Nghé"
+                },
+                "assignedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Assignment timestamp.",
+                  "example": "2026-09-01T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "InstructorResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "personId",
+          "clubId",
+          "clubCode",
+          "clubName",
+          "wardId",
+          "wardName",
+          "provinceId",
+          "fullName",
+          "status",
+          "assignedClubIds",
+          "assignedClubs",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Instructor profile UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06"
+          },
+          "personId": {
+            "type": "string",
+            "description": "Immutable linked Person UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03"
+          },
+          "clubId": {
+            "type": "string",
+            "description": "Immutable origin club UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+          },
+          "clubCode": {
+            "type": "string",
+            "description": "Origin club code.",
+            "example": "C-EF56GH78"
+          },
+          "clubName": {
+            "type": "string",
+            "description": "Origin club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "wardId": {
+            "type": "string",
+            "description": "Origin ward UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+          },
+          "wardName": {
+            "type": "string",
+            "description": "Origin ward name.",
+            "example": "Phường Bến Nghé"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Full name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact email.",
+            "example": "hlv.bao@example.com"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional normalized contact phone.",
+            "example": "0901234567"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact address.",
+            "example": "12 Đường Võ Đạo, Q.1"
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Coaching qualification.",
+            "example": "HLV cấp II"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Activity state.",
+            "example": "ACTIVE"
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked login User UUID when provisioned.",
+            "example": null
+          },
+          "assignedClubIds": {
+            "type": "array",
+            "description": "Additional club UUIDs assigned via club_instructors.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "assignedClubs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "code",
+                "name",
+                "wardId",
+                "assignedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Club UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "Club code.",
+                  "example": "C-EF56GH78"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Club name.",
+                  "example": "CLB Vovinam Tao Đàn"
+                },
+                "wardId": {
+                  "type": "string",
+                  "description": "Ward UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05"
+                },
+                "assignedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Assignment timestamp.",
+                  "example": "2026-09-01T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
           }
         }
       },
