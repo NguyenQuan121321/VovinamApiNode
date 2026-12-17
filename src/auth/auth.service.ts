@@ -861,29 +861,49 @@ export class AuthService {
     if (taken !== null) {
       throw new ConflictException('Email already in use');
     }
+    const normalizedEmail = target.toLowerCase();
     try {
-      await this.prisma.$transaction([
-        this.prisma.usedToken.create({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.usedToken.create({
           data: {
             jti,
             userId,
             purpose: 'CHANGE_EMAIL',
             expiresAt: new Date(Date.now() + USED_TOKEN_RETENTION_MS),
           },
-        }),
-        this.prisma.user.update({
+        });
+        const currentUser = await tx.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { personId: true },
+        });
+        await tx.user.update({
           where: { id: userId },
           data: { email: target, emailVerifiedAt: new Date(), pwdVersion: { increment: 1 } },
-        }),
-        this.prisma.session.updateMany({
+        });
+        if (currentUser.personId !== null) {
+          const otherOwner = await tx.person.findUnique({
+            where: { email: normalizedEmail },
+            select: { id: true },
+          });
+          await tx.person.update({
+            where: { id: currentUser.personId },
+            data: {
+              email:
+                otherOwner === null || otherOwner.id === currentUser.personId
+                  ? normalizedEmail
+                  : null,
+            },
+          });
+        }
+        await tx.session.updateMany({
           where: { userId, revoked: false },
           data: { revoked: true },
-        }),
-        this.prisma.refreshToken.updateMany({
+        });
+        await tx.refreshToken.updateMany({
           where: { userId, revoked: false },
           data: { revoked: true },
-        }),
-      ]);
+        });
+      });
     } catch {
       throw new BadRequestException(INVALID_TOKEN_MESSAGE);
     }

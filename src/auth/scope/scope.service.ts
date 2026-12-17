@@ -15,7 +15,7 @@ export interface RoleScopeExpectation {
   isSystem: boolean;
 }
 
-const SYSTEM_ROLE_SCOPE: Record<string, AccountScope> = {
+export const SYSTEM_ROLE_SCOPE: Record<string, AccountScope> = {
   ADMIN: 'PROVINCE',
   MASTER: 'WARD',
   INSTRUCTOR: 'ASSIGNED',

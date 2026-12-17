@@ -28,6 +28,7 @@ function makePrismaMock() {
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({ id: 'p-new' }),
+      update: jest.fn(),
     },
     role: { findUnique: jest.fn().mockResolvedValue(null) },
     province: {
@@ -818,17 +819,37 @@ describe('AuthService — account lifecycle', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     prisma.user.findUnique.mockResolvedValue(null);
+    prisma.person.findUnique.mockResolvedValue(null);
     const token = new TokenService(makeEnv()).signActionToken(
       'u-1',
       'CHANGE_EMAIL',
       60,
-      'fresh@example.com',
+      'Fresh@example.com',
     );
     const result = await service.confirmChangeEmail(token);
     expect(result).toEqual({ changed: true });
     expect(prisma.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ email: 'fresh@example.com' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ email: 'Fresh@example.com' }) }),
     );
+    expect(prisma.person.update).toHaveBeenCalledWith({
+      where: { id: 'p-1' },
+      data: { email: 'fresh@example.com' },
+    });
+
+    // When another Person holds the lowercased email (case-twin), clear people.email instead of leaving the old one.
+    prisma.person.findUnique.mockResolvedValueOnce({ id: 'p-other' });
+    const twinToken = new TokenService(makeEnv()).signActionToken(
+      'u-1',
+      'CHANGE_EMAIL',
+      60,
+      'Twin@example.com',
+    );
+    await expect(service.confirmChangeEmail(twinToken)).resolves.toEqual({ changed: true });
+    expect(prisma.person.update).toHaveBeenLastCalledWith({
+      where: { id: 'p-1' },
+      data: { email: null },
+    });
+
     (prisma.usedToken.create as jest.Mock).mockRejectedValueOnce(new Error('P2002'));
     await expect(service.confirmChangeEmail(token)).rejects.toThrow(INVALID_TOKEN_MESSAGE);
   });

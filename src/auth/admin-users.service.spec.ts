@@ -288,6 +288,28 @@ describe('AdminUsersService', () => {
     prisma.user.findUniqueOrThrow.mockResolvedValue(sampleUserRow());
     await service.update(caller, 'u1', { fullName: 'Renamed Coach' });
     expect(prisma.session.updateMany).not.toHaveBeenCalled();
+
+    // No-op legacy role update (roleId=null, scopeLevel=null -> INSTRUCTOR) backfills links without revoking sessions.
+    jest.clearAllMocks();
+    prisma.user.findFirst.mockResolvedValue(
+      sampleUserRow({
+        id: 'u-legacy',
+        role: 'INSTRUCTOR',
+        roleId: null,
+        roleRef: null,
+        scopeLevel: null,
+      }),
+    );
+    prisma.user.findUniqueOrThrow.mockResolvedValue(sampleUserRow({ id: 'u-legacy' }));
+    await service.update(caller, 'u-legacy', { role: 'INSTRUCTOR' });
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ roleId: 'r-instructor', scopeLevel: 'ASSIGNED' }),
+      }),
+    );
+    const updateArg = prisma.user.update.mock.calls[0]?.[0] as { data: Record<string, unknown> };
+    expect(updateArg.data.pwdVersion).toBeUndefined();
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
   });
 
   it('prevents self role/scope/deactivation and soft-deletes with pwdVersion bump', async () => {

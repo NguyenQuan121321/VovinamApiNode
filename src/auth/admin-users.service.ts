@@ -12,8 +12,7 @@ import { EnvService } from '../config/env.service';
 import { AuditService } from './audit/audit.service';
 import { validatePasswordPolicy } from './domain/password-policy';
 import { isValidPhone, normalizePhone } from './domain/identifier';
-import { validateRoleScopeInvariant } from './scope/scope.service';
-import { ScopeService } from './scope/scope.service';
+import { ScopeService, SYSTEM_ROLE_SCOPE, validateRoleScopeInvariant } from './scope/scope.service';
 import type { AuthenticatedUser } from './guards/authenticated-request';
 import type {
   CreateUserDto,
@@ -426,18 +425,21 @@ export class AdminUsersService {
           )
         : null;
 
+    const existingEffectiveScope =
+      existing.scopeLevel ?? SYSTEM_ROLE_SCOPE[existingRoleCode] ?? 'SELF';
     const scopeChanged =
-      effectiveScope !== existing.scopeLevel ||
+      effectiveScope !== existingEffectiveScope ||
       nextProvinceId !== existing.provinceId ||
       nextWardId !== existing.wardId ||
       (wardList !== undefined &&
         JSON.stringify(wardList) !== JSON.stringify(existingMasterWardIds)) ||
       nextClubId !== existing.clubId;
-    const roleActuallyChanged =
+    const roleLinkChanged =
       roleChanged && nextRole.id !== (existing.roleRef?.id ?? existing.roleId);
+    const roleTrustChanged = roleChanged && nextRole.code !== existingRoleCode;
     const globalFlagChanged = nextManagesGlobalRoles !== existing.managesGlobalRoles;
     const trustChanged =
-      roleActuallyChanged ||
+      roleTrustChanged ||
       scopeChanged ||
       globalFlagChanged ||
       nextActive === false ||
@@ -480,7 +482,7 @@ export class AdminUsersService {
         await tx.user.update({
           where: { id: userId },
           data: {
-            ...(roleActuallyChanged
+            ...(roleLinkChanged
               ? { roleId: nextRole.id, role: this.toLegacyEnum(nextRole.code) }
               : {}),
             ...(nextPersonId !== existing.personId ? { personId: nextPersonId } : {}),
