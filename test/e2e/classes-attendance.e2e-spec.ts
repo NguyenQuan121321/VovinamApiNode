@@ -31,7 +31,8 @@ describe('Classes, enrollments, attendance (e2e)', () => {
   let studentProfileId = '';
   let secondProfileId = '';
   let classId = '';
-  let sessionId = '';
+  let scheduleId = '';
+  let entryId = '';
 
   const get = (url: string, token?: string) => {
     const req = request(app.getHttpServer()).get(url);
@@ -211,19 +212,19 @@ describe('Classes, enrollments, attendance (e2e)', () => {
     await send(
       'post',
       '/api/v1/enrollments',
-      { studentId: studentProfileId, classId },
+      { studentId: studentProfileId, classId, joinedOn: '2026-01-01' },
       adminToken,
     ).expect(201);
     await send(
       'post',
       '/api/v1/enrollments',
-      { studentId: studentProfileId, classId },
+      { studentId: studentProfileId, classId, joinedOn: '2026-01-01' },
       adminToken,
     ).expect(409);
     await send(
       'post',
       '/api/v1/enrollments',
-      { studentId: studentProfileId, classId },
+      { studentId: studentProfileId, classId, joinedOn: '2026-01-01' },
       studentToken,
     ).expect(403);
 
@@ -313,72 +314,79 @@ describe('Classes, enrollments, attendance (e2e)', () => {
     await get(`/api/v1/students/${studentProfileId}/attendance`, instructorBToken).expect(404);
   });
 
-  it('runs one full attendance session: create, bulk upsert, overwrite, read back', async () => {
+  it('runs one full v20 attendance workflow: schedule, present, undo, close, read back', async () => {
+    const createdSchedule = await send(
+      'post',
+      '/api/v1/schedules',
+      {
+        classId,
+        sessionDate: '2026-01-15',
+        startTime: '08:00',
+        endTime: '09:30',
+      },
+      adminToken,
+    ).expect(201);
+    scheduleId = createdSchedule.body.data.id as string;
+
     // A foreign instructor gets a uniform 404 on a class they do not teach (S-04).
+    await get(`/api/v1/attendance-workflow/sessions/${scheduleId}`, instructorBToken).expect(404);
     await send(
       'post',
-      '/api/v1/attendance-sessions',
-      { classId, sessionDate: '2026-01-15', topic: 'X' },
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/present`,
+      { studentIds: [studentProfileId] },
       instructorBToken,
     ).expect(404);
 
-    const created = await send(
-      'post',
-      '/api/v1/attendance-sessions',
-      { classId, sessionDate: '2026-01-15', topic: 'Don chan basics' },
-      instructorToken,
-    ).expect(201);
-    sessionId = created.body.data.id as string;
-
-    // One session per class per date (plan section 6 unique constraint).
+    // Students never write attendance workflow endpoints.
     await send(
       'post',
-      '/api/v1/attendance-sessions',
-      { classId, sessionDate: '2026-01-15' },
-      instructorToken,
-    ).expect(409);
-
-    // Students never create sessions or write records.
-    await send(
-      'post',
-      '/api/v1/attendance-sessions',
-      { classId, sessionDate: '2026-01-16' },
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/present`,
+      { studentIds: [studentProfileId] },
       studentToken,
     ).expect(403);
 
-    // Records for non-enrolled students are rejected (all-or-nothing).
+    // Non-enrolled students on sessionDate are rejected (all-or-nothing).
     await send(
       'post',
-      `/api/v1/attendance-sessions/${sessionId}/records`,
-      { records: [{ studentId: secondProfileId, status: 'PRESENT' }] },
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/present`,
+      { studentIds: [secondProfileId], status: 'PRESENT' },
       instructorToken,
     ).expect(400);
 
     const first = await send(
       'post',
-      `/api/v1/attendance-sessions/${sessionId}/records`,
-      { records: [{ studentId: studentProfileId, status: 'PRESENT', note: 'On time' }] },
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/present`,
+      { studentIds: [studentProfileId], status: 'PRESENT', note: 'On time' },
       instructorToken,
     ).expect(200);
-    expect(first.body.data[0]).toMatchObject({ status: 'PRESENT', note: 'On time' });
+    expect(first.body.data.items[0]).toMatchObject({ status: 'PRESENT', note: 'On time' });
 
-    // Re-submitting the same student overwrites (bulk upsert semantics).
+    // Undo the PRESENT mark back to UNMARKED, then close to auto-fill ABSENT.
     await send(
       'post',
-      `/api/v1/attendance-sessions/${sessionId}/records`,
-      { records: [{ studentId: studentProfileId, status: 'ABSENT', note: 'Sick' }] },
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/undo`,
+      { studentId: studentProfileId, reason: 'Sick' },
       instructorToken,
     ).expect(200);
 
-    const records = await get(
-      `/api/v1/attendance-sessions/${sessionId}/records`,
+    const closed = await send(
+      'post',
+      `/api/v1/attendance-workflow/sessions/${scheduleId}/close`,
+      { confirm: true },
       instructorToken,
     ).expect(200);
-    expect(records.body.data.total).toBe(1);
-    expect(records.body.data.items[0]).toMatchObject({ status: 'ABSENT', note: 'Sick' });
+    expect(closed.body.data).toMatchObject({ status: 'CLOSED', absentCount: 1 });
 
-    // The admin reads records of any class.
-    await get(`/api/v1/attendance-sessions/${sessionId}/records`, adminToken).expect(200);
+    const list = await get(`/api/v1/attendance?scheduleId=${scheduleId}`, instructorToken).expect(
+      200,
+    );
+    expect(list.body.data.total).toBe(1);
+    expect(list.body.data.items[0]).toMatchObject({ status: 'ABSENT' });
+    entryId = list.body.data.items[0].id as string;
+
+    // The admin reads any entry; foreign instructor gets 404.
+    await get(`/api/v1/attendance/${entryId}`, adminToken).expect(200);
+    await get(`/api/v1/attendance/${entryId}`, instructorBToken).expect(404);
   });
 
   it('parent links and reads attendance history + monthly summary (S-01 protected)', async () => {

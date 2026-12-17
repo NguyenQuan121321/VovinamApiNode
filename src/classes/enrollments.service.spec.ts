@@ -71,7 +71,6 @@ function makePrismaMock() {
     studentProfile: { findFirst: jest.fn(), update: jest.fn() },
     attendanceSession: { findFirst: jest.fn() },
     attendanceEntry: { findFirst: jest.fn() },
-    legacyAttendanceRecord: { findFirst: jest.fn() },
     enrollment: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -91,7 +90,6 @@ function makePrismaMock() {
       update: jest.fn(),
     },
     attendanceEntry: { findFirst: jest.fn(), count: jest.fn() },
-    legacyAttendanceRecord: { findFirst: jest.fn() },
     $transaction: jest.fn(),
   };
   return { prisma, tx };
@@ -190,13 +188,11 @@ describe('EnrollmentsService', () => {
     );
 
     prisma.attendanceEntry.findFirst.mockResolvedValueOnce({ scheduleId: 'sch-1' });
-    prisma.legacyAttendanceRecord.findFirst.mockResolvedValueOnce(null);
     await expect(service.update(admin, 'e-1', { leftOn: '2026-12-15' })).rejects.toBeInstanceOf(
       ConflictException,
     );
 
     prisma.attendanceEntry.findFirst.mockResolvedValueOnce(null);
-    prisma.legacyAttendanceRecord.findFirst.mockResolvedValueOnce(null);
     prisma.enrollment.update.mockResolvedValue({
       ...createdEnrollment,
       leftAt: new Date('2026-12-15T00:00:00Z'),
@@ -298,7 +294,6 @@ describe('EnrollmentsService', () => {
 
     tx.enrollment.findUnique.mockResolvedValue({ id: 'e-1', leftAt: null, cancelledAt: null });
     tx.attendanceEntry.findFirst.mockResolvedValue(null);
-    tx.legacyAttendanceRecord.findFirst.mockResolvedValue(null);
     tx.attendanceSession.findFirst.mockResolvedValue(null);
     tx.enrollment.findFirst.mockResolvedValue(null);
     tx.enrollment.findMany.mockResolvedValue([]);
@@ -482,7 +477,6 @@ describe('EnrollmentsService', () => {
     prisma.enrollment.findFirst.mockResolvedValueOnce({ id: 'already-in-target' });
     tx.enrollment.findUnique.mockResolvedValue({ id: 'e-x', leftAt: null, cancelledAt: null });
     tx.attendanceEntry.findFirst.mockResolvedValueOnce({ scheduleId: 's' }).mockResolvedValue(null);
-    tx.legacyAttendanceRecord.findFirst.mockResolvedValue(null);
     tx.attendanceSession.findFirst
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ scheduleId: 's' })

@@ -1,137 +1,206 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { Prisma, type AttendanceStatus } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
-import { AuditService } from '../auth/audit/audit.service';
-import { StudentOwnershipService } from '../students/student-ownership.service';
-import { ClassesService } from '../classes/classes.service';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, type AttendanceEntryStatus } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
+import { ScopeService } from '../auth/scope/scope.service';
+import { formatUtcDate, formatVietnamTime } from '../classes/vietnam-time';
+import { PrismaService } from '../prisma/prisma.service';
+import { StudentOwnershipService } from '../students/student-ownership.service';
+import {
+  assertStaffScheduleAccess,
+  buildScheduleScopeWhere,
+  monthRangeUtc,
+} from './attendance.helpers';
 import type {
   AttendanceHistoryQueryDto,
   AttendanceSummaryQueryDto,
-  BulkAttendanceRecordsDto,
-  CreateAttendanceSessionDto,
+  ListAttendanceQueryDto,
 } from './dto/attendance.dto';
 
-/** [start, end) month window in UTC — session_date is a DATE bucket. */
-function monthRange(month: string): { start: Date; end: Date } {
-  const [year, monthIndex] = month.split('-').map(Number) as [number, number];
-  return {
-    start: new Date(Date.UTC(year, monthIndex - 1, 1)),
-    end: new Date(Date.UTC(year, monthIndex, 1)),
-  };
-}
+const ENTRY_INCLUDE = {
+  student: {
+    select: {
+      id: true,
+      studentCode: true,
+      fullName: true,
+    },
+  },
+  schedule: {
+    select: {
+      id: true,
+      classId: true,
+      instructorId: true,
+      sessionDate: true,
+      startsAt: true,
+      endsAt: true,
+      status: true,
+      class: {
+        select: {
+          id: true,
+          name: true,
+          instructorId: true,
+          clubId: true,
+          club: {
+            select: {
+              id: true,
+              name: true,
+              wardId: true,
+              ward: { select: { provinceId: true } },
+            },
+          },
+        },
+      },
+      sessions: {
+        select: {
+          status: true,
+          closedAt: true,
+          unlockedAt: true,
+          unlockRequestId: true,
+        },
+        take: 1,
+      },
+    },
+  },
+  confirmedByUser: {
+    select: {
+      id: true,
+      email: true,
+      person: { select: { fullName: true } },
+    },
+  },
+} satisfies Prisma.AttendanceEntryInclude;
+
+type EntryWithDetails = Prisma.AttendanceEntryGetPayload<{ include: typeof ENTRY_INCLUDE }>;
 
 /**
- * Attendance (plan sections 6, 8): sessions and bulk record upserts are managed
- * by ADMIN or the class's own INSTRUCTOR (foreign classes answer 404, plan 7.3);
- * per-student history and monthly summaries go through the ownership guard.
+ * Attendance read & reporting surface (UC-17.01..UC-17.08, API-051..API-052):
+ * paginated entry list, entry detail with change audit trail, per-student
+ * history/summary, and monthly attendance report.
  */
 @Injectable()
 export class AttendanceService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService,
-    private readonly classes: ClassesService,
     private readonly ownership: StudentOwnershipService,
+    private readonly scope: ScopeService,
   ) {}
 
-  async createSession(
+  async list(
     caller: AuthenticatedUser,
-    dto: CreateAttendanceSessionDto,
-  ): Promise<Record<string, unknown>> {
-    const cls = await this.classes.assertManageable(caller, dto.classId);
-    // No new lessons for paused or archived classes; correcting records of an
-    // existing session stays possible.
-    if (cls.status !== 'ACTIVE') {
-      throw new ConflictException('Class is not active');
+    query: ListAttendanceQueryDto,
+  ): Promise<{
+    items: Array<Record<string, unknown>>;
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    if (query.studentId !== undefined) {
+      await this.ownership.assertCanAccess(caller, query.studentId);
     }
-    const sessionDate = new Date(dto.sessionDate);
-    // An admin creating the session records the class's own instructor as the teacher.
-    const instructorId = caller.role === 'INSTRUCTOR' ? caller.id : cls.instructorId;
-    try {
-      const session = await this.prisma.legacyAttendanceSession.create({
-        data: { classId: dto.classId, sessionDate, instructorId, topic: dto.topic },
-      });
-      this.audit.record({
-        event: 'attendance_session_created',
-        success: true,
-        detail: `session:${session.id} class:${dto.classId}`,
-      });
-      return this.serializeSession(session);
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('Attendance session already exists for this date');
+
+    const scope = await this.scope.resolve(caller);
+    const filters: Prisma.AttendanceEntryWhereInput[] = [];
+
+    if (scope.level === 'SELF') {
+      if (scope.studentIds.length === 0) {
+        return { items: [], total: 0, page: query.page, limit: query.limit };
       }
-      throw error;
+      filters.push({ studentId: { in: scope.studentIds } });
+    } else {
+      const scheduleScope = buildScheduleScopeWhere(caller.id, scope);
+      if (scheduleScope === null) {
+        return { items: [], total: 0, page: query.page, limit: query.limit };
+      }
+      filters.push({ schedule: scheduleScope });
     }
+
+    if (query.classId !== undefined) {
+      filters.push({ schedule: { classId: query.classId } });
+    }
+    if (query.studentId !== undefined) {
+      filters.push({ studentId: query.studentId });
+    }
+    if (query.scheduleId !== undefined) {
+      filters.push({ scheduleId: query.scheduleId });
+    }
+    if (query.status !== undefined) {
+      filters.push({ status: query.status });
+    }
+    if (query.month !== undefined) {
+      const { start, end } = monthRangeUtc(query.month);
+      filters.push({ schedule: { sessionDate: { gte: start, lt: end } } });
+    }
+    if (query.search !== undefined && query.search.trim() !== '') {
+      const term = query.search.trim();
+      filters.push({
+        OR: [
+          { student: { fullName: { contains: term, mode: 'insensitive' } } },
+          { student: { studentCode: { contains: term, mode: 'insensitive' } } },
+          { schedule: { class: { name: { contains: term, mode: 'insensitive' } } } },
+        ],
+      });
+    }
+
+    const where: Prisma.AttendanceEntryWhereInput = filters.length > 0 ? { AND: filters } : {};
+    const [entries, total] = await this.prisma.$transaction([
+      this.prisma.attendanceEntry.findMany({
+        where,
+        include: ENTRY_INCLUDE,
+        orderBy: [{ schedule: { startsAt: 'desc' } }, { student: { fullName: 'asc' } }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.attendanceEntry.count({ where }),
+    ]);
+
+    return {
+      items: entries.map((entry) => this.serializeEntry(entry)),
+      total,
+      page: query.page,
+      limit: query.limit,
+    };
   }
 
-  async upsertRecords(
-    caller: AuthenticatedUser,
-    sessionId: string,
-    dto: BulkAttendanceRecordsDto,
-  ): Promise<Array<Record<string, unknown>>> {
-    const session = await this.assertSessionAccessible(caller, sessionId);
-    const seen = new Set<string>();
-    for (const record of dto.records) {
-      if (seen.has(record.studentId)) {
-        throw new BadRequestException('Duplicate students in records');
-      }
-      seen.add(record.studentId);
-    }
-    const enrolled = await this.prisma.enrollment.findMany({
-      where: { classId: session.classId, leftAt: null, studentId: { in: [...seen] } },
-      select: { studentId: true },
+  async getById(caller: AuthenticatedUser, id: string): Promise<Record<string, unknown>> {
+    const entry = await this.prisma.attendanceEntry.findUnique({
+      where: { id },
+      include: ENTRY_INCLUDE,
     });
-    if (enrolled.length !== seen.size) {
-      throw new BadRequestException('Some students are not enrolled in this class');
+    if (entry === null) {
+      throw new NotFoundException('Not found');
     }
-    const records = await this.prisma.$transaction(
-      dto.records.map((record) =>
-        this.prisma.legacyAttendanceRecord.upsert({
-          where: {
-            attendanceSessionId_studentId: {
-              attendanceSessionId: sessionId,
-              studentId: record.studentId,
-            },
-          },
-          create: {
-            attendanceSessionId: sessionId,
-            studentId: record.studentId,
-            status: record.status,
-            note: record.note,
-            recordedBy: caller.id,
-          },
-          update: { status: record.status, note: record.note, recordedBy: caller.id },
-        }),
-      ),
-    );
-    this.audit.record({
-      event: 'attendance_recorded',
-      success: true,
-      detail: `session:${sessionId} records:${records.length}`,
-    });
-    return records.map((record) => this.serializeRecord(record));
-  }
 
-  async listRecords(
-    caller: AuthenticatedUser,
-    sessionId: string,
-  ): Promise<{ items: Array<Record<string, unknown>>; total: number }> {
-    await this.assertSessionAccessible(caller, sessionId);
-    const records = await this.prisma.legacyAttendanceRecord.findMany({
-      where: { attendanceSessionId: sessionId },
-      include: { student: true },
+    const scope = await this.scope.resolve(caller);
+    if (scope.level === 'SELF') {
+      if (!scope.studentIds.includes(entry.studentId)) {
+        throw new NotFoundException('Not found');
+      }
+    } else {
+      assertStaffScheduleAccess(caller, scope, {
+        id: entry.schedule.id,
+        classId: entry.schedule.classId,
+        instructorId: entry.schedule.instructorId,
+        class: entry.schedule.class,
+      });
+    }
+
+    const changes = await this.prisma.attendanceChange.findMany({
+      where: { scheduleId: entry.scheduleId, studentId: entry.studentId },
       orderBy: { createdAt: 'asc' },
     });
+
     return {
-      items: records.map((record) => this.serializeRecord(record)),
-      total: records.length,
+      ...this.serializeEntry(entry),
+      changes: changes.map((c) => ({
+        id: c.id,
+        action: c.action,
+        beforeStatus: c.beforeStatus,
+        afterStatus: c.afterStatus,
+        reason: c.reason,
+        actorId: c.actorId,
+        actorName: c.actorName,
+        unlockRequestId: c.unlockRequestId,
+        createdAt: c.createdAt,
+      })),
     };
   }
 
@@ -151,28 +220,40 @@ export class AttendanceService {
       ...(query.from === undefined ? {} : { gte: new Date(query.from) }),
       ...(query.to === undefined ? {} : { lte: new Date(query.to) }),
     };
-    const where: Prisma.LegacyAttendanceRecordWhereInput = {
+    const where: Prisma.AttendanceEntryWhereInput = {
       studentId,
-      ...(query.from === undefined && query.to === undefined ? {} : { session: { sessionDate } }),
+      status: { not: 'UNMARKED' },
+      ...(query.from === undefined && query.to === undefined ? {} : { schedule: { sessionDate } }),
     };
-    const [records, total] = await this.prisma.$transaction([
-      this.prisma.legacyAttendanceRecord.findMany({
+    const [entries, total] = await this.prisma.$transaction([
+      this.prisma.attendanceEntry.findMany({
         where,
-        include: { session: { include: { class: { select: { name: true } } } } },
-        orderBy: { session: { sessionDate: 'desc' } },
+        include: {
+          schedule: {
+            select: {
+              id: true,
+              sessionDate: true,
+              classId: true,
+              class: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: { schedule: { sessionDate: 'desc' } },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.legacyAttendanceRecord.count({ where }),
+      this.prisma.attendanceEntry.count({ where }),
     ]);
     return {
-      items: records.map((record) => ({
-        sessionId: record.attendanceSessionId,
-        sessionDate: record.session.sessionDate,
-        classId: record.session.classId,
-        className: record.session.class.name,
-        status: record.status,
-        note: record.note,
+      items: entries.map((entry) => ({
+        id: entry.id,
+        sessionId: entry.scheduleId,
+        scheduleId: entry.scheduleId,
+        sessionDate: entry.schedule.sessionDate,
+        classId: entry.schedule.classId,
+        className: entry.schedule.class.name,
+        status: entry.status,
+        note: entry.note,
       })),
       total,
       page: query.page,
@@ -186,80 +267,32 @@ export class AttendanceService {
     query: AttendanceSummaryQueryDto,
   ): Promise<Record<string, unknown>> {
     await this.ownership.assertCanAccess(caller, query.studentId);
-    const { start, end } = monthRange(query.month);
-    const records = await this.prisma.legacyAttendanceRecord.findMany({
+    const { start, end } = monthRangeUtc(query.month);
+    const entries = await this.prisma.attendanceEntry.findMany({
       where: {
         studentId: query.studentId,
-        session: { sessionDate: { gte: start, lt: end } },
+        status: { not: 'UNMARKED' },
+        schedule: { sessionDate: { gte: start, lt: end } },
       },
       select: { status: true },
     });
-    const counts: Record<AttendanceStatus, number> = {
+    const counts: Record<Exclude<AttendanceEntryStatus, 'UNMARKED'>, number> = {
       PRESENT: 0,
       LATE: 0,
       ABSENT: 0,
       EXCUSED: 0,
     };
-    for (const record of records) {
-      counts[record.status] += 1;
+    for (const entry of entries) {
+      if (entry.status !== 'UNMARKED') {
+        counts[entry.status] += 1;
+      }
     }
-    return { studentId: query.studentId, month: query.month, ...counts, total: records.length };
-  }
-
-  /** ADMIN sees every session; an INSTRUCTOR only sessions of classes they teach (404 otherwise). */
-  private async assertSessionAccessible(caller: AuthenticatedUser, sessionId: string) {
-    const session = await this.prisma.legacyAttendanceSession.findUnique({
-      where: { id: sessionId },
-      include: { class: { select: { instructorId: true } } },
-    });
-    if (
-      session === null ||
-      (caller.role === 'INSTRUCTOR' && session.class.instructorId !== caller.id)
-    ) {
-      throw new NotFoundException('Not found');
-    }
-    if (caller.role !== 'ADMIN' && caller.role !== 'INSTRUCTOR') {
-      throw new NotFoundException('Not found');
-    }
-    return session;
-  }
-
-  private serializeSession(session: {
-    id: string;
-    classId: string;
-    sessionDate: Date;
-    instructorId: string;
-    topic: string | null;
-  }): Record<string, unknown> {
-    return {
-      id: session.id,
-      classId: session.classId,
-      sessionDate: session.sessionDate,
-      instructorId: session.instructorId,
-      topic: session.topic,
-    };
-  }
-
-  private serializeRecord(record: {
-    id: string;
-    studentId: string;
-    status: string;
-    note: string | null;
-    student?: { fullName: string } | null;
-  }): Record<string, unknown> {
-    return {
-      id: record.id,
-      studentId: record.studentId,
-      fullName: record.student?.fullName ?? null,
-      status: record.status,
-      note: record.note,
-    };
+    return { studentId: query.studentId, month: query.month, ...counts, total: entries.length };
   }
 
   /**
    * Attendance report for one month (matrix row 26): per-class session counts and
-   * status totals. ADMIN sees the whole club; INSTRUCTOR only the classes they
-   * teach — the same scoping rule as attendance writes (plan 7.3/7.4).
+   * status totals scoped via ScopeService.
    */
   async monthlyReport(
     caller: AuthenticatedUser,
@@ -268,39 +301,86 @@ export class AttendanceService {
   ): Promise<Array<Record<string, unknown>>> {
     const rangeStart = new Date(Date.UTC(year, month - 1, 1));
     const rangeEnd = new Date(Date.UTC(year, month, 1));
-    const classWhere: Prisma.ClassWhereInput =
-      caller.role === 'ADMIN' ? {} : { instructorId: caller.id, status: { not: 'ARCHIVED' } };
+    const scope = await this.scope.resolve(caller);
+
+    let classWhere: Prisma.ClassWhereInput;
+    if (scope.level === 'PROVINCE') {
+      classWhere =
+        scope.provinceId === null
+          ? {}
+          : {
+              OR: [{ clubId: null }, { club: { ward: { provinceId: scope.provinceId } } }],
+            };
+    } else if (scope.level === 'WARD') {
+      if (scope.wardIds.length === 0) return [];
+      classWhere = {
+        club: {
+          wardId: { in: scope.wardIds },
+          ...(scope.provinceId !== null ? { ward: { provinceId: scope.provinceId } } : {}),
+        },
+      };
+    } else if (scope.level === 'CLUB') {
+      if (scope.clubId === null) return [];
+      classWhere = { clubId: scope.clubId };
+    } else if (scope.level === 'ASSIGNED') {
+      classWhere = { instructorId: caller.id, status: { not: 'ARCHIVED' } };
+    } else {
+      return [];
+    }
+
     const classes = await this.prisma.class.findMany({
       where: classWhere,
       select: { id: true, name: true, status: true },
     });
     if (classes.length === 0) return [];
-    const sessions = await this.prisma.legacyAttendanceSession.findMany({
+
+    const sessions = await this.prisma.attendanceSession.findMany({
       where: {
         classId: { in: classes.map((c) => c.id) },
-        sessionDate: { gte: rangeStart, lt: rangeEnd },
+        schedule: { sessionDate: { gte: rangeStart, lt: rangeEnd }, status: { not: 'CANCELLED' } },
       },
-      select: { id: true, classId: true },
+      select: { scheduleId: true, classId: true },
     });
-    const records = await this.prisma.legacyAttendanceRecord.groupBy({
-      by: ['status', 'attendanceSessionId'],
-      where: { attendanceSessionId: { in: sessions.map((s) => s.id) } },
+    if (sessions.length === 0) {
+      return classes.map((cls) => ({
+        classId: cls.id,
+        className: cls.name,
+        sessionsHeld: 0,
+        PRESENT: 0,
+        LATE: 0,
+        ABSENT: 0,
+        EXCUSED: 0,
+        markedRecords: 0,
+        attendanceRate: null,
+      }));
+    }
+
+    const grouped = await this.prisma.attendanceEntry.groupBy({
+      by: ['status', 'scheduleId'],
+      where: {
+        scheduleId: { in: sessions.map((s) => s.scheduleId) },
+        status: { not: 'UNMARKED' },
+      },
       _count: { _all: true },
     });
-    const statusBySession = new Map<string, Record<string, number>>();
-    for (const row of records) {
-      const bucket = statusBySession.get(row.attendanceSessionId) ?? {};
+
+    const statusBySchedule = new Map<string, Record<string, number>>();
+    for (const row of grouped) {
+      const bucket = statusBySchedule.get(row.scheduleId) ?? {};
       bucket[row.status] = row._count._all;
-      statusBySession.set(row.attendanceSessionId, bucket);
+      statusBySchedule.set(row.scheduleId, bucket);
     }
-    return classes.map((club) => {
-      const classSessions = sessions.filter((s) => s.classId === club.id);
+
+    return classes.map((cls) => {
+      const classSessions = sessions.filter((s) => s.classId === cls.id);
       let present = 0;
       let late = 0;
       let absent = 0;
       let excused = 0;
       for (const session of classSessions) {
-        for (const [status, count] of Object.entries(statusBySession.get(session.id) ?? {})) {
+        for (const [status, count] of Object.entries(
+          statusBySchedule.get(session.scheduleId) ?? {},
+        )) {
           if (status === 'PRESENT') present += count;
           else if (status === 'LATE') late += count;
           else if (status === 'ABSENT') absent += count;
@@ -309,8 +389,8 @@ export class AttendanceService {
       }
       const marked = present + late + absent + excused;
       return {
-        classId: club.id,
-        className: club.name,
+        classId: cls.id,
+        className: cls.name,
         sessionsHeld: classSessions.length,
         PRESENT: present,
         LATE: late,
@@ -320,5 +400,32 @@ export class AttendanceService {
         attendanceRate: marked === 0 ? null : Math.round(((present + late) / marked) * 1000) / 10,
       };
     });
+  }
+
+  private serializeEntry(entry: EntryWithDetails): Record<string, unknown> {
+    const session = entry.schedule.sessions[0] ?? null;
+    return {
+      id: entry.id,
+      scheduleId: entry.scheduleId,
+      classId: entry.schedule.classId,
+      className: entry.schedule.class.name,
+      clubId: entry.schedule.class.clubId ?? null,
+      clubName: entry.schedule.class.club?.name ?? null,
+      sessionDate: formatUtcDate(entry.schedule.sessionDate),
+      startTime: formatVietnamTime(entry.schedule.startsAt),
+      endTime: formatVietnamTime(entry.schedule.endsAt),
+      sessionStatus: session?.status ?? 'OPEN',
+      studentId: entry.studentId,
+      studentCode: entry.student.studentCode ?? null,
+      studentName: entry.student.fullName,
+      fullName: entry.student.fullName,
+      enrollmentId: entry.enrollmentId,
+      status: entry.status,
+      note: entry.note,
+      confirmedAt: entry.confirmedAt,
+      confirmedBy: entry.confirmedBy,
+      confirmedByName:
+        entry.confirmedByUser?.person?.fullName ?? entry.confirmedByUser?.email ?? null,
+    };
   }
 }

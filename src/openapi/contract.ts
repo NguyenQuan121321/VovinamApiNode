@@ -171,8 +171,11 @@ const loginData: JsonSchema = {
 const Student = ref('StudentProfileResponse');
 const Class = ref('ClassResponse');
 const Enrollment = ref('EnrollmentResponse');
-const AttendanceSession = ref('AttendanceSessionResponse');
-const AttendanceRecord = ref('AttendanceRecordResponse');
+const AttendanceEntry = ref('AttendanceEntryResponse');
+const AttendanceChange = ref('AttendanceChangeResponse');
+const AttendanceUnlockRequest = ref('AttendanceUnlockRequestResponse');
+const AttendanceWorkflowSession = ref('AttendanceWorkflowSessionResponse');
+const AttendanceWorkflowRoster = ref('AttendanceWorkflowRosterResponse');
 const BeltRank = ref('BeltRankResponse');
 const BeltExam = ref('BeltExamResponse');
 const Invoice = ref('InvoiceResponse');
@@ -464,7 +467,9 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Enrollments:
     'Class enrollment management (interval capacity, GiST overlap, cutoff, cancel, and batch transfer).',
   Schedules: 'Concrete training sessions (training_schedules) and club schedule sync.',
-  Attendance: 'Attendance sessions, bulk record upserts, history, summaries and reports.',
+  Attendance: 'Attendance entry list, detail, history, summaries, and monthly reports.',
+  'Attendance Workflow':
+    'Schedule-keyed attendance roll call, undo, close, correction, and R6 unlock workflow.',
   Belts: 'Belt rank catalog and distribution report.',
   Exams: 'Belt exams: lifecycle, registration with automatic fee invoice, results and promotion.',
   Billing: 'Invoices, monthly tuition close, revenue/tuition reports, settings and discount codes.',
@@ -472,9 +477,9 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Notifications: 'In-app notification feed and outbox diagnostics.',
   Consent: 'Purpose-specific consent records with parent proxy for minors.',
   Announcements: 'Club/class announcements with audience-scoped visibility.',
-  Leaves: 'Absence (leave) requests with instructor review.',
+  Leaves: 'Schedule-linked absence (leave) requests with optimistic-lock review.',
   Promotions: 'Promotion proposals: advisory only, never moves the belt itself.',
-  Evaluations: 'Instructor evaluations of students (1..10 rating per period).',
+  Evaluations: 'Periodic class-scoped student evaluations (0..10 numeric rating).',
   Health: 'Liveness/readiness probes and Prometheus metrics.',
 };
 
@@ -1892,55 +1897,272 @@ export const CONTRACT: Record<string, OpContract> = {
   },
 
   // ── Attendance ────────────────────────────────────────────────────────────
-  'POST /api/v1/attendance-sessions': {
-    summary: 'Create an attendance session',
+  'GET /api/v1/attendance': {
+    summary: 'List attendance entries',
     description:
-      'Opens a session for one class date. ADMIN for any class; INSTRUCTOR only for classes they teach (foreign class → 404) and the teacher of record defaults to the class instructor. One session per class per date (409 on duplicate); PAUSED/ARCHIVED classes refuse new sessions (409).',
+      'Paginated attendance entries filtered by classId, studentId, scheduleId, status, month, or search. Scoped via ScopeService (PROVINCE/WARD/CLUB/ASSIGNED/SELF) and ownership guard; probing a foreign studentId answers 404.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
-    status: 201,
-    data: AttendanceSession,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: {
-      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
-      sessionDate: '2026-09-22',
-      topic: 'Đòn thế số 5-6, phản đòn',
-    },
-  },
-  'POST /api/v1/attendance-sessions/{id}/records': {
-    summary: 'Bulk-upsert attendance records',
-    description:
-      'Creates or overwrites the record of every listed student in one atomic batch (upsert keyed by session+student). Every student must be currently enrolled in the session class and appear at most once; sessions of foreign classes answer 404. Corrections after the fact simply resend the affected students.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
-    data: { type: 'array', items: AttendanceRecord },
+    data: page(AttendanceEntry),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'studentId',
+        description: 'Filter by student UUID (ownership-checked).',
+        schema: uuid('StudentProfile UUID.'),
+      },
+      {
+        name: 'scheduleId',
+        description: 'Filter by training schedule UUID.',
+        schema: uuid('TrainingSchedule UUID.'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by attendance entry status.',
+        schema: en(
+          'Attendance status.',
+          ['UNMARKED', 'PRESENT', 'LATE', 'ABSENT', 'EXCUSED'],
+          'PRESENT',
+        ),
+      },
+      {
+        name: 'month',
+        description: 'Filter by month YYYY-MM.',
+        schema: s('Month bucket.', '2026-09'),
+      },
+      {
+        name: 'search',
+        description: 'Search student name/code or class name.',
+        schema: s('Search term.', 'Thảo'),
+      },
+    ],
     errors: [E400, E401, E403, E404],
-    requestExample: {
-      records: [
-        { studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01', status: 'PRESENT' },
-        {
-          studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02',
-          status: 'LATE',
-          note: 'Came 10 min late',
-        },
-      ],
-    },
   },
-  'GET /api/v1/attendance-sessions/{id}/records': {
-    summary: 'List records of a session',
+  'GET /api/v1/attendance/{id}': {
+    summary: 'Get attendance entry detail',
     description:
-      'All marked students of one session (student names included). ADMIN anywhere; INSTRUCTOR only their own classes (foreign session → 404).',
+      'Returns one attendance entry with its append-only attendance_changes audit trail. Foreign or unknown ids answer uniform 404.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
     data: {
       type: 'object',
-      required: ['items', 'total'],
+      allOf: [AttendanceEntry],
       properties: {
-        items: { type: 'array', items: AttendanceRecord },
-        total: { type: 'integer', description: 'Number of records.', example: 24 },
+        changes: { type: 'array', items: AttendanceChange },
       },
     },
     errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/attendance-workflow/dates': {
+    summary: 'List training dates for attendance workflow',
+    description:
+      'Returns distinct calendar dates that have non-cancelled training schedules within caller scope along with open/closed session counts.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: {
+      type: 'object',
+      required: ['dates', 'items'],
+      properties: {
+        dates: { type: 'array', items: d('Date YYYY-MM-DD.', '2026-09-22') },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['date', 'totalSessions', 'openSessions', 'closedSessions'],
+            properties: {
+              date: d('Date YYYY-MM-DD.', '2026-09-22'),
+              totalSessions: i('Total scheduled sessions on date.', 3),
+              openSessions: i('Open sessions.', 2),
+              closedSessions: i('Closed sessions.', 1),
+            },
+          },
+        },
+      },
+    },
+    query: [
+      { name: 'month', description: 'Optional month YYYY-MM.', schema: s('Month.', '2026-09') },
+      { name: 'classId', description: 'Optional class UUID.', schema: uuid('Class UUID.') },
+      { name: 'clubId', description: 'Optional club UUID.', schema: uuid('Club UUID.') },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'GET /api/v1/attendance-workflow/sessions': {
+    summary: 'List scheduled sessions on a date',
+    description:
+      'Lists non-cancelled training schedules on the requested YYYY-MM-DD date within caller scope, including attendance session lock state and pending unlock requests.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: {
+      type: 'object',
+      required: ['date', 'items', 'total'],
+      properties: {
+        date: d('Requested date YYYY-MM-DD.', '2026-09-22'),
+        items: { type: 'array', items: AttendanceWorkflowSession },
+        total: i('Matching schedules count.', 2),
+      },
+    },
+    query: [
+      {
+        name: 'date',
+        description: 'Target calendar date YYYY-MM-DD.',
+        required: true,
+        schema: d('Date YYYY-MM-DD.', '2026-09-22'),
+      },
+      { name: 'classId', description: 'Optional class UUID.', schema: uuid('Class UUID.') },
+      { name: 'clubId', description: 'Optional club UUID.', schema: uuid('Club UUID.') },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'GET /api/v1/attendance-workflow/sessions/{id}': {
+    summary: 'Get attendance workflow roster for a schedule',
+    description:
+      'Returns the scheduled session metadata, eligible enrolled roster on sessionDate (with current entry status and approved leave indicator), summary counts, and attendance_changes trail.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: AttendanceWorkflowRoster,
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/present': {
+    summary: 'Mark students present or late in an open session',
+    description:
+      'Marks selected enrolled students as PRESENT or LATE while the session is OPEN and startsAt <= now. R6 hardening: if the session was previously unlocked, every mark modification also writes a CORRECTION row to attendance_changes referencing the unlock request.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: {
+      type: 'object',
+      required: ['scheduleId', 'status', 'postUnlockTracked', 'items'],
+      properties: {
+        scheduleId: s('TrainingSchedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+        status: en('Session state.', ['OPEN', 'CLOSED'], 'OPEN'),
+        postUnlockTracked: b(
+          'True when session was previously unlocked and edits are logged.',
+          false,
+        ),
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      studentIds: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+      status: 'PRESENT',
+      note: 'On time',
+    },
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/undo': {
+    summary: 'Undo a PRESENT or LATE mark in an open session',
+    description:
+      'Reverts a PRESENT or LATE entry back to UNMARKED while the session is OPEN, requiring a reason and appending an UNDO entry to append-only attendance_changes.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: {
+      type: 'object',
+      required: ['entry', 'change'],
+      properties: {
+        entry: {
+          type: 'object',
+          required: ['id', 'scheduleId', 'studentId', 'status'],
+          properties: {
+            id: s('Entry UUID.', 'c3d4e5f6-4444-4bad-9bdd-2b0d7b3dcb6d'),
+            scheduleId: s('Schedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+            studentId: s('Student UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
+            status: en('Updated status.', ['UNMARKED'], 'UNMARKED'),
+          },
+        },
+        change: AttendanceChange,
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      reason: 'Marked wrong student by mistake',
+    },
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/close': {
+    summary: 'Close attendance session and auto-fill unmarked students',
+    description:
+      'After endsAt <= now, fills all UNMARKED eligible students as EXCUSED (if an APPROVED leave request exists for scheduleId) or ABSENT, locks the session to CLOSED, and marks the training schedule COMPLETED.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: {
+      type: 'object',
+      required: [
+        'scheduleId',
+        'status',
+        'scheduleStatus',
+        'excusedCount',
+        'absentCount',
+        'alreadyMarkedCount',
+        'totalStudents',
+      ],
+      properties: {
+        scheduleId: s('Schedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+        status: en('Session state.', ['CLOSED'], 'CLOSED'),
+        scheduleStatus: en('Schedule state.', ['COMPLETED'], 'COMPLETED'),
+        closedAt: dt('Close timestamp.', '2026-09-22T12:35:00.000Z'),
+        closedBy: s('User UUID who closed the session.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+        excusedCount: i('Auto-marked EXCUSED.', 1),
+        absentCount: i('Auto-marked ABSENT.', 2),
+        alreadyMarkedCount: i('Previously marked entries.', 12),
+        totalStudents: i('Total eligible enrolled students.', 15),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { confirm: true },
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/correct': {
+    summary: 'Correct an entry in a CLOSED attendance session',
+    description:
+      'ADMIN or scoped MASTER corrects an entry in a CLOSED session (never back to UNMARKED) with a mandatory reason and writes an immutable CORRECTION row to attendance_changes.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['entry', 'change'],
+      properties: {
+        entry: { type: 'object' },
+        change: AttendanceChange,
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      status: 'EXCUSED',
+      reason: 'Approved medical excuse submitted late',
+    },
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/unlock-request': {
+    summary: 'Request reopening a CLOSED attendance session',
+    description:
+      'Creates a PENDING attendance_unlock_requests row for a CLOSED session. Rejects duplicate pending requests on the same schedule with 409.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    status: 201,
+    data: AttendanceUnlockRequest,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { reason: 'Power outage delayed roll call entry' },
+  },
+  'POST /api/v1/attendance-workflow/sessions/{id}/unlock-approve': {
+    summary: 'Approve or reject a session unlock request',
+    description:
+      'ADMIN or scoped MASTER approves or rejects a pending unlock request. On APPROVED, atomically reopens the session to OPEN, stamps unlockedAt/unlockedBy/unlockRequestId, restores schedule status to SCHEDULED, and writes an UNLOCK audit trail entry.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['unlockRequest', 'scheduleId', 'sessionStatus'],
+      properties: {
+        unlockRequest: AttendanceUnlockRequest,
+        scheduleId: s('Schedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+        sessionStatus: en('Resulting session status.', ['OPEN', 'CLOSED'], 'OPEN'),
+        unlockedAt: dt('Unlock timestamp (nullable when rejected).', '2026-09-22T14:00:00.000Z'),
+        unlockedBy: ns('Unlocker user UUID.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      decision: 'APPROVED',
+      reason: 'Approved same-day attendance correction',
+    },
   },
   'GET /api/v1/students/{id}/attendance': {
     summary: 'Attendance history of a student',
@@ -1989,9 +2211,9 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/admin/reports/attendance': {
     summary: 'Monthly attendance report',
     description:
-      'Per-class session counts and status totals for one month. ADMIN sees the whole club; INSTRUCTOR only classes they teach (archived classes excluded). Empty result when nothing was held.',
+      'Per-class session counts and status totals for one month scoped via ScopeService (PROVINCE, WARD, CLUB, or own-class INSTRUCTOR; archived classes excluded for instructors). Empty result when nothing was held.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     data: { type: 'array', items: attendanceReportRow },
     query: [
       {
@@ -2625,28 +2847,11 @@ export const CONTRACT: Record<string, OpContract> = {
   },
 
   // ── Leaves ────────────────────────────────────────────────────────────────
-  'POST /api/v1/leave-requests': {
-    summary: 'Request an absence',
-    description:
-      'STUDENT (self) or PARENT (linked child) asks to miss one class session. The student must be actively enrolled (409 otherwise); the date must be today or later (400) and one request per (student, class, date) (409). Foreign students answer the uniform 404.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'STUDENT', 'PARENT'],
-    status: 201,
-    data: LeaveRequest,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: {
-      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
-      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
-      sessionDate: '2026-09-29',
-      reason: 'School event in the evening',
-    },
-  },
-  'GET /api/v1/leave-requests': {
+  'GET /api/v1/leaves': {
     summary: 'List leave requests',
     description:
-      'Role-scoped: ADMIN all, INSTRUCTOR requests of their own classes, STUDENT/PARENT their own. Filters by status/class/student; newest first.',
+      'Scope-filtered paginated list of leave requests (PROVINCE/WARD/CLUB/ASSIGNED own classes/SELF own students). Supports status, classId, studentId, scheduleId, month, and search filters.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'],
     data: page(LeaveRequest),
     query: [
       pageParam('page'),
@@ -2658,34 +2863,53 @@ export const CONTRACT: Record<string, OpContract> = {
       },
       { name: 'classId', description: 'Filter by class.', schema: uuid('Class id.') },
       { name: 'studentId', description: 'Filter by student.', schema: uuid('StudentProfile id.') },
+      {
+        name: 'scheduleId',
+        description: 'Filter by training schedule.',
+        schema: uuid('TrainingSchedule id.'),
+      },
+      { name: 'month', description: 'Filter by month YYYY-MM.', schema: s('Month.', '2026-09') },
+      { name: 'search', description: 'Search text.', schema: s('Search.', 'Thảo') },
     ],
-    errors: [E401, E403],
+    errors: [E400, E401, E403, E404],
   },
-  'POST /api/v1/leave-requests/{id}/review': {
-    summary: 'Review a leave request',
+  'GET /api/v1/leaves/{id}': {
+    summary: 'Get leave request detail',
     description:
-      'The class instructor (or an ADMIN) approves/rejects a PENDING request; only PENDING can be reviewed (409 after finality). Instructors reviewing a foreign class request get the uniform 404.',
+      'Returns one leave request within caller scope; foreign or unknown ids answer uniform 404.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    data: LeaveRequest,
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/leaves': {
+    summary: 'Create a schedule-linked leave request',
+    description:
+      'Creates a leave request linked to an exact TrainingSchedule (scheduleId). Validates schedule belongs to classId, student is enrolled on sessionDate, attendance session is not CLOSED, and at most 1 PENDING or APPROVED request exists per (studentId, scheduleId).',
+    auth: 'bearer',
+    status: 201,
     data: LeaveRequest,
     errors: [E400, E401, E403, E404, E409],
-    requestExample: { status: 'APPROVED', note: 'Approved — have fun at the event' },
+    requestExample: {
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      scheduleId: 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d',
+      reason: 'School event in the evening',
+    },
   },
-  'POST /api/v1/leave-requests/{id}/cancel': {
-    summary: 'Cancel a leave request',
+  'PATCH /api/v1/leaves/{id}': {
+    summary: 'Update a pending leave request',
     description:
-      'The requester (or an ADMIN) cancels a PENDING request; final states cannot be cancelled (409). Non-owner cancellations answer the uniform 404.',
+      'Updates scheduleId or reason of a PENDING leave request within caller scope, re-validating class/enrollment/not-closed invariants and incrementing version.',
     auth: 'bearer',
-    roles: ['ADMIN', 'STUDENT', 'PARENT'],
     data: LeaveRequest,
     errors: [E400, E401, E403, E404, E409],
+    requestExample: { reason: 'Updated absence reason' },
   },
-  'DELETE /api/v1/leave-requests/{id}': {
-    summary: 'Delete a leave request (ADMIN)',
+  'DELETE /api/v1/leaves/{id}': {
+    summary: 'Delete a leave request',
     description:
-      'Hard-deletes a request row (cleanup tool; workflow states should be driven through review/cancel).',
+      'Deletes a leave request within caller scope. Rejects deletion (409) when the linked attendance session is already CLOSED.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: {
       type: 'object',
       required: ['id', 'deleted'],
@@ -2694,7 +2918,35 @@ export const CONTRACT: Record<string, OpContract> = {
         deleted: b('Constant true.', true),
       },
     },
-    errors: [E400, E401, E403, E404],
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/leaves/{id}/actions/approve': {
+    summary: 'Approve a leave request (optimistic lock)',
+    description:
+      'Approves a PENDING leave request within caller scope, enforcing expectedVersion optimistic locking (409 on stale version), active enrollment, and non-closed session.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: LeaveRequest,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, note: 'Approved — rest well' },
+  },
+  'POST /api/v1/leaves/{id}/actions/reject': {
+    summary: 'Reject a leave request (optimistic lock)',
+    description:
+      'Rejects a PENDING leave request within caller scope, requiring both expectedVersion (409 on stale version) and a non-empty rejection reason (400 if blank).',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: LeaveRequest,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Missing supporting notice' },
+  },
+  'POST /api/v1/leaves/{id}/cancel': {
+    summary: 'Cancel a pending leave request',
+    description:
+      'Cancels a PENDING leave request owned by the caller (or within staff scope), incrementing version.',
+    auth: 'bearer',
+    data: LeaveRequest,
+    errors: [E400, E401, E403, E404, E409],
   },
 
   // ── Promotions ────────────────────────────────────────────────────────────
@@ -2754,57 +3006,79 @@ export const CONTRACT: Record<string, OpContract> = {
   },
 
   // ── Evaluations ───────────────────────────────────────────────────────────
+  'GET /api/v1/evaluations': {
+    summary: 'List student evaluations',
+    description:
+      'Paginated student evaluations scoped via ScopeService (PROVINCE/WARD/CLUB/ASSIGNED own classes/SELF own students). Supports optional studentId, classId, period, and search filters.',
+    auth: 'bearer',
+    data: page(Evaluation),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'studentId',
+        description: 'Optional StudentProfile UUID filter.',
+        schema: uuid('StudentProfile id.'),
+      },
+      {
+        name: 'classId',
+        description: 'Optional Class UUID filter.',
+        schema: uuid('Class id.'),
+      },
+      {
+        name: 'period',
+        description: 'Optional evaluation month (YYYY-MM or YYYY-MM-DD).',
+        schema: s('Evaluation period.', '2026-09'),
+      },
+      {
+        name: 'search',
+        description: 'Search student name/code, class name, or comment.',
+        schema: s('Search term.', 'Thảo'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/evaluations/{id}': {
+    summary: 'Get a student evaluation by id',
+    description:
+      'Returns one student evaluation within caller scope; foreign or unknown ids answer uniform 404.',
+    auth: 'bearer',
+    data: Evaluation,
+    errors: [E400, E401, E403, E404],
+  },
   'POST /api/v1/evaluations': {
     summary: 'Record a student evaluation',
     description:
-      'INSTRUCTOR/ADMIN record a 1..10 rating with optional comment (own-class students for instructors; ownership guard). With periodMonth+periodYear the evaluation is unique per (author, student, period) — a duplicate answers 409; omit the period for unbound evaluations.',
+      'ADMIN, MASTER, or own-class INSTRUCTOR records a numeric(4,2) rating in 0..10 for (studentId, classId, period). Normalizes period to YYYY-MM-01 and verifies at least 1 day of non-cancelled enrollment in that month (409 otherwise).',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     status: 201,
     data: Evaluation,
     errors: [E400, E401, E403, E404, E409],
     requestExample: {
       studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
-      rating: 8,
-      periodMonth: 9,
-      periodYear: 2026,
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      period: '2026-09-01',
+      rating: 8.5,
       comment: 'Strong progress on đòn thế',
     },
   },
-  'GET /api/v1/evaluations': {
-    summary: 'List evaluations of a student',
-    description:
-      'Paginated evaluations of one student, newest first, ownership-guard scoped (student self, linked parents, instructors, admin). `studentId` is required.',
-    auth: 'bearer',
-    data: page(Evaluation),
-    query: [
-      {
-        name: 'studentId',
-        description: 'StudentProfile whose evaluations to list.',
-        required: true,
-        schema: uuid('StudentProfile id.'),
-      },
-      pageParam('page'),
-      pageParam('limit'),
-    ],
-    errors: [E400, E401, E404],
-  },
   'PATCH /api/v1/evaluations/{id}': {
-    summary: 'Update an evaluation',
+    summary: 'Update a student evaluation',
     description:
-      'The author (or an ADMIN) corrects rating/comment. Foreign-authored evaluations answer the uniform 404.',
+      'Updates classId, period, rating (0..10), or comment within caller scope, normalizing period to YYYY-MM-01 and re-verifying at least 1 day of enrollment in the target month.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     data: Evaluation,
-    errors: [E400, E401, E403, E404],
-    requestExample: { rating: 9, comment: 'Guard improved after drills' },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { rating: 9.25, comment: 'Guard improved after drills' },
   },
   'DELETE /api/v1/evaluations/{id}': {
-    summary: 'Delete an evaluation',
+    summary: 'Delete a student evaluation',
     description:
-      'The author (or an ADMIN) removes a mistaken evaluation; foreign ones answer the uniform 404.',
+      'Deletes a student evaluation within caller scope (permissions-gated to ADMIN or roles granted evaluations:D); foreign ids answer uniform 404.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN'],
     data: {
       type: 'object',
       required: ['id', 'deleted'],

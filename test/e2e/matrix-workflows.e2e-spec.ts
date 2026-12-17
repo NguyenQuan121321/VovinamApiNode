@@ -26,6 +26,11 @@ describe('Matrix workflows (e2e)', () => {
   let parentToken = '';
   let classId = '';
   let otherClassId = '';
+  let venueId = '';
+  let futureScheduleId = '';
+  let futureSchedule2Id = '';
+  let otherFutureScheduleId = '';
+  let reportScheduleId = '';
   let studentProfileId = '';
   let childProfileId = '';
   let month = 1;
@@ -89,9 +94,28 @@ describe('Matrix workflows (e2e)', () => {
     const instructorId = (
       await prisma.user.findUniqueOrThrow({ where: { email: users.instructor } })
     ).id;
+    const province =
+      (await prisma.province.findFirst({ orderBy: { createdAt: 'asc' } })) ??
+      (await prisma.province.create({
+        data: { code: `MW${String(stamp).slice(-6)}`, name: 'Workflow Prov' },
+      }));
+    const venue = await prisma.venue.create({
+      data: {
+        provinceId: province.id,
+        name: `Workflow Venue ${stamp}`,
+        locationKey: `wf-venue-${stamp}`,
+      },
+    });
+    venueId = venue.id;
+
     classId = (
       await prisma.class.create({
-        data: { name: `Workflow class ${stamp}`, instructorId, capacity: 30 },
+        data: {
+          name: `Workflow class ${stamp}`,
+          instructorId,
+          defaultVenueId: venueId,
+          capacity: 30,
+        },
       })
     ).id;
     const foreignInstructor = await prisma.user.create({
@@ -104,7 +128,72 @@ describe('Matrix workflows (e2e)', () => {
     });
     otherClassId = (
       await prisma.class.create({
-        data: { name: `Foreign class ${stamp}`, instructorId: foreignInstructor.id, capacity: 30 },
+        data: {
+          name: `Foreign class ${stamp}`,
+          instructorId: foreignInstructor.id,
+          defaultVenueId: venueId,
+          capacity: 30,
+        },
+      })
+    ).id;
+
+    const nowMs = Date.now();
+    const futureDate1 = new Date(nowMs + 5 * 86_400_000);
+    const futureDate2 = new Date(nowMs + 6 * 86_400_000);
+    const dateOnly = (d: Date) => new Date(`${d.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const future1Start = new Date(dateOnly(futureDate1).getTime() + 11 * 3_600_000);
+    const future2Start = new Date(dateOnly(futureDate2).getTime() + 11 * 3_600_000);
+    futureScheduleId = (
+      await prisma.trainingSchedule.create({
+        data: {
+          classId,
+          instructorId,
+          venueId,
+          sessionDate: dateOnly(futureDate1),
+          startsAt: future1Start,
+          endsAt: new Date(future1Start.getTime() + 5_400_000),
+          status: 'SCHEDULED',
+        },
+      })
+    ).id;
+    futureSchedule2Id = (
+      await prisma.trainingSchedule.create({
+        data: {
+          classId,
+          instructorId,
+          venueId,
+          sessionDate: dateOnly(futureDate2),
+          startsAt: future2Start,
+          endsAt: new Date(future2Start.getTime() + 5_400_000),
+          status: 'SCHEDULED',
+        },
+      })
+    ).id;
+    otherFutureScheduleId = (
+      await prisma.trainingSchedule.create({
+        data: {
+          classId: otherClassId,
+          instructorId: foreignInstructor.id,
+          venueId,
+          sessionDate: dateOnly(futureDate1),
+          startsAt: new Date(future1Start.getTime() + 7_200_000),
+          endsAt: new Date(future1Start.getTime() + 12_600_000),
+          status: 'SCHEDULED',
+        },
+      })
+    ).id;
+    const reportDate = dateOnly(new Date(nowMs));
+    reportScheduleId = (
+      await prisma.trainingSchedule.create({
+        data: {
+          classId,
+          instructorId,
+          venueId,
+          sessionDate: reportDate,
+          startsAt: new Date(nowMs - 2 * 3_600_000),
+          endsAt: new Date(nowMs - 3_600_000),
+          status: 'SCHEDULED',
+        },
       })
     ).id;
 
@@ -170,8 +259,16 @@ describe('Matrix workflows (e2e)', () => {
     });
     await prisma.enrollment.createMany({
       data: [
-        { studentId: studentProfileId, classId },
-        { studentId: childProfileId, classId },
+        {
+          studentId: studentProfileId,
+          classId,
+          enrolledAt: new Date(Date.now() - 86_400_000),
+        },
+        {
+          studentId: childProfileId,
+          classId,
+          enrolledAt: new Date(Date.now() - 86_400_000),
+        },
       ],
     });
 
@@ -199,30 +296,40 @@ describe('Matrix workflows (e2e)', () => {
   });
 
   it('leave requests: student creates, instructor approves, parent views (row 11)', async () => {
-    const future = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
     const created = await send(
       'post',
-      '/api/v1/leave-requests',
-      { studentId: studentProfileId, classId, sessionDate: future, reason: 'School exam' },
+      '/api/v1/leaves',
+      {
+        studentId: studentProfileId,
+        classId,
+        scheduleId: futureScheduleId,
+        reason: 'School exam',
+      },
       studentToken,
     ).expect(201);
     const leaveId = created.body.data.id as string;
     expect(created.body.data.status).toBe('PENDING');
+    expect(created.body.data.version).toBe(1);
 
     await send(
       'post',
-      '/api/v1/leave-requests',
-      { studentId: studentProfileId, classId, sessionDate: future, reason: 'Again' },
+      '/api/v1/leaves',
+      {
+        studentId: studentProfileId,
+        classId,
+        scheduleId: futureScheduleId,
+        reason: 'Again',
+      },
       studentToken,
     ).expect(409);
 
     const parentCreated = await send(
       'post',
-      '/api/v1/leave-requests',
+      '/api/v1/leaves',
       {
         studentId: childProfileId,
         classId,
-        sessionDate: new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10),
+        scheduleId: futureSchedule2Id,
         reason: 'Family matter',
       },
       parentToken,
@@ -230,65 +337,72 @@ describe('Matrix workflows (e2e)', () => {
 
     await send(
       'post',
-      '/api/v1/leave-requests',
+      '/api/v1/leaves',
       {
         studentId: studentProfileId,
         classId: otherClassId,
-        sessionDate: future,
+        scheduleId: otherFutureScheduleId,
         reason: 'Not enrolled',
       },
       studentToken,
     ).expect(409);
 
-    const pastDate = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+    // Mismatched scheduleId and classId -> 400
     await send(
       'post',
-      '/api/v1/leave-requests',
-      { studentId: studentProfileId, classId, sessionDate: pastDate, reason: 'Past' },
+      '/api/v1/leaves',
+      {
+        studentId: studentProfileId,
+        classId,
+        scheduleId: otherFutureScheduleId,
+        reason: 'Mismatch',
+      },
       studentToken,
     ).expect(400);
 
-    const instructorList = await get(
-      '/api/v1/leave-requests?status=PENDING',
-      instructorToken,
-    ).expect(200);
+    const instructorList = await get('/api/v1/leaves?status=PENDING', instructorToken).expect(200);
     expect(instructorList.body.data.total).toBe(2);
 
     const foreignInstructorLogin = await send('post', '/api/v1/auth/login', {
       email: `foreign-${stamp}@example.com`,
       password,
     }).expect(200);
-    await get(
-      '/api/v1/leave-requests',
-      foreignInstructorLogin.body.data.tokens.accessToken as string,
-    )
+    await get('/api/v1/leaves', foreignInstructorLogin.body.data.tokens.accessToken as string)
       .expect(200)
       .then((res) => expect(res.body.data.total).toBe(0));
 
+    // Stale expectedVersion -> 409
     await send(
       'post',
-      `/api/v1/leave-requests/${leaveId}/review`,
-      { status: 'APPROVED', note: 'OK, study well' },
-      instructorToken,
-    ).expect(200);
-    await send(
-      'post',
-      `/api/v1/leave-requests/${leaveId}/review`,
-      { status: 'REJECTED' },
+      `/api/v1/leaves/${leaveId}/actions/approve`,
+      { expectedVersion: 99, note: 'Stale' },
       instructorToken,
     ).expect(409);
 
     await send(
       'post',
-      `/api/v1/leave-requests/${parentCreated.body.data.id}/cancel`,
+      `/api/v1/leaves/${leaveId}/actions/approve`,
+      { expectedVersion: 1, note: 'OK, study well' },
+      instructorToken,
+    ).expect(200);
+    await send(
+      'post',
+      `/api/v1/leaves/${leaveId}/actions/reject`,
+      { expectedVersion: 2, reason: 'Too late' },
+      instructorToken,
+    ).expect(409);
+
+    await send(
+      'post',
+      `/api/v1/leaves/${parentCreated.body.data.id}/cancel`,
       {},
       parentToken,
     ).expect(200);
 
-    const parentView = await get('/api/v1/leave-requests', parentToken).expect(200);
+    const parentView = await get('/api/v1/leaves', parentToken).expect(200);
     // The parent's verified-link scope covers only their own child's request.
     expect(parentView.body.data.total).toBe(1);
-    await get('/api/v1/leave-requests', studentToken).expect(200);
+    await get('/api/v1/leaves', studentToken).expect(200);
   });
 
   it('promotion proposals: instructor proposes, admin approves (row 14)', async () => {
@@ -339,25 +453,27 @@ describe('Matrix workflows (e2e)', () => {
   });
 
   it('evaluations: instructor writes per period, student reads (row 12)', async () => {
+    const mm = String(month).padStart(2, '0');
+    const period = `${year}-${mm}-01`;
     const created = await send(
       'post',
       '/api/v1/evaluations',
       {
         studentId: studentProfileId,
         classId,
-        periodMonth: month,
-        periodYear: year,
-        rating: 8,
+        period: `${year}-${mm}-15`,
+        rating: 8.5,
         comment: 'Good progress',
       },
       instructorToken,
     ).expect(201);
-    expect(created.body.data.rating).toBe(8);
+    expect(created.body.data.rating).toBe(8.5);
+    expect(created.body.data.period).toBe(period);
 
     await send(
       'post',
       '/api/v1/evaluations',
-      { studentId: studentProfileId, periodMonth: month, periodYear: year, rating: 5 },
+      { studentId: studentProfileId, classId, period, rating: 5 },
       instructorToken,
     ).expect(409);
 
@@ -366,6 +482,7 @@ describe('Matrix workflows (e2e)', () => {
       studentToken,
     ).expect(200);
     expect(listed.body.data.items).toHaveLength(1);
+    await get(`/api/v1/evaluations/${created.body.data.id}`, studentToken).expect(200);
     await get(`/api/v1/evaluations?studentId=${childProfileId}`, parentToken)
       .expect(200)
       .then((res) => expect(res.body.data.total).toBe(0));
@@ -373,7 +490,7 @@ describe('Matrix workflows (e2e)', () => {
     await send(
       'patch',
       `/api/v1/evaluations/${created.body.data.id}`,
-      { rating: 9 },
+      { rating: 9.25 },
       instructorToken,
     ).expect(200);
 
@@ -385,6 +502,7 @@ describe('Matrix workflows (e2e)', () => {
       {
         studentId: studentProfileId,
         classId: '00000000-0000-4000-8000-000000000000',
+        period,
         rating: 7,
       },
       instructorToken,
@@ -397,24 +515,25 @@ describe('Matrix workflows (e2e)', () => {
       {
         studentId: studentProfileId,
         classId: otherClassId,
+        period,
         rating: 7,
       },
       instructorToken,
     ).expect(404);
 
-    // Admin may record an evaluation referencing any valid class.
-    const adminEval = await send(
+    // Admin cannot evaluate when student is not enrolled in otherClassId for that month -> 409.
+    await send(
       'post',
       '/api/v1/evaluations',
       {
         studentId: studentProfileId,
         classId: otherClassId,
+        period,
         rating: 9,
-        comment: 'Admin evaluation for foreign class',
+        comment: 'Admin evaluation for un-enrolled class',
       },
       adminToken,
-    ).expect(201);
-    expect(adminEval.body.data.classId).toBe(otherClassId);
+    ).expect(409);
   });
 
   it('discount codes: CRUD, validation, and application on invoices (row 23)', async () => {
@@ -486,21 +605,16 @@ describe('Matrix workflows (e2e)', () => {
   });
 
   it('reports: attendance, tuition, belts with role scoping (rows 26/27/28)', async () => {
-    const session = await send(
-      'post',
-      '/api/v1/attendance-sessions',
-      { classId, sessionDate: new Date().toISOString().slice(0, 10), topic: 'Report session' },
-      instructorToken,
-    ).expect(201);
     await send(
       'post',
-      `/api/v1/attendance-sessions/${session.body.data.id}/records`,
-      {
-        records: [
-          { studentId: studentProfileId, status: 'PRESENT' },
-          { studentId: childProfileId, status: 'LATE' },
-        ],
-      },
+      `/api/v1/attendance-workflow/sessions/${reportScheduleId}/present`,
+      { studentIds: [studentProfileId], status: 'PRESENT' },
+      instructorToken,
+    ).expect(200);
+    await send(
+      'post',
+      `/api/v1/attendance-workflow/sessions/${reportScheduleId}/present`,
+      { studentIds: [childProfileId], status: 'LATE' },
       instructorToken,
     ).expect(200);
 

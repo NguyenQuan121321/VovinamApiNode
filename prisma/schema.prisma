@@ -76,13 +76,6 @@ enum ClassStatus {
   ARCHIVED
 }
 
-enum AttendanceStatus {
-  PRESENT
-  LATE
-  ABSENT
-  EXCUSED
-}
-
 enum ExamStatus {
   DRAFT
   OPEN
@@ -288,8 +281,6 @@ model User {
   parentLinks                ParentStudentLink[]       @relation("ParentLink")
   verifiedLinks              ParentStudentLink[]       @relation("LinkVerifier")
   taughtClasses              Class[]                   @relation("ClassInstructor")
-  attendedSessions           LegacyAttendanceSession[] @relation("SessionInstructor")
-  recordedAttendance         LegacyAttendanceRecord[]  @relation("AttendanceRecorder")
   examinedResults            ExamRegistration[]        @relation("ExamExaminer")
   createdInvoices            Invoice[]                 @relation("InvoiceCreator")
   cashPayments               PaymentTransaction[]      @relation("CashRecorder")
@@ -734,7 +725,6 @@ model StudentProfile {
 
   parentLinks       ParentStudentLink[]
   enrollments       Enrollment[]
-  attendanceRecords LegacyAttendanceRecord[]
   examRegistrations ExamRegistration[]
   invoices          Invoice[]
   leaveRequests     LeaveRequest[]           @relation("LeaveRequestStudent")
@@ -801,7 +791,6 @@ model Class {
 
   schedules          ClassSchedule[]
   enrollments        Enrollment[]
-  attendanceSessions LegacyAttendanceSession[] // legacy (v3, class+date keyed)
   scheduleSessions   AttendanceSession[]       @relation("ScheduledSessionClass") // v20 (schedule-keyed)
   announcements      Announcement[]
   leaveRequests      LeaveRequest[]            @relation("LeaveRequestClass")
@@ -916,9 +905,11 @@ model AttendanceSession {
   closedByUser User?            @relation("AttendanceSessionCloser", fields: [closedBy], references: [id])
 
   /// R6 unlock trail: an approved unlock request re-opens a CLOSED session.
-  unlockedAt     DateTime? @map("unlocked_at")
-  unlockedBy     String?   @map("unlocked_by") @db.Uuid
-  unlockedByUser User?     @relation("AttendanceSessionUnlocker", fields: [unlockedBy], references: [id])
+  unlockedAt      DateTime?                @map("unlocked_at")
+  unlockedBy      String?                  @map("unlocked_by") @db.Uuid
+  unlockedByUser  User?                    @relation("AttendanceSessionUnlocker", fields: [unlockedBy], references: [id])
+  unlockRequestId String?                  @map("unlock_request_id") @db.Uuid
+  unlockRequest   AttendanceUnlockRequest? @relation("SessionUnlockRequest", fields: [unlockRequestId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -926,12 +917,15 @@ model AttendanceSession {
   // queries join entries on the same scheduleId instead of a relation.
 
   @@index([classId])
+  @@index([unlockRequestId])
   @@map("attendance_sessions")
 }
 
 /// v20 per-student attendance for one scheduled session (BA `attendance_entries`,
 /// PK = schedule + student). enrollment_id pins the enrollment covering the date.
+/// `id` provides a stable UUID for GET /api/v1/attendance/:id.
 model AttendanceEntry {
+  id              String                @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   scheduleId      String                @map("schedule_id") @db.Uuid
   schedule        TrainingSchedule      @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
   studentId       String                @map("student_id") @db.Uuid
@@ -950,29 +944,32 @@ model AttendanceEntry {
 }
 
 /// Append-only attendance audit (BA `attendance_changes`): UNDO/CORRECTION trails
-/// with before/after status, actor and reason. Never updated or deleted.
+/// with before/after status, actor and reason. Never updated or deleted (DB trigger enforced).
 model AttendanceChange {
-  id           String                @id @default(uuid()) @db.Uuid
-  scheduleId   String                @map("schedule_id") @db.Uuid
-  schedule     TrainingSchedule      @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
-  studentId    String                @map("student_id") @db.Uuid
-  student      StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Restrict)
-  action       AttendanceChangeKind
-  beforeStatus AttendanceEntryStatus @map("before_status")
-  afterStatus  AttendanceEntryStatus @map("after_status")
-  reason       String                @db.VarChar(500)
-  actorId      String                @map("actor_id") @db.Uuid
-  actor        User                  @relation("AttendanceChangeActor", fields: [actorId], references: [id], onDelete: Restrict)
-  actorName    String                @map("actor_name") @db.VarChar(150)
-  createdAt    DateTime              @default(now()) @map("created_at")
+  id              String                   @id @default(uuid()) @db.Uuid
+  scheduleId      String                   @map("schedule_id") @db.Uuid
+  schedule        TrainingSchedule         @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  studentId       String                   @map("student_id") @db.Uuid
+  student         StudentProfile           @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  action          AttendanceChangeKind
+  beforeStatus    AttendanceEntryStatus    @map("before_status")
+  afterStatus     AttendanceEntryStatus    @map("after_status")
+  reason          String                   @db.VarChar(500)
+  actorId         String                   @map("actor_id") @db.Uuid
+  actor           User                     @relation("AttendanceChangeActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorName       String                   @map("actor_name") @db.VarChar(150)
+  unlockRequestId String?                  @map("unlock_request_id") @db.Uuid
+  unlockRequest   AttendanceUnlockRequest? @relation("ChangeUnlockRequest", fields: [unlockRequestId], references: [id], onDelete: Restrict)
+  createdAt       DateTime                 @default(now()) @map("created_at")
 
   @@index([scheduleId, createdAt])
   @@index([studentId])
+  @@index([unlockRequestId])
   @@map("attendance_changes")
 }
 
 /// UC-17.18: request to re-open a CLOSED attendance session (BA
-/// `attendance_unlock_requests`). Approval is V20-05; the R6 trail lands on the session.
+/// `attendance_unlock_requests`). R6 trail links to session + post-unlock changes.
 model AttendanceUnlockRequest {
   id              String           @id @default(uuid()) @db.Uuid
   scheduleId      String           @map("schedule_id") @db.Uuid
@@ -987,60 +984,19 @@ model AttendanceUnlockRequest {
   reviewReason    String?          @map("review_reason") @db.VarChar(500)
   createdAt       DateTime         @default(now()) @map("created_at")
 
+  unlockedSessions AttendanceSession[] @relation("SessionUnlockRequest")
+  changes          AttendanceChange[]  @relation("ChangeUnlockRequest")
+
   @@index([scheduleId])
   @@index([status])
   @@map("attendance_unlock_requests")
 }
 
-// ─── Legacy v3 attendance (renamed; deleted with the V20-05 cutover) ─────────
+// ─── Leaves / evaluations / promotions (v20 aligned) ────────────────────────
 
-/// One held lesson: a class on a specific date (plan section 6). LEGACY v3 shape —
-/// the v20 workflow keys sessions by training schedule; this table is renamed
-/// legacy_* in migration 20261209* and dropped once V20-05 migrates the module.
-model LegacyAttendanceSession {
-  id           String   @id @default(uuid()) @db.Uuid
-  classId      String   @map("class_id") @db.Uuid
-  class        Class    @relation(fields: [classId], references: [id], onDelete: Restrict)
-  sessionDate  DateTime @map("session_date") @db.Date
-  /// Who taught the session: the instructor taking attendance, or the class
-  /// instructor when an admin creates the session.
-  instructorId String   @map("instructor_id") @db.Uuid
-  instructor   User     @relation("SessionInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
-  topic        String?  @db.VarChar(200)
-  createdAt    DateTime @default(now()) @map("created_at")
-
-  records LegacyAttendanceRecord[]
-
-  @@unique([classId, sessionDate])
-  @@index([instructorId])
-  @@map("legacy_attendance_sessions")
-}
-
-/// Per-student attendance for one legacy session; re-submitting overwrites via
-/// upsert (plan section 8: bulk upsert). LEGACY — see LegacyAttendanceSession.
-model LegacyAttendanceRecord {
-  id                  String                  @id @default(uuid()) @db.Uuid
-  attendanceSessionId String                  @map("attendance_session_id") @db.Uuid
-  session             LegacyAttendanceSession @relation(fields: [attendanceSessionId], references: [id], onDelete: Cascade)
-  studentId           String                  @map("student_id") @db.Uuid
-  student             StudentProfile          @relation(fields: [studentId], references: [id], onDelete: Restrict)
-  status              AttendanceStatus
-  note                String?                 @db.VarChar(200)
-  recordedBy          String                  @map("recorded_by") @db.Uuid
-  recordedByUser      User                    @relation("AttendanceRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
-  createdAt           DateTime                @default(now()) @map("created_at")
-  updatedAt           DateTime                @updatedAt @map("updated_at")
-
-  @@unique([attendanceSessionId, studentId])
-  @@map("legacy_attendance_records")
-}
-
-// ─── Leaves / evaluations / promotions (v3, v20 additions) ───────────────────
-
-/// Student absence request for one class session (matrix row 11): the student or
-/// a linked parent creates it, the instructor (own class) or admin reviews it.
-/// Unique per (student, class, date) so one session cannot collect duplicates.
-/// v20: nullable schedule link + optimistic-lock version (used by V20-05).
+/// Student absence request for one scheduled session (UC-18):
+/// linked to scheduleId; DB exclusion enforces at most 1 PENDING/APPROVED per
+/// (studentId, scheduleId); optimistic locking via `version`.
 model LeaveRequest {
   id                String             @id @default(uuid()) @db.Uuid
   studentId         String             @map("student_id") @db.Uuid
@@ -1056,28 +1012,28 @@ model LeaveRequest {
   status            LeaveRequestStatus @default(PENDING)
   reviewedByUserId  String?            @map("reviewed_by_user_id") @db.Uuid
   reviewedBy        User?              @relation("LeaveRequestReviewer", fields: [reviewedByUserId], references: [id])
+  reviewedName      String?            @map("reviewed_name") @db.VarChar(150)
+  reviewedRole      String?            @map("reviewed_role") @db.VarChar(50)
   reviewedAt        DateTime?
-  reviewNote        String?            @db.VarChar(500)
+  reviewNote        String?            @map("review_note") @db.VarChar(500)
   createdAt         DateTime           @default(now()) @map("created_at")
   updatedAt         DateTime           @updatedAt @map("updated_at")
 
   /// v20 (BA leave_requests): the concrete scheduled session this leave covers.
   scheduleId String?           @map("schedule_id") @db.Uuid
   schedule   TrainingSchedule? @relation("LeaveRequestSchedule", fields: [scheduleId], references: [id], onDelete: Restrict)
-  /// v20 optimistic locking: reviews compare expectedVersion (UC-17 API contract).
+  /// v20 optimistic locking: reviews compare expectedVersion (UC-18 API contract).
   version    Int               @default(1)
 
-  @@unique([studentId, classId, sessionDate])
+  @@index([scheduleId])
   @@index([classId, sessionDate])
   @@index([status])
   @@map("leave_requests")
 }
 
-/// Periodic instructor evaluation of a student (matrix row 12). One evaluation
-/// per (student, author, period) while the period is given; NULL-period ad-hoc
-/// evaluations are unlimited (Postgres unique never collides on NULLs).
-/// The v20 shape (required classId, month-start period, Decimal rating) lands
-/// with the /evaluations rebuild in V20-05.
+/// Periodic instructor/master/admin evaluation of a student (UC-19):
+/// unique per (studentId, classId, period) where period is month-start YYYY-MM-01;
+/// rating is Decimal(4,2) in 0..10.
 model StudentEvaluation {
   id           String         @id @default(uuid()) @db.Uuid
   studentId    String         @map("student_id") @db.Uuid
@@ -1085,17 +1041,20 @@ model StudentEvaluation {
   authorUserId String         @map("author_user_id") @db.Uuid
   author       User           @relation("EvaluationAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
   classId      String?        @map("class_id") @db.Uuid
-  class        Class?         @relation("EvaluationClass", fields: [classId], references: [id], onDelete: SetNull)
+  class        Class?         @relation("EvaluationClass", fields: [classId], references: [id], onDelete: Restrict)
+  period       DateTime?      @db.Date
   periodMonth  Int?           @map("period_month")
   periodYear   Int?           @map("period_year")
-  /// 1..10; the meaning of the scale is the club's.
-  rating       Int
+  /// 0..10 (numeric(4,2)); the meaning of the scale is the club's.
+  rating       Decimal        @db.Decimal(4, 2)
   comment      String?        @db.VarChar(1000)
+  status       ActivityState  @default(ACTIVE)
   createdAt    DateTime       @default(now()) @map("created_at")
   updatedAt    DateTime       @updatedAt @map("updated_at")
 
-  @@unique([studentId, authorUserId, periodMonth, periodYear])
+  @@unique([studentId, classId, period])
   @@index([studentId])
+  @@index([classId, period])
   @@map("student_evaluations")
 }
 

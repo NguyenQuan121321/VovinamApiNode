@@ -363,9 +363,9 @@ export class ClassesService {
       enrollments,
       trainingSchedules,
       classSchedules,
-      legacySessions,
       scheduleSessions,
       leaveRequests,
+      evaluations,
       invoices,
       examResults,
       tuitionRates,
@@ -375,9 +375,9 @@ export class ClassesService {
       this.prisma.enrollment.count({ where: { classId } }),
       this.prisma.trainingSchedule.count({ where: { classId } }),
       this.prisma.classSchedule.count({ where: { classId } }),
-      this.prisma.legacyAttendanceSession.count({ where: { classId } }),
       this.prisma.attendanceSession.count({ where: { classId } }),
       this.prisma.leaveRequest.count({ where: { classId } }),
+      this.prisma.studentEvaluation.count({ where: { classId } }),
       this.prisma.invoice.count({ where: { classId } }),
       this.prisma.examResult.count({ where: { classId } }),
       this.prisma.tuitionRate.count({ where: { classId } }),
@@ -389,9 +389,9 @@ export class ClassesService {
       enrollments > 0 ||
       trainingSchedules > 0 ||
       classSchedules > 0 ||
-      legacySessions > 0 ||
       scheduleSessions > 0 ||
       leaveRequests > 0 ||
+      evaluations > 0 ||
       invoices > 0 ||
       examResults > 0 ||
       tuitionRates > 0 ||

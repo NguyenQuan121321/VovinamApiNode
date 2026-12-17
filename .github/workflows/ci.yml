@@ -200,14 +200,14 @@ jobs:
       - name: Assert all expected tables exist
         run: |
           # Plain libpq URI: psql rejects Prisma's ?schema=public query parameter.
-          # 50 domain tables + _prisma_migrations, list taken from a real migrate deploy.
-          TABLE_COUNT=$(psql "postgresql://vovinam:vovinam@localhost:5432/vovinam_migrate" -t -A -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('_prisma_migrations','announcements','app_modules','app_settings','attendance_changes','attendance_entries','attendance_sessions','attendance_unlock_requests','audit_logs','belt_exams','belt_history','belt_ranks','class_schedules','classes','club_instructors','clubs','consent_logs','discount_codes','enrollments','exam_candidates','exam_registrations','exam_results','instructors','invoice_items','invoices','leave_requests','legacy_attendance_records','legacy_attendance_sessions','master_wards','masters','notification_recipients','notifications','parent_student_links','payment_transactions','people','promotion_proposals','provinces','refresh_tokens','role_permissions','roles','sessions','student_evaluations','student_profiles','system_settings','training_schedules','tuition_rates','tuition_reliefs','used_tokens','users','venues','wards')")
+          # 48 domain tables + _prisma_migrations, list taken from a real migrate deploy.
+          TABLE_COUNT=$(psql "postgresql://vovinam:vovinam@localhost:5432/vovinam_migrate" -t -A -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('_prisma_migrations','announcements','app_modules','app_settings','attendance_changes','attendance_entries','attendance_sessions','attendance_unlock_requests','audit_logs','belt_exams','belt_history','belt_ranks','class_schedules','classes','club_instructors','clubs','consent_logs','discount_codes','enrollments','exam_candidates','exam_registrations','exam_results','instructors','invoice_items','invoices','leave_requests','master_wards','masters','notification_recipients','notifications','parent_student_links','payment_transactions','people','promotion_proposals','provinces','refresh_tokens','role_permissions','roles','sessions','student_evaluations','student_profiles','system_settings','training_schedules','tuition_rates','tuition_reliefs','used_tokens','users','venues','wards')")
           echo "Expected tables found: $TABLE_COUNT"
-          test "$TABLE_COUNT" -eq 51
-          # Nothing beyond the baseline: the removed MFA tables must not survive a replay.
+          test "$TABLE_COUNT" -eq 49
+          # Nothing beyond the baseline: the removed MFA and legacy attendance tables must not survive a replay.
           ALL_TABLES=$(psql "postgresql://vovinam:vovinam@localhost:5432/vovinam_migrate" -t -A -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
           echo "Tables in the public schema: $ALL_TABLES"
-          test "$ALL_TABLES" -eq 51
+          test "$ALL_TABLES" -eq 49
       - name: Verify migrations replay cleanly from scratch
         run: |
           npx prisma migrate reset --force

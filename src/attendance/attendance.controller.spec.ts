@@ -1,18 +1,20 @@
-import { AttendanceController } from './attendance.controller';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
+import { AttendanceController } from './attendance.controller';
 
 describe('AttendanceController', () => {
   const service = {
-    createSession: jest.fn().mockResolvedValue({ id: 'sess-1' }),
-    upsertRecords: jest.fn().mockResolvedValue([{ id: 'r-1' }]),
-    listRecords: jest.fn().mockResolvedValue({ items: [], total: 0 }),
-    history: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    list: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
+    getById: jest.fn().mockResolvedValue({ id: 'entry-1' }),
     summary: jest.fn().mockResolvedValue({ total: 0 }),
+    history: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
+    monthlyReport: jest.fn().mockResolvedValue([]),
   };
   const controller = new AttendanceController(service as never);
   const user = {
     id: 'u-1',
     role: 'INSTRUCTOR',
+    roleId: 'role-1',
+    managesGlobalRoles: false,
     sessionId: 's',
     jti: 'j',
   } as AuthenticatedUser;
@@ -21,33 +23,24 @@ describe('AttendanceController', () => {
     jest.clearAllMocks();
   });
 
-  it('delegates session and record management to the service', async () => {
-    await controller.createSession(user, { classId: 'class-1', sessionDate: '2026-01-15' });
-    expect(service.createSession).toHaveBeenCalledWith(user, {
-      classId: 'class-1',
-      sessionDate: '2026-01-15',
-    });
+  it('delegates list, detail, summary, history, and monthly report to AttendanceService', async () => {
+    await controller.list(user, { page: 1, limit: 20, status: 'PRESENT' });
+    expect(service.list).toHaveBeenCalledWith(user, { page: 1, limit: 20, status: 'PRESENT' });
 
-    await controller.upsertRecords(user, 'sess-1', {
-      records: [{ studentId: 'sp-1', status: 'PRESENT' }],
-    });
-    expect(service.upsertRecords).toHaveBeenCalledWith(user, 'sess-1', {
-      records: [{ studentId: 'sp-1', status: 'PRESENT' }],
-    });
+    await controller.getById(user, 'entry-1');
+    expect(service.getById).toHaveBeenCalledWith(user, 'entry-1');
 
-    await controller.listRecords(user, 'sess-1');
-    expect(service.listRecords).toHaveBeenCalledWith(user, 'sess-1');
-  });
+    await controller.summary(user, { studentId: 'sp-1', month: '2026-09' });
+    expect(service.summary).toHaveBeenCalledWith(user, { studentId: 'sp-1', month: '2026-09' });
 
-  it('delegates guarded student reads to the service', async () => {
-    await controller.history(user, 'sp-1', { from: '2026-01-01', page: 1, limit: 20 });
+    await controller.history(user, 'sp-1', { from: '2026-09-01', page: 1, limit: 20 });
     expect(service.history).toHaveBeenCalledWith(user, 'sp-1', {
-      from: '2026-01-01',
+      from: '2026-09-01',
       page: 1,
       limit: 20,
     });
 
-    await controller.summary(user, { studentId: 'sp-1', month: '2026-01' });
-    expect(service.summary).toHaveBeenCalledWith(user, { studentId: 'sp-1', month: '2026-01' });
+    await controller.monthlyReport(user, { month: '2026-09' });
+    expect(service.monthlyReport).toHaveBeenCalledWith(user, 9, 2026);
   });
 });
