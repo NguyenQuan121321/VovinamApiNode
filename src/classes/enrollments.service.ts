@@ -352,23 +352,14 @@ export class EnrollmentsService {
       throw new BadRequestException('leftOn must be after joinedOn');
     }
 
-    const [entryAfterCutoff, legacyAfterCutoff] = await this.prisma.$transaction([
-      this.prisma.attendanceEntry.findFirst({
-        where: {
-          enrollmentId,
-          schedule: { sessionDate: { gte: leftOnDate } },
-        },
-        select: { scheduleId: true },
-      }),
-      this.prisma.legacyAttendanceRecord.findFirst({
-        where: {
-          studentId: existing.studentId,
-          session: { classId: existing.classId, sessionDate: { gte: leftOnDate } },
-        },
-        select: { id: true },
-      }),
-    ]);
-    if (entryAfterCutoff !== null || legacyAfterCutoff !== null) {
+    const entryAfterCutoff = await this.prisma.attendanceEntry.findFirst({
+      where: {
+        enrollmentId,
+        schedule: { sessionDate: { gte: leftOnDate } },
+      },
+      select: { scheduleId: true },
+    });
+    if (entryAfterCutoff !== null) {
       throw new ConflictException('Cannot set leftOn on or before a date with attendance entries');
     }
 
@@ -615,17 +606,10 @@ export class EnrollmentsService {
         throw new ConflictException('Enrollment state changed concurrently');
       }
 
-      const [entryAfter, legacyAfter, closedTargetSession] = await Promise.all([
+      const [entryAfter, closedTargetSession] = await Promise.all([
         tx.attendanceEntry.findFirst({
           where: { enrollmentId, schedule: { sessionDate: { gte: effectiveDateUtc } } },
           select: { scheduleId: true },
-        }),
-        tx.legacyAttendanceRecord.findFirst({
-          where: {
-            studentId: existing.studentId,
-            session: { classId: existing.classId, sessionDate: { gte: effectiveDateUtc } },
-          },
-          select: { id: true },
         }),
         tx.attendanceSession.findFirst({
           where: {
@@ -636,7 +620,7 @@ export class EnrollmentsService {
           select: { scheduleId: true },
         }),
       ]);
-      if (entryAfter !== null || legacyAfter !== null) {
+      if (entryAfter !== null) {
         throw new ConflictException(
           'Source enrollment has attendance entries on or after effectiveDate',
         );

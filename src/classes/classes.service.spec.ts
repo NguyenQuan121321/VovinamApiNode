@@ -53,9 +53,9 @@ function makePrismaMock() {
     venue: { findUnique: jest.fn() },
     classSchedule: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn(), count: jest.fn() },
     trainingSchedule: { count: jest.fn() },
-    legacyAttendanceSession: { count: jest.fn() },
     attendanceSession: { count: jest.fn() },
     leaveRequest: { count: jest.fn() },
+    studentEvaluation: { count: jest.fn() },
     invoice: { count: jest.fn() },
     examResult: { count: jest.fn() },
     tuitionRate: { count: jest.fn() },
@@ -232,9 +232,9 @@ describe('ClassesService', () => {
     prisma.enrollment.count.mockResolvedValue(1);
     prisma.trainingSchedule.count.mockResolvedValue(0);
     prisma.classSchedule.count.mockResolvedValue(0);
-    prisma.legacyAttendanceSession.count.mockResolvedValue(0);
     prisma.attendanceSession.count.mockResolvedValue(0);
     prisma.leaveRequest.count.mockResolvedValue(0);
+    prisma.studentEvaluation.count.mockResolvedValue(0);
     prisma.invoice.count.mockResolvedValue(0);
     prisma.examResult.count.mockResolvedValue(0);
     prisma.tuitionRate.count.mockResolvedValue(0);

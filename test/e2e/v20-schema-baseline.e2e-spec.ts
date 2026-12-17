@@ -539,22 +539,24 @@ describe('V20-01 schema baseline: exclusion constraints, keys and review columns
     });
   });
 
-  describe('shape left by the baseline migration', () => {
-    it('removed the MFA tables and kept the v3 attendance tables under legacy names', async () => {
+  describe('shape left by the baseline and V20-05 migrations', () => {
+    it('removed the MFA tables and the legacy v3 attendance tables', async () => {
       const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`
         SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public'
           AND table_name IN ('totp_credentials', 'recovery_codes',
                              'legacy_attendance_sessions', 'legacy_attendance_records')`;
       const names = tables.map((row) => row.table_name).sort();
-      expect(names).toEqual(['legacy_attendance_records', 'legacy_attendance_sessions']);
+      expect(names).toEqual([]);
     });
 
-    it('holds the four exclusion constraints', async () => {
+    it('holds the six exclusion constraints', async () => {
       const constraints = await prisma.$queryRaw<Array<{ conname: string }>>`
         SELECT conname FROM pg_constraint WHERE contype = 'x'`;
       expect(constraints.map((row) => row.conname).sort()).toEqual([
+        'attendance_unlock_requests_one_pending_excl',
         'enrollments_period_overlap_excl',
+        'leave_requests_one_valid_schedule_excl',
         'training_schedules_class_overlap_excl',
         'training_schedules_instructor_overlap_excl',
         'training_schedules_venue_overlap_excl',

@@ -5,66 +5,93 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/guards/roles.decorator';
+import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
-import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
-import { LeavesService } from './leaves.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RequirePermission } from '../auth/guards/permissions.decorator';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import {
+  ApproveLeaveRequestDto,
   CreateLeaveRequestDto,
   ListLeaveRequestsQueryDto,
-  ReviewLeaveRequestDto,
+  RejectLeaveRequestDto,
+  UpdateLeaveRequestDto,
 } from './dto/leaves.dto';
+import { LeavesService } from './leaves.service';
 
-/**
- * Absence requests (matrix row 11): võ sinh creates, HLV/Võ sư reviews, ADMIN
- * manages. Võ sư operates through the ADMIN role (AD-02).
- */
-@Controller('leave-requests')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@ApiTags('Leaves')
+@Controller('leaves')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class LeavesController {
   constructor(private readonly leaves: LeavesService) {}
 
-  @Post()
-  @Roles('ADMIN', 'STUDENT', 'PARENT')
-  create(@CurrentUser() caller: AuthenticatedUser, @Body() dto: CreateLeaveRequestDto) {
-    return this.leaves.create(caller, dto);
-  }
-
-  /** Role-scoped list: ADMIN all, INSTRUCTOR own classes, STUDENT/PARENT own (guard 7.3). */
   @Get()
-  @Roles('ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT')
+  @RequirePermission('leaves', 'V')
   list(@CurrentUser() caller: AuthenticatedUser, @Query() query: ListLeaveRequestsQueryDto) {
     return this.leaves.list(caller, query);
   }
 
-  @Post(':id/review')
-  @HttpCode(200)
-  @Roles('ADMIN', 'INSTRUCTOR')
-  review(
+  @Get(':id')
+  @RequirePermission('leaves', 'V')
+  getById(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.leaves.getById(caller, id);
+  }
+
+  @Post()
+  @RequirePermission('leaves', 'C')
+  create(@CurrentUser() caller: AuthenticatedUser, @Body() dto: CreateLeaveRequestDto) {
+    return this.leaves.create(caller, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermission('leaves', 'E')
+  update(
     @CurrentUser() caller: AuthenticatedUser,
     @Param('id', ParseUuidPipe) id: string,
-    @Body() dto: ReviewLeaveRequestDto,
+    @Body() dto: UpdateLeaveRequestDto,
   ) {
-    return this.leaves.review(caller, id, dto);
+    return this.leaves.update(caller, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermission('leaves', 'D')
+  delete(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.leaves.delete(caller, id);
+  }
+
+  @Post(':id/actions/approve')
+  @HttpCode(200)
+  @RequirePermission('leaves', 'A')
+  approve(
+    @CurrentUser() caller: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: ApproveLeaveRequestDto,
+  ) {
+    return this.leaves.approve(caller, id, dto);
+  }
+
+  @Post(':id/actions/reject')
+  @HttpCode(200)
+  @RequirePermission('leaves', 'A')
+  reject(
+    @CurrentUser() caller: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: RejectLeaveRequestDto,
+  ) {
+    return this.leaves.reject(caller, id, dto);
   }
 
   @Post(':id/cancel')
   @HttpCode(200)
-  @Roles('ADMIN', 'STUDENT', 'PARENT')
+  @RequirePermission('leaves', 'C')
   cancel(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
     return this.leaves.cancel(caller, id);
-  }
-
-  @Delete(':id')
-  @Roles('ADMIN')
-  delete(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
-    return this.leaves.delete(caller, id);
   }
 }

@@ -1,84 +1,75 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  IsArray,
+  IsBoolean,
   IsDateString,
-  IsEnum,
+  IsIn,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
   MaxLength,
-  ValidateNested,
 } from 'class-validator';
+import { ISO_DATE_PATTERN, YYYY_MM_PATTERN } from '../../classes/vietnam-time';
 import { PageDto } from '../../common/pagination.dto';
 
-export class CreateAttendanceSessionDto {
-  @ApiProperty({
-    description: 'Class the session belongs to; you must manage that class.',
+export const ENTRY_STATUSES = ['UNMARKED', 'PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const;
+export const FINAL_ENTRY_STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const;
+
+export class ListAttendanceQueryDto extends PageDto {
+  @ApiPropertyOptional({
+    description: 'Filter by class UUID.',
     example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
   })
+  @IsOptional()
   @IsUUID()
-  classId!: string;
-
-  @ApiProperty({
-    description: 'Calendar date of the session; one session per class per date (unique).',
-    example: '2026-09-22',
-  })
-  @IsDateString()
-  sessionDate!: string;
+  classId?: string;
 
   @ApiPropertyOptional({
-    description: 'Lesson topic for the session.',
-    example: 'Đòn thế số 5-6, phản đòn',
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(200)
-  topic?: string;
-}
-
-export class BulkAttendanceRecordDto {
-  @ApiProperty({
-    description: 'StudentProfile id; must be currently enrolled in the session class.',
+    description: 'Filter by student profile UUID.',
     example: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
   })
+  @IsOptional()
   @IsUUID()
-  studentId!: string;
-
-  @ApiProperty({
-    description: 'Attendance status for the student in this session.',
-    enum: ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'],
-    example: 'PRESENT',
-  })
-  @IsEnum(['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'])
-  status!: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED';
+  studentId?: string;
 
   @ApiPropertyOptional({
-    description: 'Optional note (e.g. late reason).',
-    example: 'Came 10 min late',
+    description: 'Filter by training schedule UUID.',
+    example: 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  scheduleId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by attendance entry status.',
+    enum: ENTRY_STATUSES,
+    example: 'PRESENT',
+  })
+  @IsOptional()
+  @IsIn(ENTRY_STATUSES)
+  status?: (typeof ENTRY_STATUSES)[number];
+
+  @ApiPropertyOptional({
+    description: 'Filter by calendar month YYYY-MM.',
+    example: '2026-09',
+  })
+  @IsOptional()
+  @Matches(YYYY_MM_PATTERN)
+  month?: string;
+
+  @ApiPropertyOptional({
+    description: 'Search by student name/code or class name.',
+    example: 'Thảo',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(200)
-  note?: string;
-}
-
-/** Bulk upsert payload (plan 8): one entry per student, all-or-nothing. */
-export class BulkAttendanceRecordsDto {
-  @ApiProperty({
-    description:
-      'One entry per student; each student may appear once, all entries must be enrolled in the class, and the whole batch applies atomically.',
-    type: BulkAttendanceRecordDto,
-    isArray: true,
-    maxItems: 200,
-  })
-  @Type(() => BulkAttendanceRecordDto)
-  @ArrayMinSize(1)
-  @ArrayMaxSize(200)
-  @ValidateNested({ each: true })
-  records!: BulkAttendanceRecordDto[];
+  @MaxLength(100)
+  search?: string;
 }
 
 /** Paginated like every other list (plan 9): a student's history can span years. */
@@ -112,12 +103,209 @@ export class AttendanceSummaryQueryDto {
     description: 'Month bucket YYYY-MM (plan 8: summary = present/absent counts).',
     example: '2026-09',
   })
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  @Matches(YYYY_MM_PATTERN)
   month!: string;
 }
 
 export class AttendanceReportQueryDto {
   @ApiProperty({ description: 'Month bucket YYYY-MM for the report window.', example: '2026-09' })
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  @Matches(YYYY_MM_PATTERN)
   month!: string;
+}
+
+export class AttendanceWorkflowDatesQueryDto {
+  @ApiPropertyOptional({
+    description: 'Optional month filter YYYY-MM.',
+    example: '2026-09',
+  })
+  @IsOptional()
+  @Matches(YYYY_MM_PATTERN)
+  month?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional class UUID filter.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional club UUID filter.',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  clubId?: string;
+}
+
+export class AttendanceWorkflowSessionsQueryDto {
+  @ApiProperty({
+    description: 'Calendar date YYYY-MM-DD of training schedules to load.',
+    example: '2026-09-22',
+  })
+  @Matches(ISO_DATE_PATTERN)
+  date!: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional class UUID filter.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional club UUID filter.',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  clubId?: string;
+}
+
+export class MarkAttendancePresentDto {
+  @ApiProperty({
+    description: 'List of StudentProfile UUIDs to mark present or late.',
+    type: [String],
+    example: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  studentIds!: string[];
+
+  @ApiPropertyOptional({
+    description: 'Attendance mark to apply (PRESENT or LATE, default PRESENT).',
+    enum: ['PRESENT', 'LATE'],
+    example: 'PRESENT',
+  })
+  @IsOptional()
+  @IsIn(['PRESENT', 'LATE'])
+  status?: 'PRESENT' | 'LATE';
+
+  @ApiPropertyOptional({
+    description: 'Optional note recorded with the mark.',
+    example: 'Arrived 10 minutes late',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional reason recorded in attendance_changes when updating an unlocked session.',
+    example: 'Corrected after session unlock',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class UndoAttendanceMarkDto {
+  @ApiProperty({
+    description: 'StudentProfile UUID whose PRESENT/LATE mark should be reverted to UNMARKED.',
+    example: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+  })
+  @IsUUID()
+  studentId!: string;
+
+  @ApiProperty({
+    description: 'Mandatory reason recorded in append-only attendance_changes.',
+    example: 'Marked wrong student by mistake',
+  })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class CloseAttendanceSessionDto {
+  @ApiPropertyOptional({
+    description: 'Explicit close confirmation (defaults to true).',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirm?: boolean;
+}
+
+export class CorrectAttendanceEntryDto {
+  @ApiProperty({
+    description: 'StudentProfile UUID whose CLOSED attendance entry is corrected.',
+    example: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+  })
+  @IsUUID()
+  studentId!: string;
+
+  @ApiProperty({
+    description: 'New status (never back to UNMARKED).',
+    enum: FINAL_ENTRY_STATUSES,
+    example: 'EXCUSED',
+  })
+  @IsIn(FINAL_ENTRY_STATUSES)
+  status!: (typeof FINAL_ENTRY_STATUSES)[number];
+
+  @ApiProperty({
+    description: 'Mandatory correction reason written to append-only attendance_changes.',
+    example: 'Student submitted approved medical leave note',
+  })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional updated note on the attendance entry.',
+    example: 'Approved after session close',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}
+
+export class CreateUnlockRequestDto {
+  @ApiProperty({
+    description: 'Reason for requesting to reopen a CLOSED attendance session.',
+    example: 'Need to mark late arrivals after power outage',
+  })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class ReviewUnlockRequestDto {
+  @ApiProperty({
+    description: 'Decision for the pending unlock request.',
+    enum: ['APPROVED', 'REJECTED'],
+    example: 'APPROVED',
+  })
+  @IsIn(['APPROVED', 'REJECTED'])
+  decision!: 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({
+    description: 'Optional specific unlock request UUID; defaults to the active pending request.',
+    example: 'e2c3d4e5-3333-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  unlockRequestId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Review reason (required when decision is REJECTED).',
+    example: 'Approved for same-day correction',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }

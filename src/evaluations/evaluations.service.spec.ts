@@ -1,199 +1,351 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { EvaluationsService } from './evaluations.service';
-import { AuditService } from '../auth/audit/audit.service';
-import { PrismaService } from '../prisma/prisma.service';
-import { StudentOwnershipService } from '../students/student-ownership.service';
+import type { AuditService } from '../auth/audit/audit.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
-
-const instructorCaller: AuthenticatedUser = {
-  id: 'instructor-1',
-  role: 'INSTRUCTOR',
-  sessionId: 's',
-  jti: 'j',
-};
-
-const adminCaller: AuthenticatedUser = {
-  id: 'admin-1',
-  role: 'ADMIN',
-  sessionId: 's',
-  jti: 'j',
-};
+import type { ScopeService } from '../auth/scope/scope.service';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { StudentOwnershipService } from '../students/student-ownership.service';
+import {
+  EvaluationsService,
+  isEnrollmentCoveringMonth,
+  normalizeEvaluationPeriod,
+} from './evaluations.service';
 
 function makePrismaMock() {
-  return {
-    class: {
-      findFirst: jest.fn(),
-    },
+  const prisma = {
+    class: { findUnique: jest.fn() },
+    studentProfile: { findFirst: jest.fn() },
+    enrollment: { findMany: jest.fn() },
     studentEvaluation: {
-      create: jest.fn(),
+      count: jest.fn(),
+      findMany: jest.fn(),
       findUnique: jest.fn(),
-      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
-      count: jest.fn().mockResolvedValue(0),
     },
-    $transaction: jest.fn(async (arg: unknown) =>
-      Array.isArray(arg)
-        ? Promise.all(arg as Promise<unknown>[])
-        : (arg as (tx: unknown) => unknown)({}),
-    ),
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
+  return prisma;
 }
 
 describe('EvaluationsService', () => {
   let prisma: ReturnType<typeof makePrismaMock>;
-  let service: EvaluationsService;
-  let auditRecord: jest.Mock;
+  let audit: { record: jest.Mock };
   let ownership: { assertCanAccess: jest.Mock };
+  let scope: { resolve: jest.Mock; assertCanAccessClass: jest.Mock };
+  let service: EvaluationsService;
+
+  const admin = { id: 'admin-1', role: 'ADMIN', sessionId: 's', jti: 'j' } as AuthenticatedUser;
+  const instructor = {
+    id: 'inst-1',
+    role: 'INSTRUCTOR',
+    sessionId: 's',
+    jti: 'j',
+  } as AuthenticatedUser;
+  const student = { id: 'stu-1', role: 'STUDENT', sessionId: 's', jti: 'j' } as AuthenticatedUser;
+
+  const sampleEval = {
+    id: 'ev-1',
+    studentId: 'sp-1',
+    authorUserId: 'inst-1',
+    classId: 'class-1',
+    period: new Date('2026-09-01T00:00:00Z'),
+    periodMonth: 9,
+    periodYear: 2026,
+    rating: new Prisma.Decimal('8.50'),
+    comment: 'Strong kicks',
+    status: 'ACTIVE',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    student: { id: 'sp-1', studentCode: 'VS-1', fullName: 'Nguyen Van A' },
+    author: { id: 'inst-1', email: 'inst@example.com', person: { fullName: 'Coach A' } },
+    class: {
+      id: 'class-1',
+      name: 'Class A',
+      instructorId: 'inst-1',
+      clubId: 'club-1',
+      club: { wardId: 'ward-1', ward: { provinceId: 'prov-1' } },
+    },
+  };
 
   beforeEach(() => {
     prisma = makePrismaMock();
-    const audit = { record: jest.fn() };
+    audit = { record: jest.fn() };
     ownership = { assertCanAccess: jest.fn().mockResolvedValue(undefined) };
+    scope = {
+      resolve: jest.fn().mockResolvedValue({
+        level: 'ASSIGNED',
+        provinceId: 'prov-1',
+        clubIds: ['club-1'],
+        classIds: ['class-1'],
+      }),
+      assertCanAccessClass: jest.fn().mockResolvedValue(undefined),
+    };
     service = new EvaluationsService(
       prisma as unknown as PrismaService,
       audit as unknown as AuditService,
       ownership as unknown as StudentOwnershipService,
+      scope as unknown as ScopeService,
     );
-    auditRecord = audit.record;
+    prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1' });
   });
 
-  const evaluation = {
-    id: 'ev1',
-    studentId: 'sp1',
-    student: { fullName: 'Van A' },
-    authorUserId: 'instructor-1',
-    author: { email: 'coach@example.com' },
-    classId: null,
-    periodMonth: 9,
-    periodYear: 2026,
-    rating: 8,
-    comment: 'Good progress',
-    createdAt: new Date(),
-  };
+  it('normalizes YYYY-MM and YYYY-MM-DD periods to YYYY-MM-01 and checks month enrollment edges', () => {
+    expect(normalizeEvaluationPeriod('2026-09').periodYmd).toBe('2026-09-01');
+    expect(normalizeEvaluationPeriod('2026-09-18').periodYmd).toBe('2026-09-01');
+    expect(() => normalizeEvaluationPeriod('1999-09-01')).toThrow(BadRequestException);
 
-  it('records an evaluation with rating and period', async () => {
-    prisma.studentEvaluation.create.mockResolvedValue(evaluation);
-    const result = await service.create(instructorCaller, {
-      studentId: 'sp1',
-      periodMonth: 9,
-      periodYear: 2026,
-      rating: 8,
-      comment: 'Good progress',
+    // Half-open [joinedOn, leftOn): left on 2026-09-01 gives 0 days in Sept; left on 2026-09-02 gives 1 day
+    expect(
+      isEnrollmentCoveringMonth(
+        {
+          enrolledAt: new Date('2026-08-01T00:00:00Z'),
+          leftAt: new Date('2026-09-01T00:00:00Z'),
+          cancelledAt: null,
+        },
+        '2026-09-01',
+        '2026-10-01',
+      ),
+    ).toBe(false);
+    expect(
+      isEnrollmentCoveringMonth(
+        {
+          enrolledAt: new Date('2026-09-01T00:00:00Z'),
+          leftAt: new Date('2026-09-02T00:00:00Z'),
+          cancelledAt: null,
+        },
+        '2026-09-01',
+        '2026-10-01',
+      ),
+    ).toBe(true);
+    expect(
+      isEnrollmentCoveringMonth(
+        {
+          enrolledAt: new Date('2026-09-30T00:00:00Z'),
+          leftAt: null,
+          cancelledAt: null,
+        },
+        '2026-09-01',
+        '2026-10-01',
+      ),
+    ).toBe(true);
+  });
+
+  it('enforces class ownership, enrollment overlap, and decimal rating on create', async () => {
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-2', instructorId: 'other-inst' });
+    await expect(
+      service.create(instructor, {
+        studentId: 'sp-1',
+        classId: 'class-2',
+        period: '2026-09-15',
+        rating: 8.5,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    // No enrollment in evaluation month -> 409
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.enrollment.findMany.mockResolvedValueOnce([]);
+    await expect(
+      service.create(instructor, {
+        studentId: 'sp-1',
+        classId: 'class-1',
+        period: '2026-09-15',
+        rating: 8.5,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // Happy path normalizes period to 2026-09-01
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.enrollment.findMany.mockResolvedValueOnce([
+      { enrolledAt: new Date('2026-09-15T00:00:00Z'), leftAt: null, cancelledAt: null },
+    ]);
+    prisma.studentEvaluation.create.mockResolvedValueOnce(sampleEval);
+
+    const created = await service.create(instructor, {
+      studentId: 'sp-1',
+      classId: 'class-1',
+      period: '2026-09-15',
+      rating: 8.5,
+      comment: 'Strong kicks',
     });
-    expect(result).toMatchObject({ rating: 8, studentName: 'Van A' });
-    expect(auditRecord).toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'evaluation_recorded' }),
+    expect(created).toMatchObject({
+      id: 'ev-1',
+      period: '2026-09-01',
+      rating: 8.5,
+      classId: 'class-1',
+    });
+    expect(prisma.studentEvaluation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          period: new Date('2026-09-01T00:00:00Z'),
+          periodMonth: 9,
+          periodYear: 2026,
+        }),
+      }),
     );
-  });
 
-  it('rejects a half-specified period (400)', async () => {
-    await expect(
-      service.create(instructorCaller, { studentId: 'sp1', periodMonth: 9, rating: 5 }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(
-      service.create(instructorCaller, { studentId: 'sp1', periodYear: 2026, rating: 5 }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('a duplicate per (student, author, period) maps to 409', async () => {
-    prisma.studentEvaluation.create.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('duplicate', {
+    // Duplicate (student, class, period) -> 409
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.enrollment.findMany.mockResolvedValueOnce([
+      { enrolledAt: new Date('2026-09-15T00:00:00Z'), leftAt: null, cancelledAt: null },
+    ]);
+    prisma.studentEvaluation.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique', {
         code: 'P2002',
         clientVersion: '6.12.0',
       }),
     );
     await expect(
-      service.create(instructorCaller, {
-        studentId: 'sp1',
-        periodMonth: 9,
-        periodYear: 2026,
+      service.create(instructor, {
+        studentId: 'sp-1',
+        classId: 'class-1',
+        period: '2026-09',
         rating: 8,
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('a non-author instructor cannot edit or delete a foreign evaluation (404)', async () => {
-    prisma.studentEvaluation.findUnique.mockResolvedValue({
-      ...evaluation,
-      authorUserId: 'other-instructor',
+  it('lists, retrieves by id, updates with enrollment re-check, and deletes within scope', async () => {
+    prisma.studentEvaluation.count.mockResolvedValue(1);
+    prisma.studentEvaluation.findMany.mockResolvedValue([sampleEval]);
+
+    const list = await service.list(instructor, { page: 1, limit: 20, period: '2026-09' });
+    expect(list.total).toBe(1);
+
+    prisma.studentEvaluation.findUnique.mockResolvedValue(sampleEval);
+    const detail = await service.getById(instructor, 'ev-1');
+    expect(detail.id).toBe('ev-1');
+
+    // Foreign instructor gets 404 on GET /:id
+    prisma.studentEvaluation.findUnique.mockResolvedValueOnce({
+      ...sampleEval,
+      class: { ...sampleEval.class, instructorId: 'other-inst' },
     });
-    await expect(service.update(instructorCaller, 'ev1', { rating: 3 })).rejects.toBeInstanceOf(
-      NotFoundException,
+    await expect(service.getById(instructor, 'ev-1')).rejects.toBeInstanceOf(NotFoundException);
+
+    // Empty PATCH -> 400
+    await expect(service.update(instructor, 'ev-1', {})).rejects.toBeInstanceOf(
+      BadRequestException,
     );
-    await expect(service.delete(instructorCaller, 'ev1')).rejects.toBeInstanceOf(NotFoundException);
-  });
 
-  it('the author edits their own evaluation', async () => {
-    prisma.studentEvaluation.findUnique.mockResolvedValue(evaluation);
-    prisma.studentEvaluation.update.mockResolvedValue({ ...evaluation, rating: 9 });
-    const result = await service.update(instructorCaller, 'ev1', { rating: 9 });
-    expect(result).toMatchObject({ rating: 9 });
-  });
+    // PATCH re-verifies enrollment for target period/class
+    prisma.studentEvaluation.findUnique.mockResolvedValue(sampleEval);
+    prisma.class.findUnique.mockResolvedValue({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.enrollment.findMany.mockResolvedValueOnce([]);
+    await expect(
+      service.update(instructor, 'ev-1', { period: '2026-10-01', rating: 9 }),
+    ).rejects.toBeInstanceOf(ConflictException);
 
-  it('unknown ids 404', async () => {
-    prisma.studentEvaluation.findUnique.mockResolvedValue(null);
-    await expect(service.delete(instructorCaller, 'nope')).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
-  });
-
-  describe('class-scoped authorization (finding N3)', () => {
-    it('rejects evaluation when instructor does not teach the class (404)', async () => {
-      prisma.class.findFirst.mockResolvedValue({ id: 'cls-1', instructorId: 'other-instructor' });
-      await expect(
-        service.create(instructorCaller, {
-          studentId: 'sp1',
-          classId: 'cls-1',
-          rating: 8,
-        }),
-      ).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.studentEvaluation.create).not.toHaveBeenCalled();
+    prisma.enrollment.findMany.mockResolvedValueOnce([
+      { enrolledAt: new Date('2026-09-01T00:00:00Z'), leftAt: null, cancelledAt: null },
+    ]);
+    prisma.studentEvaluation.update.mockResolvedValueOnce({
+      ...sampleEval,
+      rating: new Prisma.Decimal('9.25'),
     });
+    const updated = await service.update(instructor, 'ev-1', { rating: 9.25 });
+    expect(updated.rating).toBe(9.25);
 
-    it('allows evaluation when instructor teaches the class', async () => {
-      prisma.class.findFirst.mockResolvedValue({ id: 'cls-1', instructorId: 'instructor-1' });
-      prisma.studentEvaluation.create.mockResolvedValue({ ...evaluation, classId: 'cls-1' });
-      const result = await service.create(instructorCaller, {
-        studentId: 'sp1',
-        classId: 'cls-1',
+    // Deleted/missing student answers 404
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.studentProfile.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      service.create(instructor, {
+        studentId: 'sp-missing',
+        classId: 'class-1',
+        period: '2026-09',
         rating: 8,
-      });
-      expect(result).toMatchObject({ classId: 'cls-1', rating: 8 });
-      expect(prisma.studentEvaluation.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ classId: 'cls-1', authorUserId: 'instructor-1' }),
-        }),
-      );
-    });
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
 
-    it('allows evaluation for any valid class when caller is admin', async () => {
-      prisma.class.findFirst.mockResolvedValue({ id: 'cls-1', instructorId: 'other-instructor' });
-      prisma.studentEvaluation.create.mockResolvedValue({
-        ...evaluation,
-        authorUserId: 'admin-1',
-        classId: 'cls-1',
-        rating: 9,
-      });
-      const result = await service.create(adminCaller, {
-        studentId: 'sp1',
-        classId: 'cls-1',
-        rating: 9,
-      });
-      expect(result).toMatchObject({ classId: 'cls-1', rating: 9, authorUserId: 'admin-1' });
-    });
+    // Instructor can evaluate a student who was enrolled in their class for a past month and later left
+    prisma.class.findUnique.mockResolvedValueOnce({ id: 'class-1', instructorId: 'inst-1' });
+    prisma.enrollment.findMany.mockResolvedValueOnce([
+      {
+        enrolledAt: new Date('2026-09-01T00:00:00Z'),
+        leftAt: new Date('2026-10-05T00:00:00Z'),
+        cancelledAt: null,
+      },
+    ]);
+    prisma.studentEvaluation.create.mockResolvedValueOnce(sampleEval);
+    await expect(
+      service.create(instructor, {
+        studentId: 'sp-1',
+        classId: 'class-1',
+        period: '2026-09',
+        rating: 8.5,
+      }),
+    ).resolves.toMatchObject({ id: 'ev-1', period: '2026-09-01' });
+    expect(ownership.assertCanAccess).not.toHaveBeenCalled();
 
-    it('rejects evaluation when class does not exist (404)', async () => {
-      prisma.class.findFirst.mockResolvedValue(null);
-      await expect(
-        service.create(instructorCaller, {
-          studentId: 'sp1',
-          classId: 'cls-missing',
-          rating: 7,
-        }),
-      ).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.studentEvaluation.create).not.toHaveBeenCalled();
+    // Admin delete succeeds; SELF forbidden
+    scope.resolve.mockResolvedValue({ level: 'PROVINCE', provinceId: 'prov-1' });
+    prisma.studentEvaluation.delete.mockResolvedValueOnce({ id: 'ev-1' });
+    await expect(service.delete(admin, 'ev-1')).resolves.toEqual({ id: 'ev-1', deleted: true });
+
+    scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'prov-1',
+      personId: null,
+      studentIds: ['sp-1'],
     });
+    await expect(
+      service.create(student, {
+        studentId: 'sp-1',
+        classId: 'class-1',
+        period: '2026-09',
+        rating: 8,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // List filters across WARD/CLUB/PROVINCE/SELF
+    for (const resolved of [
+      { level: 'PROVINCE', provinceId: 'prov-1' },
+      { level: 'WARD', provinceId: 'prov-1', wardIds: [] },
+      { level: 'WARD', provinceId: 'prov-1', wardIds: ['ward-1'] },
+      { level: 'CLUB', provinceId: 'prov-1', clubId: null },
+      { level: 'CLUB', provinceId: 'prov-1', clubId: 'club-1' },
+      { level: 'SELF', provinceId: 'prov-1', personId: null, studentIds: [] },
+      { level: 'SELF', provinceId: 'prov-1', personId: null, studentIds: ['sp-1'] },
+    ]) {
+      scope.resolve.mockResolvedValueOnce(resolved);
+      prisma.studentEvaluation.count.mockResolvedValueOnce(0);
+      prisma.studentEvaluation.findMany.mockResolvedValueOnce([]);
+      await service.list(admin, {
+        page: 1,
+        limit: 20,
+        classId: 'class-1',
+        period: '2026-09',
+        search: 'kick',
+      });
+    }
+
+    // getById for SELF (own vs foreign) and missing
+    prisma.studentEvaluation.findUnique.mockResolvedValue(sampleEval);
+    scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'prov-1',
+      personId: null,
+      studentIds: ['sp-other'],
+    });
+    await expect(service.getById(student, 'ev-1')).rejects.toBeInstanceOf(NotFoundException);
+
+    scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'prov-1',
+      personId: null,
+      studentIds: ['sp-1'],
+    });
+    await expect(service.getById(student, 'ev-1')).resolves.toMatchObject({ id: 'ev-1' });
+
+    prisma.studentEvaluation.findUnique.mockResolvedValueOnce(null);
+    await expect(service.getById(admin, 'missing')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

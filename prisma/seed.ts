@@ -407,10 +407,23 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
     ],
   });
 
+  const demoVenue = await prisma.venue.upsert({
+    where: {
+      provinceId_locationKey: { provinceId: defaultProvinceId, locationKey: 'demo-san-nvh' },
+    },
+    create: {
+      provinceId: defaultProvinceId,
+      name: 'San nha van hoa',
+      locationKey: 'demo-san-nvh',
+    },
+    update: {},
+  });
+
   const basicClass = await prisma.class.create({
     data: {
       name: 'Lop Co ban (Co ban - nang cao 1)',
       instructorId: instructor.id,
+      defaultVenueId: demoVenue.id,
       location: 'San nha van hoa',
       capacity: 30,
       status: 'ACTIVE',
@@ -463,58 +476,107 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       },
     },
   });
-  await prisma.enrollment.createMany({
-    data: [
-      { studentId: adultProfile.id, classId: basicClass.id },
-      { studentId: minorB.id, classId: basicClass.id },
-      { studentId: minorC.id, classId: advancedClass.id },
-    ],
+  const enrolledStart = daysFromNow(-30);
+  const adultBasicEnrollment = await prisma.enrollment.create({
+    data: { studentId: adultProfile.id, classId: basicClass.id, enrolledAt: enrolledStart },
+  });
+  const minorBBasicEnrollment = await prisma.enrollment.create({
+    data: { studentId: minorB.id, classId: basicClass.id, enrolledAt: enrolledStart },
+  });
+  await prisma.enrollment.create({
+    data: { studentId: minorC.id, classId: advancedClass.id, enrolledAt: enrolledStart },
   });
 
   const now = new Date();
   const thisMonth = now.getUTCMonth() + 1;
   const thisYear = now.getUTCFullYear();
-  const session1 = await prisma.legacyAttendanceSession.create({
+  const sessionDate1 = daysFromNow(-7);
+  const sessionDate2 = daysFromNow(-3);
+  const sessionDateFuture = daysFromNow(5);
+  const schedule1 = await prisma.trainingSchedule.create({
     data: {
       classId: basicClass.id,
-      sessionDate: daysFromNow(-7),
       instructorId: instructor.id,
-      topic: 'Don son, tan the don thang',
+      venueId: demoVenue.id,
+      sessionDate: sessionDate1,
+      startsAt: new Date(sessionDate1.getTime() + 11 * 3_600_000),
+      endsAt: new Date(sessionDate1.getTime() + 12.5 * 3_600_000),
+      status: 'COMPLETED',
     },
   });
-  const session2 = await prisma.legacyAttendanceSession.create({
+  const schedule2 = await prisma.trainingSchedule.create({
     data: {
       classId: basicClass.id,
-      sessionDate: daysFromNow(-3),
       instructorId: instructor.id,
-      topic: 'Dam thang, quet chan',
+      venueId: demoVenue.id,
+      sessionDate: sessionDate2,
+      startsAt: new Date(sessionDate2.getTime() + 11 * 3_600_000),
+      endsAt: new Date(sessionDate2.getTime() + 12.5 * 3_600_000),
+      status: 'COMPLETED',
     },
   });
-  await prisma.legacyAttendanceRecord.createMany({
+  const futureSchedule = await prisma.trainingSchedule.create({
+    data: {
+      classId: basicClass.id,
+      instructorId: instructor.id,
+      venueId: demoVenue.id,
+      sessionDate: sessionDateFuture,
+      startsAt: new Date(sessionDateFuture.getTime() + 11 * 3_600_000),
+      endsAt: new Date(sessionDateFuture.getTime() + 12.5 * 3_600_000),
+      status: 'SCHEDULED',
+    },
+  });
+  await prisma.attendanceSession.createMany({
     data: [
       {
-        attendanceSessionId: session1.id,
-        studentId: adultProfile.id,
-        status: 'PRESENT',
-        recordedBy: instructor.id,
+        scheduleId: schedule1.id,
+        classId: basicClass.id,
+        status: 'CLOSED',
+        closedAt: now,
+        closedBy: instructor.id,
       },
       {
-        attendanceSessionId: session1.id,
+        scheduleId: schedule2.id,
+        classId: basicClass.id,
+        status: 'CLOSED',
+        closedAt: now,
+        closedBy: instructor.id,
+      },
+    ],
+  });
+  await prisma.attendanceEntry.createMany({
+    data: [
+      {
+        scheduleId: schedule1.id,
+        studentId: adultProfile.id,
+        enrollmentId: adultBasicEnrollment.id,
+        status: 'PRESENT',
+        confirmedAt: now,
+        confirmedBy: instructor.id,
+      },
+      {
+        scheduleId: schedule1.id,
         studentId: minorB.id,
+        enrollmentId: minorBBasicEnrollment.id,
         status: 'PRESENT',
-        recordedBy: instructor.id,
+        confirmedAt: now,
+        confirmedBy: instructor.id,
       },
       {
-        attendanceSessionId: session2.id,
+        scheduleId: schedule2.id,
         studentId: adultProfile.id,
+        enrollmentId: adultBasicEnrollment.id,
         status: 'LATE',
-        recordedBy: instructor.id,
+        confirmedAt: now,
+        confirmedBy: instructor.id,
       },
       {
-        attendanceSessionId: session2.id,
+        scheduleId: schedule2.id,
         studentId: minorB.id,
+        enrollmentId: minorBBasicEnrollment.id,
         status: 'ABSENT',
-        recordedBy: instructor.id,
+        confirmedAt: now,
+        confirmedBy: instructor.id,
       },
     ],
   });
@@ -623,6 +685,7 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       studentId: adultProfile.id,
       authorUserId: instructor.id,
       classId: basicClass.id,
+      period: new Date(Date.UTC(thisYear, thisMonth - 1, 1)),
       periodMonth: thisMonth,
       periodYear: thisYear,
       rating: 8,
@@ -633,8 +696,9 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
     data: {
       studentId: minorB.id,
       classId: basicClass.id,
+      scheduleId: futureSchedule.id,
       requestedByUserId: parent.id,
-      sessionDate: daysFromNow(5),
+      sessionDate: sessionDateFuture,
       reason: 'Ho dem di kham bac si',
       status: 'PENDING',
     },

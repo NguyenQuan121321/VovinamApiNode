@@ -116,8 +116,12 @@ DATABASE_URL="$URL" "${PRISMA[@]}" migrate deploy
 echo "Populated-database upgrade:"
 expect "TOTP tables dropped" \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('totp_credentials', 'recovery_codes')" "0"
-expect "v3 attendance rows kept under the legacy names" \
-  "SELECT count(*) FROM legacy_attendance_records" "1"
+expect "legacy attendance tables dropped after V20-05 migration" \
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('legacy_attendance_sessions', 'legacy_attendance_records')" "0"
+expect "v3 attendance session migrated to CLOSED v20 session" \
+  "SELECT count(*) FROM attendance_sessions WHERE status = 'CLOSED'" "1"
+expect "v3 attendance record migrated to v20 entry" \
+  "SELECT count(*) FROM attendance_entries WHERE status = 'PRESENT'" "1"
 expect "exclusion constraints present" \
   "SELECT count(*) FROM pg_constraint WHERE contype = 'x' AND conrelid::regclass::text IN ('enrollments', 'training_schedules')" "4"
 expect "v3 enrollments accepted by the exclusion constraint" \

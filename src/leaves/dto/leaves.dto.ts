@@ -1,13 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
 import {
-  IsDateString,
   IsEnum,
-  IsIn,
+  IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
+  Min,
 } from 'class-validator';
+import { YYYY_MM_PATTERN } from '../../classes/vietnam-time';
 import { PageDto } from '../../common/pagination.dto';
 
 export class CreateLeaveRequestDto {
@@ -20,43 +24,98 @@ export class CreateLeaveRequestDto {
   studentId!: string;
 
   @ApiProperty({
-    description: 'Class whose session will be missed; the student must be actively enrolled.',
+    description: 'Class whose scheduled session will be missed.',
     example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
   })
   @IsUUID()
   classId!: string;
 
   @ApiProperty({
-    description:
-      'Date of the class session the student will miss (ISO date); must be today or later, and one request per (student, class, date).',
-    example: '2026-09-29',
+    description: 'TrainingSchedule UUID for the exact session this leave request applies to.',
+    example: 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d',
   })
-  @IsDateString()
-  sessionDate!: string;
+  @IsUUID()
+  scheduleId!: string;
 
   @ApiProperty({ description: 'Reason for the absence.', example: 'School event in the evening' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
+  @IsNotEmpty()
   @MaxLength(500)
   reason!: string;
 }
 
-export class ReviewLeaveRequestDto {
-  @ApiProperty({
-    description: 'Review outcome; only PENDING requests can be reviewed.',
-    enum: ['APPROVED', 'REJECTED'],
-    example: 'APPROVED',
-  })
-  @IsIn(['APPROVED', 'REJECTED'])
-  status!: 'APPROVED' | 'REJECTED';
-
+export class UpdateLeaveRequestDto {
   @ApiPropertyOptional({
-    description: 'Reviewer note recorded with the decision.',
-    example: 'Approved — have fun at the event',
+    description: 'Updated TrainingSchedule UUID (must belong to the same class).',
+    example: 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d',
   })
   @IsOptional()
+  @IsUUID()
+  scheduleId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Updated reason for the absence.',
+    example: 'Updated reason: family trip',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class ApproveLeaveRequestDto {
+  @ApiProperty({
+    description: 'Expected record version for optimistic locking (409 on mismatch).',
+    example: 1,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({
+    description: 'Optional approval note.',
+    example: 'Approved — study well',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional approval reason alias.',
+    example: 'Approved',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class RejectLeaveRequestDto {
+  @ApiProperty({
+    description: 'Expected record version for optimistic locking (409 on mismatch).',
+    example: 1,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiProperty({
+    description: 'Mandatory reason when rejecting a leave request.',
+    example: 'Insufficient supporting details',
+  })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
 }
 
 export class ListLeaveRequestsQueryDto extends PageDto {
@@ -84,4 +143,29 @@ export class ListLeaveRequestsQueryDto extends PageDto {
   @IsOptional()
   @IsUUID()
   studentId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by training schedule UUID.',
+    example: 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  scheduleId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by calendar month YYYY-MM.',
+    example: '2026-09',
+  })
+  @IsOptional()
+  @Matches(YYYY_MM_PATTERN)
+  month?: string;
+
+  @ApiPropertyOptional({
+    description: 'Search by student name/code, class name, or reason.',
+    example: 'Thảo',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
 }
