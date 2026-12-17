@@ -1,25 +1,31 @@
 import type { StudentProfile } from '@prisma/client';
 
-export type CallerRole = 'ADMIN' | 'INSTRUCTOR' | 'STUDENT' | 'PARENT';
+export type CallerRole = string;
+
+export type SerializableStudent = StudentProfile & {
+  person?: { email: string | null } | null;
+};
 
 /**
- * Field-level serializer (plan 7.4): medical notes visible to all four roles for
- * safety; address, emergency contact and phone are hidden from instructors.
- * Students and parents only ever receive their own/linked profiles via the
- * ownership guard, so "full" here is scoped by the guard, not by this function.
+ * Field-level serializer (plan 7.4): medical notes visible to all roles for
+ * safety; address, email, phone, parent contacts, and emergency contacts are
+ * hidden from instructors.
  */
 export function serializeStudent(
-  profile: StudentProfile,
+  profile: SerializableStudent,
   callerRole: CallerRole,
 ): Record<string, unknown> {
   const base = {
     id: profile.id,
+    studentCode: profile.studentCode ?? null,
     fullName: profile.fullName,
     dob: profile.dob,
     gender: profile.gender,
     currentBeltRankId: profile.currentBeltRankId,
     status: profile.status,
     joinedAt: profile.joinedAt,
+    clubId: profile.clubId ?? null,
+    provinceId: profile.provinceId ?? null,
   };
   if (callerRole === 'INSTRUCTOR') {
     // Instructors see identity, belt and medical notes (plan 7.4) but no contacts.
@@ -27,8 +33,12 @@ export function serializeStudent(
   }
   return {
     ...base,
+    personId: profile.personId ?? null,
+    email: profile.person?.email ?? null,
     phone: profile.phone,
     address: profile.address,
+    parentName: profile.parentName ?? null,
+    parentPhone: profile.parentPhone ?? null,
     emergencyContactName: profile.emergencyContactName,
     emergencyContactPhone: profile.emergencyContactPhone,
     medicalNotes: profile.medicalNotes,

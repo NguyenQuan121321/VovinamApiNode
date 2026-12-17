@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
   IsEmail,
@@ -9,13 +9,31 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   MaxLength,
-  MinLength,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
+import { ISO_DATE_PATTERN } from '../../classes/vietnam-time';
+
+function emptyToUndefined(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  }
+  return value;
+}
+
+function emptyToNull(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  }
+  return value;
+}
 
 export class CreateStudentDto {
   @ApiProperty({ description: 'Full name of the student.', example: 'Võ Văn Thảo' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @Length(2, 100)
   fullName!: string;
@@ -32,28 +50,63 @@ export class CreateStudentDto {
   @IsEnum(['MALE', 'FEMALE', 'OTHER'])
   gender!: 'MALE' | 'FEMALE' | 'OTHER';
 
+  @ApiPropertyOptional({
+    description:
+      'Optional contact email (may be omitted when no login account is provisioned yet).',
+    example: 'thao.vovan@example.com',
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(255)
+  email?: string;
+
   @ApiPropertyOptional({ description: 'Contact phone number.', example: '+84901234567' })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
   phone?: string;
 
   @ApiPropertyOptional({ description: 'Home address.', example: '12 Nguyễn Trãi, Q.1, TP.HCM' })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @MaxLength(255)
   address?: string;
 
   @ApiPropertyOptional({
-    description: 'Emergency contact person (typically a parent).',
+    description: 'Parent/guardian full name (required when student age is under 18).',
     example: 'Võ Văn Bảo',
   })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsString()
+  @Length(2, 100)
+  parentName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Parent/guardian phone number (required when student age is under 18).',
+    example: '0909876543',
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  parentPhone?: string;
+
+  @ApiPropertyOptional({
+    description: 'Emergency contact person.',
+    example: 'Võ Văn Bảo',
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @Length(2, 100)
   emergencyContactName?: string;
 
   @ApiPropertyOptional({ description: 'Emergency contact phone.', example: '+84909876543' })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
@@ -64,6 +117,7 @@ export class CreateStudentDto {
       'Medical notes the instructors must know (injuries, asthma, ...). Shown to instructors for safety.',
     example: 'Mild asthma; inhaler in gym bag',
   })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @MaxLength(1000)
@@ -79,17 +133,66 @@ export class CreateStudentDto {
   currentBeltRankId?: number;
 
   @ApiPropertyOptional({
+    description: 'v20 alias for currentBeltRankId.',
+    example: 1,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  rankId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Optional initial class id to enroll the student atomically at creation.',
+    example: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  })
+  @IsOptional()
+  @IsUUID()
+  classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional initial enrollment start date (YYYY-MM-DD, Vietnam timezone).',
+    example: '2026-12-17',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN)
+  joinedOn?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional owning club id (derived automatically when classId is provided).',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  clubId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Lifecycle status on creation (defaults to ACTIVE).',
+    enum: ['PENDING', 'ACTIVE', 'PAUSED', 'LEFT'],
+    example: 'ACTIVE',
+  })
+  @IsOptional()
+  @IsEnum(['PENDING', 'ACTIVE', 'PAUSED', 'LEFT'])
+  status?: 'PENDING' | 'ACTIVE' | 'PAUSED' | 'LEFT';
+
+  @ApiPropertyOptional({
     description:
       'Links the profile to an existing verified STUDENT account (e.g. an adult self-registration awaiting approval). The account must have no profile yet.',
     example: 'thao.vovan@example.com',
   })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsEmail()
   linkedUserEmail?: string;
 }
 
+/**
+ * UpdateStudentDto intentionally omits `studentCode`, `personId`, and
+ * `currentBeltRankId` / `rankId`: studentCode and personId are immutable, and
+ * belt rank changes happen strictly through exam PASS / belt history.
+ */
 export class UpdateStudentDto {
   @ApiPropertyOptional({ description: 'Full name of the student.', example: 'Võ Văn Thảo' })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
   @IsOptional()
   @IsString()
   @Length(2, 100)
@@ -109,44 +212,109 @@ export class UpdateStudentDto {
   @IsEnum(['MALE', 'FEMALE', 'OTHER'])
   gender?: 'MALE' | 'FEMALE' | 'OTHER';
 
-  @ApiPropertyOptional({ description: 'Contact phone number.', example: '+84901234567' })
+  @ApiPropertyOptional({
+    description: 'Contact email (empty string clears it when no login account is linked).',
+    example: 'thao.vovan@example.com',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(255)
+  email?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Contact phone number.',
+    example: '+84901234567',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  phone?: string;
+  phone?: string | null;
 
-  @ApiPropertyOptional({ description: 'Home address.', example: '12 Nguyễn Trãi, Q.1, TP.HCM' })
+  @ApiPropertyOptional({
+    description: 'Home address.',
+    example: '12 Nguyễn Trãi, Q.1, TP.HCM',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  address?: string;
+  address?: string | null;
 
-  @ApiPropertyOptional({ description: 'Emergency contact person.', example: 'Võ Văn Bảo' })
+  @ApiPropertyOptional({
+    description: 'Parent/guardian full name (required while student age is under 18).',
+    example: 'Võ Văn Bảo',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @Length(2, 100)
-  emergencyContactName?: string;
+  parentName?: string | null;
 
-  @ApiPropertyOptional({ description: 'Emergency contact phone.', example: '+84909876543' })
+  @ApiPropertyOptional({
+    description: 'Parent/guardian phone number (required while student age is under 18).',
+    example: '0909876543',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  emergencyContactPhone?: string;
+  parentPhone?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Emergency contact person.',
+    example: 'Võ Văn Bảo',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
+  @IsOptional()
+  @IsString()
+  @Length(2, 100)
+  emergencyContactName?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Emergency contact phone.',
+    example: '+84909876543',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  emergencyContactPhone?: string | null;
 
   @ApiPropertyOptional({
     description: 'Medical notes the instructors must know (injuries, asthma, ...).',
     example: 'Mild asthma; inhaler in gym bag',
+    type: String,
+    nullable: true,
   })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  medicalNotes?: string;
+  medicalNotes?: string | null;
 
-  @ApiPropertyOptional({ description: 'BeltRank id the student currently holds.', example: 2 })
+  @ApiPropertyOptional({
+    description: 'Owning club id (within caller scope and province).',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  currentBeltRankId?: number;
+  @IsUUID()
+  clubId?: string;
 
   @ApiPropertyOptional({
     description:
@@ -170,12 +338,12 @@ export class ListStudentsQueryDto extends PageDto {
   status?: 'PENDING' | 'ACTIVE' | 'PAUSED' | 'LEFT';
 
   @ApiPropertyOptional({
-    description: 'Case-insensitive substring match on the full name.',
+    description: 'Case-insensitive substring match on student name or code.',
     example: 'Thảo',
   })
   @IsOptional()
   @IsString()
-  @MinLength(2)
+  @MaxLength(100)
   search?: string;
 
   @ApiPropertyOptional({
@@ -185,6 +353,31 @@ export class ListStudentsQueryDto extends PageDto {
   @IsOptional()
   @IsUUID()
   classId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by club id.',
+    example: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  clubId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by ward id.',
+    example: '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  wardId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by current belt rank id.',
+    example: 1,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  rankId?: number;
 }
 
 export class LinkChildDto {
@@ -199,36 +392,87 @@ export class LinkChildDto {
 
 /** Self-service contact edit (matrix row 4, E*): identity fields stay admin-managed. */
 export class UpdateOwnStudentDto {
-  @ApiPropertyOptional({ description: 'Contact phone number.', example: '+84901234567' })
+  @ApiPropertyOptional({
+    description: 'Contact phone number.',
+    example: '+84901234567',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  phone?: string;
+  phone?: string | null;
 
-  @ApiPropertyOptional({ description: 'Home address.', example: '12 Nguyễn Trãi, Q.1, TP.HCM' })
+  @ApiPropertyOptional({
+    description: 'Home address.',
+    example: '12 Nguyễn Trãi, Q.1, TP.HCM',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  address?: string;
+  address?: string | null;
 
-  @ApiPropertyOptional({ description: 'Emergency contact person.', example: 'Võ Văn Bảo' })
+  @ApiPropertyOptional({
+    description: 'Parent/guardian name.',
+    example: 'Võ Văn Bảo',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  emergencyContactName?: string;
+  parentName?: string | null;
 
-  @ApiPropertyOptional({ description: 'Emergency contact phone.', example: '+84909876543' })
+  @ApiPropertyOptional({
+    description: 'Parent/guardian phone.',
+    example: '0909876543',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  emergencyContactPhone?: string;
+  parentPhone?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Emergency contact person.',
+    example: 'Võ Văn Bảo',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  emergencyContactName?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Emergency contact phone.',
+    example: '+84909876543',
+    type: String,
+    nullable: true,
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  emergencyContactPhone?: string | null;
 
   @ApiPropertyOptional({
     description: 'Medical notes visible to instructors for safety.',
     example: 'Recovering ankle sprain',
+    type: String,
+    nullable: true,
   })
+  @Transform(({ value }: { value: unknown }) => emptyToNull(value))
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  medicalNotes?: string;
+  medicalNotes?: string | null;
 }

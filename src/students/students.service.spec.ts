@@ -1,18 +1,30 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
-import { StudentsService, generateInviteCode } from './students.service';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { StudentsService, generateInviteCode, generateStudentCode } from './students.service';
 import { StudentOwnershipService } from './student-ownership.service';
 import { AuditService } from '../auth/audit/audit.service';
+import { ScopeService } from '../auth/scope/scope.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 
 const profile = {
   id: 'sp-1',
   userId: 'u-student',
+  personId: 'per-1',
+  studentCode: 'VS-ABCD2345',
+  provinceId: 'prov-1',
+  clubId: 'club-1',
   fullName: 'Nguyen Van B',
-  dob: new Date('2005-06-15'),
+  dob: new Date('2000-06-15'),
   gender: 'MALE',
   phone: '0901112223',
   address: null,
+  parentName: null,
+  parentPhone: null,
   emergencyContactName: null,
   emergencyContactPhone: null,
   medicalNotes: null,
@@ -23,13 +35,32 @@ const profile = {
   deletedAt: null,
   createdAt: new Date(),
   updatedAt: new Date(),
+  person: { email: 's@example.com' },
 };
 
 const admin = { id: 'admin-1', role: 'ADMIN', sessionId: 's', jti: 'j' } as AuthenticatedUser;
-const studentCaller = { id: 'u-1', role: 'STUDENT', sessionId: 's', jti: 'j' } as AuthenticatedUser;
+const masterCaller = {
+  id: 'master-1',
+  role: 'MASTER',
+  sessionId: 's',
+  jti: 'j',
+} as AuthenticatedUser;
+const studentCaller = {
+  id: 'u-student',
+  role: 'STUDENT',
+  sessionId: 's',
+  jti: 'j',
+} as AuthenticatedUser;
+const instructorCaller = {
+  id: 'inst-1',
+  role: 'INSTRUCTOR',
+  sessionId: 's',
+  jti: 'j',
+} as AuthenticatedUser;
 
 function makePrismaMock() {
   return {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     studentProfile: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
@@ -39,145 +70,287 @@ function makePrismaMock() {
       updateMany: jest.fn(),
       count: jest.fn(),
     },
-    user: { findUnique: jest.fn(), updateMany: jest.fn() },
+    person: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
+    user: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    session: { updateMany: jest.fn() },
+    refreshToken: { updateMany: jest.fn() },
     beltRank: { findUnique: jest.fn() },
+    class: { findUnique: jest.fn() },
+    club: { findUnique: jest.fn() },
+    attendanceSession: { findFirst: jest.fn() },
     parentStudentLink: { findMany: jest.fn() },
-    enrollment: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn() },
+    enrollment: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn() },
     $transaction: jest.fn(),
   };
 }
 
-type PrismaMock = ReturnType<typeof makePrismaMock>;
+function makeScopeMock() {
+  return {
+    resolve: jest.fn().mockResolvedValue({ level: 'PROVINCE', provinceId: 'prov-1' }),
+    studentScopeWhere: jest.fn().mockResolvedValue({}),
+    buildStudentWhere: jest.fn().mockReturnValue({}),
+    assertCanAccessStudent: jest.fn().mockResolvedValue(undefined),
+    assertCanAccessClass: jest.fn().mockResolvedValue(undefined),
+    assertCanAccessClub: jest.fn().mockResolvedValue(undefined),
+  };
+}
 
-function makeService(prisma: PrismaMock, audit: AuditService) {
+type PrismaMock = ReturnType<typeof makePrismaMock>;
+type ScopeMock = ReturnType<typeof makeScopeMock>;
+
+function makeService(prisma: PrismaMock, audit: AuditService, scope: ScopeMock) {
   prisma.$transaction.mockImplementation(async (arg: unknown) =>
     Array.isArray(arg)
       ? Promise.all(arg as Promise<unknown>[])
       : (arg as (tx: unknown) => unknown)(prisma),
   );
-  const ownership = new StudentOwnershipService(prisma as unknown as PrismaService);
-  return new StudentsService(prisma as unknown as PrismaService, ownership, audit);
+  const ownership = new StudentOwnershipService(
+    prisma as unknown as PrismaService,
+    scope as unknown as ScopeService,
+  );
+  return new StudentsService(
+    prisma as unknown as PrismaService,
+    ownership,
+    audit,
+    scope as unknown as ScopeService,
+  );
 }
 
-const createDto = {
+const createAdultDto = {
   fullName: 'Nguyen Van B',
-  dob: '2005-06-15',
+  dob: '2000-06-15',
   gender: 'MALE' as const,
   phone: '0901112223',
 };
 
 describe('StudentsService', () => {
   let prisma: PrismaMock;
+  let scope: ScopeMock;
   let service: StudentsService;
   let auditRecord: jest.Mock;
 
   beforeEach(() => {
     prisma = makePrismaMock();
+    scope = makeScopeMock();
     auditRecord = jest.fn();
-    service = makeService(prisma, { record: auditRecord } as unknown as AuditService);
+    service = makeService(prisma, { record: auditRecord } as unknown as AuditService, scope);
   });
 
-  it('generates unambiguous 8-char invite codes', () => {
+  it('generates unambiguous 8-char invite codes and VS- student codes', () => {
     for (let i = 0; i < 20; i += 1) {
       expect(generateInviteCode()).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+      expect(generateStudentCode()).toMatch(/^VS-[A-HJ-NP-Z2-9]{8}$/);
     }
   });
 
-  it('creates a profile with a unique invite code and ACTIVE status', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: 'u-student', role: 'STUDENT', deletedAt: null });
-    prisma.studentProfile.findUnique.mockResolvedValue(null);
-    prisma.studentProfile.create.mockResolvedValue(profile);
+  it('requires parentName and parentPhone when age < 18 and leaves them optional for adults', async () => {
+    await expect(
+      service.create(admin, {
+        fullName: 'Minor A',
+        dob: '2014-05-01',
+        gender: 'FEMALE',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
 
-    const result = await service.create(admin, { ...createDto, linkedUserEmail: 's@example.com' });
+    prisma.studentProfile.findUnique.mockResolvedValue(null);
+    prisma.person.create.mockResolvedValue({ id: 'per-minor' });
+    prisma.studentProfile.create.mockResolvedValue({
+      ...profile,
+      id: 'sp-minor',
+      userId: null,
+      dob: new Date('2014-05-01'),
+      parentName: 'Parent A',
+      parentPhone: '0909876543',
+      person: { email: null },
+    });
+
+    const createdMinor = await service.create(admin, {
+      fullName: 'Minor A',
+      dob: '2014-05-01',
+      gender: 'FEMALE',
+      parentName: 'Parent A',
+      parentPhone: '+84909876543',
+    });
+    expect(createdMinor.parentPhone).toBe('0909876543');
+    expect(createdMinor.studentCode).toMatch(/^VS-/);
+  });
+
+  it('creates a profile linked to an existing STUDENT account and optionally enrolls atomically', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u-student',
+      email: 's@example.com',
+      role: 'STUDENT',
+      deletedAt: null,
+      personId: 'per-1',
+      provinceId: 'prov-1',
+      studentProfile: null,
+    });
+    prisma.beltRank.findUnique.mockResolvedValue({ id: 2 });
+    prisma.class.findUnique.mockResolvedValue({
+      id: 'class-1',
+      clubId: 'club-1',
+      status: 'ACTIVE',
+      capacity: 10,
+      club: { id: 'club-1', ward: { provinceId: 'prov-1' } },
+    });
+    prisma.attendanceSession.findFirst.mockResolvedValue(null);
+    prisma.enrollment.findMany.mockResolvedValue([]);
+    prisma.enrollment.create.mockResolvedValue({ id: 'enr-1' });
+    prisma.studentProfile.findUnique.mockResolvedValue(null);
+    prisma.studentProfile.create.mockResolvedValue({ ...profile, currentBeltRankId: 2 });
+
+    const result = await service.create(admin, {
+      ...createAdultDto,
+      linkedUserEmail: 's@example.com',
+      classId: 'class-1',
+      rankId: 2,
+      joinedOn: '2026-12-20',
+    });
     expect(result.inviteCode).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
-    expect(result.status).toBe('ACTIVE');
+    expect(result.enrollment).toEqual({
+      id: 'enr-1',
+      classId: 'class-1',
+      joinedOn: '2026-12-20',
+    });
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prisma.studentProfile.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ userId: 'u-student' }) }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 'u-student',
+          personId: 'per-1',
+          currentBeltRankId: 2,
+        }),
+      }),
     );
+  });
+
+  it('rejects atomic creation when class is full or closed attendance session exists', async () => {
+    prisma.class.findUnique.mockResolvedValue({
+      id: 'class-1',
+      clubId: 'club-1',
+      status: 'ACTIVE',
+      capacity: 1,
+      club: { id: 'club-1', ward: { provinceId: 'prov-1' } },
+    });
+    prisma.attendanceSession.findFirst.mockResolvedValue(null);
+    prisma.enrollment.findMany.mockResolvedValue([
+      { enrolledAt: new Date('2026-12-01T00:00:00Z'), leftAt: null },
+    ]);
+    prisma.studentProfile.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.create(admin, { ...createAdultDto, classId: 'class-1', joinedOn: '2026-12-20' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.studentProfile.create).not.toHaveBeenCalled();
   });
 
   it('rejects unknown linked accounts, duplicates, and unknown belt ranks', async () => {
     prisma.user.findUnique.mockResolvedValue(null);
     await expect(
-      service.create(admin, { ...createDto, linkedUserEmail: 'ghost@example.com' }),
+      service.create(admin, { ...createAdultDto, linkedUserEmail: 'ghost@example.com' }),
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    prisma.user.findUnique.mockResolvedValue({ id: 'u', role: 'STUDENT', deletedAt: null });
-    prisma.studentProfile.findUnique
-      .mockResolvedValueOnce({ id: 'existing' })
-      .mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u',
+      email: 's@example.com',
+      role: 'STUDENT',
+      deletedAt: null,
+      studentProfile: { id: 'existing' },
+    });
     await expect(
-      service.create(admin, { ...createDto, linkedUserEmail: 's@example.com' }),
+      service.create(admin, { ...createAdultDto, linkedUserEmail: 's@example.com' }),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    prisma.studentProfile.findUnique.mockResolvedValue(null);
     prisma.beltRank.findUnique.mockResolvedValue(null);
-    prisma.studentProfile.create.mockResolvedValue(profile);
-    await expect(
-      service.create(admin, { ...createDto, currentBeltRankId: 99 }),
-    ).rejects.toBeInstanceOf(NotFoundException);
-  });
-
-  it('lists non-deleted profiles with pagination (ADMIN scope)', async () => {
-    prisma.studentProfile.findMany.mockResolvedValue([profile]);
-    prisma.studentProfile.count.mockResolvedValue(1);
-    const page = await service.list(admin, { page: 1, limit: 20 });
-    expect(page).toMatchObject({ total: 1, page: 1, limit: 20 });
-    expect(page.items[0]).toMatchObject({ fullName: 'Nguyen Van B', phone: '0901112223' });
-  });
-
-  it('scopes the list to own-class students for instructors (plan 7.3/8)', async () => {
-    prisma.studentProfile.findMany.mockResolvedValue([profile]);
-    prisma.studentProfile.count.mockResolvedValue(1);
-    const instructor = {
-      id: 'inst-1',
-      role: 'INSTRUCTOR',
-      sessionId: 's',
-      jti: 'j',
-    } as AuthenticatedUser;
-    const page = await service.list(instructor, { page: 1, limit: 20 });
-    // Instructors see no contact fields (serializer 7.4).
-    expect(page.items[0]).toMatchObject({ fullName: 'Nguyen Van B' });
-    expect(page.items[0]).not.toHaveProperty('phone');
-    const where = prisma.studentProfile.findMany.mock.calls[0][0].where;
-    expect(where.enrollments.some.class).toEqual({ instructorId: 'inst-1' });
-  });
-
-  it('updates an existing profile and validates the belt rank', async () => {
-    prisma.studentProfile.findFirst.mockResolvedValue(profile);
-    prisma.studentProfile.update.mockResolvedValue(profile);
-    prisma.beltRank.findUnique.mockResolvedValue({ id: 3 });
-    await expect(
-      service.update(admin, 'sp-1', { phone: '0999', currentBeltRankId: 3 }),
-    ).resolves.toMatchObject({ fullName: 'Nguyen Van B' });
-
-    prisma.beltRank.findUnique.mockResolvedValue(null);
-    await expect(service.update(admin, 'sp-1', { currentBeltRankId: 99 })).rejects.toBeInstanceOf(
+    await expect(service.create(admin, { ...createAdultDto, rankId: 99 })).rejects.toBeInstanceOf(
       NotFoundException,
     );
-    prisma.studentProfile.findFirst.mockResolvedValue(null);
+  });
+
+  it('requires clubId/classId for ward-scoped MASTER creation and forbids INSTRUCTOR creation', async () => {
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
+    await expect(service.create(masterCaller, createAdultDto)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: [],
+      classIds: [],
+    });
+    await expect(service.create(instructorCaller, createAdultDto)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('lists non-deleted profiles with pagination and hides contacts from instructors', async () => {
+    prisma.studentProfile.findMany.mockResolvedValue([profile]);
+    prisma.studentProfile.count.mockResolvedValue(1);
+    const adminPage = await service.list(admin, { page: 1, limit: 20 });
+    expect(adminPage).toMatchObject({ total: 1, page: 1, limit: 20 });
+    expect(adminPage.items[0]).toMatchObject({ fullName: 'Nguyen Van B', phone: '0901112223' });
+
+    const instPage = await service.list(instructorCaller, { page: 1, limit: 20, search: 'Nguyen' });
+    expect(instPage.items[0]).toMatchObject({ fullName: 'Nguyen Van B' });
+    expect(instPage.items[0]).not.toHaveProperty('phone');
+  });
+
+  it('updates an existing profile, enforces SELF restrictions, and re-checks <18 parent fields', async () => {
+    prisma.studentProfile.findFirst.mockResolvedValue(profile);
+    prisma.studentProfile.update.mockResolvedValue({ ...profile, phone: '0901999888' });
+    await expect(service.update(admin, 'sp-1', { phone: '0901999888' })).resolves.toMatchObject({
+      phone: '0901999888',
+    });
+
+    // Updating dob to make student < 18 without parentName/parentPhone fails 400.
+    await expect(service.update(admin, 'sp-1', { dob: '2015-01-01' })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+
+    // SELF student cannot update identity/status fields via PATCH /students/:id.
+    scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'prov-1',
+      personId: 'per-1',
+      studentIds: ['sp-1'],
+    });
+    await expect(
+      service.update(studentCaller, 'sp-1', { fullName: 'Hacker' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // Missing/foreign student answers 404 via ScopeService.
+    scope.assertCanAccessStudent.mockRejectedValueOnce(new NotFoundException('Not found'));
     await expect(service.update(admin, 'missing', { status: 'ACTIVE' })).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });
 
-  it('soft-deletes once, deactivates the linked account, and audits the mutation', async () => {
+  it('soft-deletes once, suspends linked account + sessions, and audits the mutation', async () => {
+    prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1', userId: 'u-student' });
     prisma.studentProfile.updateMany.mockResolvedValue({ count: 1 });
-    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.update.mockResolvedValue({ id: 'u-student', isActive: false });
+    prisma.session.updateMany.mockResolvedValue({ count: 1 });
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+
     await expect(service.softDelete(admin, 'sp-1')).resolves.toEqual({ deleted: true });
-    expect(prisma.user.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ isActive: false }) }),
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'u-student' },
+        data: expect.objectContaining({ isActive: false }),
+      }),
     );
+    expect(prisma.session.updateMany).toHaveBeenCalled();
     expect(auditRecord).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'student_profile_deleted', success: true }),
     );
 
-    prisma.studentProfile.updateMany.mockResolvedValue({ count: 0 });
+    prisma.studentProfile.findFirst.mockResolvedValue(null);
     await expect(service.softDelete(admin, 'missing')).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rotates invite codes for existing profiles', async () => {
-    prisma.studentProfile.findFirst.mockResolvedValue(profile);
+    prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1' });
     prisma.studentProfile.findUnique.mockResolvedValue(null);
     prisma.studentProfile.update.mockResolvedValue({ ...profile, inviteCode: 'NEWCODE9' });
     await expect(service.regenerateInviteCode(admin, 'sp-1')).resolves.toEqual({
@@ -189,33 +362,20 @@ describe('StudentsService', () => {
     );
   });
 
-  it('myProfile returns the linked profile or a uniform 404', async () => {
+  it('myProfile and updateOwn enforce self profile rules', async () => {
     prisma.studentProfile.findFirst.mockResolvedValue(profile);
-    await expect(service.myProfile(admin)).resolves.toMatchObject({ fullName: 'Nguyen Van B' });
+    await expect(service.myProfile(studentCaller)).resolves.toMatchObject({
+      fullName: 'Nguyen Van B',
+    });
+    prisma.studentProfile.update.mockResolvedValue({ ...profile, phone: '0901999888' });
+    await expect(service.updateOwn(studentCaller, { phone: '0901999888' })).resolves.toMatchObject({
+      phone: '0901999888',
+    });
+
     prisma.studentProfile.findFirst.mockResolvedValue(null);
-    await expect(service.myProfile(admin)).rejects.toBeInstanceOf(NotFoundException);
-  });
-
-  describe('updateOwn (matrix row 4, E*)', () => {
-    it('updates only the contact fields of the caller’s own profile', async () => {
-      prisma.studentProfile.findFirst.mockResolvedValue({ id: 'sp-1', userId: 'u-1' });
-      prisma.studentProfile.update.mockResolvedValue({
-        id: 'sp-1',
-        fullName: 'Van A',
-        phone: '0911',
-      });
-      const result = await service.updateOwn(studentCaller, { phone: '0911' });
-      expect(result).toMatchObject({ phone: '0911' });
-      expect(auditRecord).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'student_profile_self_updated' }),
-      );
-    });
-
-    it('answers 404 when the caller has no student profile', async () => {
-      prisma.studentProfile.findFirst.mockResolvedValue(null);
-      await expect(service.updateOwn(studentCaller, { phone: '0911' })).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
-    });
+    await expect(service.myProfile(studentCaller)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.updateOwn(studentCaller, { phone: '0901999888' })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });

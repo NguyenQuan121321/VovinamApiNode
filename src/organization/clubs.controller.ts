@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -16,6 +17,8 @@ import { RequirePermission } from '../auth/guards/permissions.decorator';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { ParseUuidPipe } from '../common/parse-uuid.pipe';
+import { SchedulesService } from '../classes/schedules.service';
+import { SyncClubSchedulesDto } from '../classes/dto/schedules.dto';
 import { ClubsService } from './clubs.service';
 import {
   AssignClubInstructorDto,
@@ -28,7 +31,10 @@ import {
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('clubs')
 export class ClubsController {
-  constructor(private readonly clubs: ClubsService) {}
+  constructor(
+    private readonly clubs: ClubsService,
+    private readonly schedules: SchedulesService,
+  ) {}
 
   @Get()
   @RequirePermission('clubs', 'V')
@@ -82,5 +88,16 @@ export class ClubsController {
     @Param('instructorId', ParseUuidPipe) instructorId: string,
   ) {
     return this.clubs.unassignInstructor(caller, id, instructorId);
+  }
+
+  @Post(':id/sync-schedules')
+  @HttpCode(200)
+  @RequirePermission('schedules', 'C')
+  syncSchedules(
+    @CurrentUser() caller: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: SyncClubSchedulesDto,
+  ) {
+    return this.schedules.syncClubSchedules(caller, id, dto);
   }
 }

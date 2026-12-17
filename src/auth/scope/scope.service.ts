@@ -347,6 +347,89 @@ export class ScopeService {
     throw new NotFoundException('Not found');
   }
 
+  /** Prisma `where` fragment restricting `student_profiles` queries to the caller's scope. */
+  async studentScopeWhere(caller: AuthenticatedUser): Promise<Prisma.StudentProfileWhereInput> {
+    const scope = await this.resolve(caller);
+    return this.buildStudentWhere(caller.id, scope);
+  }
+
+  buildStudentWhere(callerId: string, scope: CallerScope): Prisma.StudentProfileWhereInput {
+    if (scope.level === 'PROVINCE') {
+      if (scope.provinceId === null) {
+        return {};
+      }
+      return {
+        OR: [
+          { provinceId: scope.provinceId },
+          {
+            provinceId: null,
+            OR: [
+              { club: { ward: { provinceId: scope.provinceId } } },
+              {
+                clubId: null,
+                enrollments: {
+                  none: {
+                    cancelledAt: null,
+                    class: { club: { ward: { provinceId: { not: scope.provinceId } } } },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      };
+    }
+    if (scope.level === 'WARD') {
+      if (scope.wardIds.length === 0) {
+        return { id: { in: [] } };
+      }
+      return {
+        ...(scope.provinceId !== null
+          ? { OR: [{ provinceId: scope.provinceId }, { provinceId: null }] }
+          : {}),
+        AND: [
+          {
+            OR: [
+              { club: { wardId: { in: scope.wardIds } } },
+              {
+                enrollments: {
+                  some: {
+                    leftAt: null,
+                    cancelledAt: null,
+                    class: { club: { wardId: { in: scope.wardIds } } },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      };
+    }
+    if (scope.level === 'CLUB') {
+      if (scope.clubId === null) {
+        return { id: { in: [] } };
+      }
+      return {
+        OR: [
+          { clubId: scope.clubId },
+          {
+            enrollments: {
+              some: { leftAt: null, cancelledAt: null, class: { clubId: scope.clubId } },
+            },
+          },
+        ],
+      };
+    }
+    if (scope.level === 'ASSIGNED') {
+      return {
+        enrollments: {
+          some: { leftAt: null, cancelledAt: null, class: { instructorId: callerId } },
+        },
+      };
+    }
+    return { id: { in: scope.studentIds } };
+  }
+
   async assertCanAccessStudent(caller: AuthenticatedUser, studentId: string): Promise<void> {
     const student = await this.prisma.studentProfile.findFirst({
       where: { id: studentId, deletedAt: null },
@@ -354,6 +437,9 @@ export class ScopeService {
         id: true,
         userId: true,
         personId: true,
+        provinceId: true,
+        clubId: true,
+        club: { select: { wardId: true, ward: { select: { provinceId: true } } } },
         enrollments: {
           where: { leftAt: null, cancelledAt: null },
           select: {
@@ -374,22 +460,41 @@ export class ScopeService {
     }
     const scope = await this.resolve(caller);
     if (scope.level === 'PROVINCE') {
-      const clubs = student.enrollments
-        .map((e) => e.class.club)
-        .filter((c): c is NonNullable<typeof c> => c !== null);
-      if (
-        scope.provinceId !== null &&
-        clubs.length > 0 &&
-        !clubs.some((c) => c.ward.provinceId === scope.provinceId)
-      ) {
-        throw new NotFoundException('Not found');
+      if (scope.provinceId !== null) {
+        if (student.provinceId !== null) {
+          if (student.provinceId !== scope.provinceId) {
+            throw new NotFoundException('Not found');
+          }
+          return;
+        }
+        if (student.club !== null) {
+          if (student.club.ward.provinceId !== scope.provinceId) {
+            throw new NotFoundException('Not found');
+          }
+          return;
+        }
+        const clubs = student.enrollments
+          .map((e) => e.class.club)
+          .filter((c): c is NonNullable<typeof c> => c !== null);
+        if (clubs.length > 0 && !clubs.some((c) => c.ward.provinceId === scope.provinceId)) {
+          throw new NotFoundException('Not found');
+        }
       }
       return;
     }
     if (scope.level === 'WARD') {
-      const inWard = student.enrollments.some(
-        (e) => e.class.club !== null && scope.wardIds.includes(e.class.club.wardId),
-      );
+      if (
+        scope.provinceId !== null &&
+        student.provinceId !== null &&
+        student.provinceId !== scope.provinceId
+      ) {
+        throw new NotFoundException('Not found');
+      }
+      const inWard =
+        (student.club !== null && scope.wardIds.includes(student.club.wardId)) ||
+        student.enrollments.some(
+          (e) => e.class.club !== null && scope.wardIds.includes(e.class.club.wardId),
+        );
       if (!inWard) {
         throw new NotFoundException('Not found');
       }
@@ -397,7 +502,9 @@ export class ScopeService {
     }
     if (scope.level === 'CLUB') {
       const inClub =
-        scope.clubId !== null && student.enrollments.some((e) => e.class.clubId === scope.clubId);
+        scope.clubId !== null &&
+        (student.clubId === scope.clubId ||
+          student.enrollments.some((e) => e.class.clubId === scope.clubId));
       if (!inClub) {
         throw new NotFoundException('Not found');
       }
@@ -405,10 +512,7 @@ export class ScopeService {
     }
     if (scope.level === 'ASSIGNED') {
       const assigned = student.enrollments.some(
-        (e) =>
-          scope.classIds.includes(e.class.id) ||
-          e.class.instructorId === caller.id ||
-          (e.class.clubId !== null && scope.clubIds.includes(e.class.clubId)),
+        (e) => scope.classIds.includes(e.class.id) || e.class.instructorId === caller.id,
       );
       if (!assigned) {
         throw new NotFoundException('Not found');

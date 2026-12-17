@@ -87,7 +87,7 @@ describe('Organization controllers, DTOs & module', () => {
     expect(svc.remove).toHaveBeenCalledWith(caller, 'w-1');
   });
 
-  it('ClubsController delegates to ClubsService', async () => {
+  it('ClubsController delegates to ClubsService and SchedulesService', async () => {
     const svc = {
       list: jest.fn(),
       create: jest.fn(),
@@ -97,7 +97,10 @@ describe('Organization controllers, DTOs & module', () => {
       assignInstructor: jest.fn(),
       unassignInstructor: jest.fn(),
     };
-    const ctrl = new ClubsController(svc as never);
+    const schedulesSvc = {
+      syncClubSchedules: jest.fn(),
+    };
+    const ctrl = new ClubsController(svc as never, schedulesSvc as never);
     await ctrl.list(caller as never, { page: 1, limit: 20 });
     await ctrl.create(caller as never, { wardId: 'w-1', name: 'CLB A', address: '123 Street' });
     await ctrl.getById(caller as never, 'c-1');
@@ -105,8 +108,13 @@ describe('Organization controllers, DTOs & module', () => {
     await ctrl.remove(caller as never, 'c-1');
     await ctrl.assignInstructor(caller as never, 'c-1', { instructorId: 'i-1' });
     await ctrl.unassignInstructor(caller as never, 'c-1', 'i-1');
+    await ctrl.syncSchedules(caller as never, 'c-1', { weeks: 4, startDate: '2026-12-21' });
     expect(svc.assignInstructor).toHaveBeenCalledWith(caller, 'c-1', { instructorId: 'i-1' });
     expect(svc.unassignInstructor).toHaveBeenCalledWith(caller, 'c-1', 'i-1');
+    expect(schedulesSvc.syncClubSchedules).toHaveBeenCalledWith(caller, 'c-1', {
+      weeks: 4,
+      startDate: '2026-12-21',
+    });
   });
 
   it('Venues, Provinces, Organization, Lookups controllers and module delegate cleanly', async () => {

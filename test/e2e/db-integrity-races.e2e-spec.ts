@@ -121,10 +121,45 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
   });
 
   it('serializes concurrent enrollments so a full class is never overbooked', async () => {
+    const prov =
+      (await prisma.province.findFirst({ orderBy: { createdAt: 'asc' } })) ??
+      (await prisma.province.create({
+        data: { code: `PR${String(stamp).slice(-6)}`, name: 'Race Prov' },
+      }));
+    const ward = await prisma.ward.create({
+      data: { provinceId: prov.id, code: `WR-${String(stamp).slice(-6)}`, name: 'Race Ward' },
+    });
+    const club = await prisma.club.create({
+      data: {
+        wardId: ward.id,
+        code: `CR-${String(stamp).slice(-6)}`,
+        name: 'Race Club',
+        address: '123 Race St',
+      },
+    });
+    const venue = await prisma.venue.create({
+      data: { provinceId: prov.id, name: 'Race Venue', locationKey: `RACE-V-${stamp}` },
+    });
+    const instPerson = await prisma.person.create({
+      data: { fullName: 'Race Instructor', email: `race-inst-${stamp}@example.com` },
+    });
+    await prisma.user.update({
+      where: { id: instructorId },
+      data: { personId: instPerson.id, provinceId: prov.id },
+    });
+    await prisma.instructor.create({ data: { personId: instPerson.id, clubId: club.id } });
+
     const cls = await send(
       'post',
       '/api/v1/classes',
-      { name: `Race class ${stamp}`, capacity: 1, instructorId },
+      {
+        clubId: club.id,
+        name: `Race class ${stamp}`,
+        capacity: 1,
+        instructorId,
+        defaultVenueId: venue.id,
+        defaultTuition: 300000,
+      },
       adminToken,
     ).expect(201);
     const classId = cls.body.data.id as string;
@@ -193,7 +228,13 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
     const created = await send(
       'post',
       '/api/v1/students',
-      { fullName: 'Race Minor', dob: '2016-02-02', gender: 'MALE' },
+      {
+        fullName: 'Race Minor',
+        dob: '2016-02-02',
+        gender: 'MALE',
+        parentName: 'Parent Race',
+        parentPhone: '0907778889',
+      },
       adminToken,
     ).expect(201);
     const inviteCode = created.body.data.inviteCode as string;

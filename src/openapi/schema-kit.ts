@@ -140,6 +140,7 @@ export const StudentSchema: JsonSchema = {
   required: ['id', 'fullName', 'dob', 'gender', 'status', 'joinedAt'],
   properties: {
     id: str('StudentProfile id (UUID).', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
+    studentCode: nullableStr('Server-generated read-only business code.', 'VS-A7K2M9Q4'),
     fullName: str('Full name.', 'Võ Văn Thảo'),
     dob: dateStr('Date of birth.', '2008-05-14'),
     gender: enumOf('Recorded gender.', ['MALE', 'FEMALE', 'OTHER'], 'MALE'),
@@ -149,18 +150,36 @@ export const StudentSchema: JsonSchema = {
     ),
     status: enumOf('Lifecycle status.', ['PENDING', 'ACTIVE', 'PAUSED', 'LEFT'], 'ACTIVE'),
     joinedAt: dateTimeStr('When the profile was created.', '2026-09-01T00:00:00.000Z'),
+    clubId: nullableStr('Primary club UUID.', '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    provinceId: nullableStr('Owning province UUID.', '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    personId: nullableStr(
+      'Linked Person UUID. Hidden from instructors.',
+      '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+    ),
+    email: nullableStr(
+      'Optional contact email. Hidden from instructors.',
+      'thao.vovan@example.com',
+    ),
     phone: nullableStr(
-      'Contact phone. Hidden from instructors; present for admin/student/parent views.',
-      '+84901234567',
+      'Contact phone. Hidden from instructors; present for admin/master/student/parent views.',
+      '0901234567',
     ),
     address: nullableStr('Home address. Hidden from instructors.', '12 Nguyễn Trãi, Q.1, TP.HCM'),
+    parentName: nullableStr(
+      'Parent/guardian full name (required when age < 18). Hidden from instructors.',
+      'Võ Văn Bảo',
+    ),
+    parentPhone: nullableStr(
+      'Parent/guardian phone (required when age < 18). Hidden from instructors.',
+      '0909876543',
+    ),
     emergencyContactName: nullableStr(
       'Emergency contact person. Hidden from instructors.',
       'Võ Văn Bảo',
     ),
     emergencyContactPhone: nullableStr(
       'Emergency contact phone. Hidden from instructors.',
-      '+84909876543',
+      '0909876543',
     ),
     medicalNotes: nullableStr(
       'Medical notes; visible to every role for safety.',
@@ -196,12 +215,45 @@ export const ClassSchema: JsonSchema = {
   properties: {
     id: str('Class id (UUID).', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
     name: str('Class name.', 'Cơ bản A1 — Thứ 3/5'),
+    clubId: nullableStr('Owning club UUID.', '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    clubName: nullableStr('Owning club name.', 'CLB Vovinam Tao Đàn'),
+    wardId: nullableStr('Ward UUID of the owning club.', '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    provinceId: nullableStr(
+      'Province UUID of the owning club.',
+      '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+    ),
     instructorId: str(
       'User id of the assigned instructor.',
       '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
     ),
+    instructorName: nullableStr('Assigned instructor full name.', 'Trần Quốc Bảo'),
+    instructorProfileId: nullableStr(
+      'Instructor profile UUID.',
+      '4f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+    ),
+    defaultVenueId: nullableStr(
+      'Default training venue UUID.',
+      '3f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+    ),
+    venueId: nullableStr('Alias of defaultVenueId.', '3f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    venueName: nullableStr('Default venue name.', 'Sân tập Q.1'),
     location: nullableStr('Training location.', 'Sân A — CLB Q.1'),
-    capacity: nullableInt('Maximum number of active enrollments; null when unbounded.', 30),
+    capacity: nullableInt('Maximum number of simultaneously active enrollments.', 30),
+    defaultTuition: nullableInt('Default monthly tuition (VND).', 400000),
+    scheduleSlots: {
+      type: 'array',
+      nullable: true,
+      description: 'R3 per-class weekly schedule slots used by club sync-schedules.',
+      items: {
+        type: 'object',
+        required: ['weekday', 'startTime', 'endTime'],
+        properties: {
+          weekday: int('Weekday 0..6.', 2),
+          startTime: str('Start time HH:mm.', '18:00'),
+          endTime: str('End time HH:mm.', '19:30'),
+        },
+      },
+    },
     status: enumOf('Lifecycle status.', ['ACTIVE', 'PAUSED', 'ARCHIVED'], 'ACTIVE'),
     createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
     updatedAt: dateTimeStr('Last update.', '2026-09-10T00:00:00.000Z'),
@@ -215,15 +267,41 @@ export const ClassSchema: JsonSchema = {
 
 export const EnrollmentSchema: JsonSchema = {
   type: 'object',
-  required: ['id', 'student', 'classId', 'className', 'classStatus', 'enrolledAt'],
+  required: [
+    'id',
+    'studentId',
+    'student',
+    'classId',
+    'className',
+    'classStatus',
+    'joinedOn',
+    'enrolledAt',
+    'status',
+  ],
   properties: {
     id: str('Enrollment id (UUID).', 'a1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d'),
+    studentId: str('StudentProfile id.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
     student: { $ref: '#/components/schemas/StudentProfileResponse' },
     classId: str('Class id.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
     className: str('Class name (denormalized for convenience).', 'Cơ bản A1 — Thứ 3/5'),
     classStatus: enumOf('Class status.', ['ACTIVE', 'PAUSED', 'ARCHIVED'], 'ACTIVE'),
+    clubId: nullableStr('Club UUID.', '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    clubName: nullableStr('Club name.', 'CLB Vovinam Tao Đàn'),
+    joinedOn: dateStr('Enrollment start calendar date (YYYY-MM-DD).', '2026-09-02'),
+    leftOn: nullableStr('Enrollment end calendar date (exclusive); null while active.', null),
     enrolledAt: dateTimeStr('Enrollment timestamp.', '2026-09-02T00:00:00.000Z'),
     leftAt: nullableDateTime('When the student left (soft leave); null while enrolled.', null),
+    status: enumOf(
+      'Derived enrollment status.',
+      ['UPCOMING', 'ACTIVE', 'LEFT', 'CANCELLED'],
+      'ACTIVE',
+    ),
+    cancelledAt: nullableDateTime(
+      'Cancellation timestamp if unused future enrollment was cancelled.',
+      null,
+    ),
+    cancelledBy: nullableStr('User id who cancelled the enrollment.', null),
+    cancellationReason: nullableStr('Cancellation reason.', null),
   },
 };
 
@@ -1132,12 +1210,105 @@ export const InstructorSchema: JsonSchema = {
   },
 };
 
+export const TrainingScheduleSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'classId',
+    'className',
+    'instructorId',
+    'venueId',
+    'venueName',
+    'sessionDate',
+    'startTime',
+    'endTime',
+    'startsAt',
+    'endsAt',
+    'status',
+    'createdAt',
+  ],
+  properties: {
+    id: str('TrainingSchedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+    classId: str('Class UUID.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
+    className: str('Class name.', 'Cơ bản A1 — Thứ 3/5'),
+    clubId: nullableStr('Club UUID.', '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    clubName: nullableStr('Club name.', 'CLB Vovinam Tao Đàn'),
+    instructorId: str('Instructor User UUID.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    instructorName: nullableStr('Instructor full name.', 'Trần Quốc Bảo'),
+    venueId: str('Venue UUID.', '4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    venueName: str('Venue name.', 'Sân tập Q.1'),
+    sessionDate: dateStr('Vietnam business date YYYY-MM-DD.', '2026-12-21'),
+    startTime: str('Local Vietnam start time HH:mm.', '18:00'),
+    endTime: str('Local Vietnam end time HH:mm.', '19:30'),
+    startsAt: dateTimeStr('UTC start timestamp.', '2026-12-21T11:00:00.000Z'),
+    endsAt: dateTimeStr('UTC end timestamp.', '2026-12-21T12:30:00.000Z'),
+    status: enumOf(
+      'Schedule status (CLOSED sessions read as COMPLETED).',
+      ['SCHEDULED', 'COMPLETED', 'CANCELLED'],
+      'SCHEDULED',
+    ),
+    sessionStatus: nullableStr('Linked attendance session state (OPEN|CLOSED|null).', null),
+    createdAt: dateTimeStr('Created at.', '2026-12-17T00:00:00.000Z'),
+  },
+};
+
+export const BatchTransferResultSchema: JsonSchema = {
+  type: 'object',
+  required: ['updated', 'skipped', 'failedIds', 'errors'],
+  properties: {
+    updated: int('Count of enrollments transferred.', 2),
+    skipped: int('Count of enrollments already transferred/in target class.', 1),
+    failedIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+    errors: {
+      type: 'object',
+      additionalProperties: { type: 'string' },
+      description: 'Per-id error messages for failedIds.',
+    },
+  },
+};
+
+export const SyncClubSchedulesResultSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'clubId',
+    'startDate',
+    'weeks',
+    'created',
+    'skippedConflicts',
+    'classesSynced',
+    'classesSkipped',
+  ],
+  properties: {
+    clubId: str('Club UUID.', '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    startDate: dateStr('Start date YYYY-MM-DD.', '2026-12-21'),
+    weeks: int('Number of weeks synced.', 4),
+    created: int('Number of training_schedules rows created.', 12),
+    skippedConflicts: int('Number of conflicting slots skipped.', 1),
+    classesSynced: int('Number of classes processed.', 2),
+    classesSkipped: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['classId', 'className', 'reason'],
+        properties: {
+          classId: str('Class UUID.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
+          className: str('Class name.', 'Cơ bản A1'),
+          reason: str('Skip reason.', 'No schedule slots configured on class or club'),
+        },
+      },
+    },
+  },
+};
+
 /** Response component schemas registered verbatim into components.schemas. */
 export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   StudentProfileResponse: StudentSchema,
   ClassScheduleResponse: ScheduleSchema,
   ClassResponse: ClassSchema,
   EnrollmentResponse: EnrollmentSchema,
+  TrainingScheduleResponse: TrainingScheduleSchema,
+  BatchTransferResultResponse: BatchTransferResultSchema,
+  SyncClubSchedulesResultResponse: SyncClubSchedulesResultSchema,
   AttendanceSessionResponse: AttendanceSessionSchema,
   AttendanceRecordResponse: AttendanceRecordSchema,
   BeltRankResponse: BeltRankSchema,
