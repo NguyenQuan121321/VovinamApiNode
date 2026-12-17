@@ -30,6 +30,7 @@ export const DEFAULT_STATUS_MESSAGES: Record<number, string> = {
   409: 'Conflict',
   413: 'Payload too large',
   422: 'Unprocessable entity',
+  423: 'Locked',
   429: 'Too many requests',
   500: 'Internal server error',
   503: 'Service unavailable',

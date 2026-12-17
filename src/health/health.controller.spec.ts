@@ -1,24 +1,43 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { HealthController } from './health.controller';
+import { HealthController, type ReadinessRedis } from './health.controller';
 import { HealthModule } from './health.module';
 import type { PrismaService } from '../prisma/prisma.service';
 
 describe('HealthController', () => {
   const prisma = { $queryRaw: jest.fn() };
-  const controller = new HealthController(prisma as unknown as PrismaService);
+  const redis = { ping: jest.fn() };
+  const controller = new HealthController(
+    prisma as unknown as PrismaService,
+    redis as unknown as ReadinessRedis,
+  );
 
-  it('healthz reports ok without touching the database', () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+  });
+
+  it('healthz reports ok without touching the database or Redis', () => {
     expect(controller.getLiveness()).toEqual({ status: 'ok' });
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(redis.ping).not.toHaveBeenCalled();
   });
 
-  it('readyz reports database up when SELECT 1 succeeds', async () => {
+  it('readyz reports database and redis up when both succeed', async () => {
     prisma.$queryRaw.mockResolvedValueOnce([]);
-    await expect(controller.getReadiness()).resolves.toEqual({ status: 'ok', database: 'up' });
+    redis.ping.mockResolvedValueOnce('PONG');
+    await expect(controller.getReadiness()).resolves.toEqual({
+      status: 'ok',
+      database: 'up',
+      redis: 'up',
+    });
   });
 
-  it('readyz throws 503 when the database is unreachable', async () => {
+  it('readyz throws 503 when the database or Redis is unreachable', async () => {
     prisma.$queryRaw.mockRejectedValueOnce(new Error('connection refused'));
+    redis.ping.mockResolvedValueOnce('PONG');
+    await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    redis.ping.mockRejectedValueOnce(new Error('redis down'));
     await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 

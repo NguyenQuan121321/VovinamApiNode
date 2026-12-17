@@ -5,13 +5,17 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
+import { CaptchaService } from './captcha.service';
+import { ProfileService } from './profile.service';
 import { CurrentUser } from './guards/current-user.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import type { AuthenticatedRequest } from './guards/authenticated-request';
@@ -21,6 +25,7 @@ import {
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  UpdateProfileDto,
   VerifyEmailDto,
 } from './dto/auth.dto';
 import {
@@ -38,7 +43,11 @@ import { AuthIpThrottleGuard } from './auth-ip-throttle.guard';
 @UseGuards(AuthIpThrottleGuard)
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly captchaService: CaptchaService,
+    private readonly profile: ProfileService,
+  ) {}
 
   @Post('register')
   register(@Body() dto: RegisterDto, @Req() req: Request) {
@@ -49,6 +58,14 @@ export class AuthController {
   @HttpCode(200)
   login(@Body() dto: LoginDto, @Req() req: Request) {
     return this.auth.login(dto, req.ip, req.headers['user-agent']);
+  }
+
+  @Get('captcha')
+  // SVG generation is CPU-bound and the endpoint is unauthenticated (UC-01.01):
+  // a tight per-IP window on top of the global throttle.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  captcha() {
+    return this.captchaService.issue();
   }
 
   @Post('refresh-token')
@@ -122,7 +139,17 @@ export class AuthController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   me(@CurrentUser() user: { id: string }) {
-    return this.auth.me(user.id);
+    return this.profile.getMe(user.id);
+  }
+
+  @Patch('profile')
+  @UseGuards(JwtAuthGuard)
+  updateProfile(
+    @CurrentUser() user: { id: string },
+    @Body() dto: UpdateProfileDto,
+    @Req() req: Request,
+  ) {
+    return this.profile.updateProfile(user.id, dto, req.ip);
   }
 
   @Get('me/audit-log')

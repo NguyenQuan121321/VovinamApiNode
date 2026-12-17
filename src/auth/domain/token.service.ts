@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
-import type { UserRole } from '@prisma/client';
 import { parseDurationSeconds } from '../../common/duration';
 import { EnvService } from '../../config/env.service';
 
 export interface AccessTokenClaims extends JwtPayload {
   sub: string;
-  role: UserRole;
+  /** Role CODE (dynamic RBAC, V20-02): the linked roles row's code or the legacy enum. */
+  role: string;
   type: 'access';
   jti: string;
   sid: string;
@@ -48,7 +48,7 @@ export class TokenService {
   }
 
   signAccessToken(
-    user: { id: string; role: UserRole; pwdVersion: number },
+    user: { id: string; role: string; pwdVersion: number },
     sessionId: string,
   ): string {
     return jwt.sign(

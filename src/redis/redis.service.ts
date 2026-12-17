@@ -35,7 +35,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(env: EnvService) {
     // lazyConnect: nothing is attempted until onModuleInit decides to, so an
     // unreachable Redis fails the boot at once instead of after a retry loop.
-    this.client = new Redis(env.redisUrl, { lazyConnect: true });
+    // maxRetriesPerRequest/connectTimeout (V20-02) bound runtime Redis outages
+    // so login and /readyz fail closed with 503 promptly instead of stalling.
+    this.client = new Redis(env.redisUrl, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 2,
+      connectTimeout: 3_000,
+    });
     // Without a listener ioredis prints every connection problem as an unhandled event.
     this.client.on('error', (error: Error) => {
       this.lastConnectionError = describe(error);

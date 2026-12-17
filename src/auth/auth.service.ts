@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Logger } from 'pino';
 import bcrypt from 'bcryptjs';
-import type { User } from '@prisma/client';
+import { Prisma, type User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { EnvService } from '../config/env.service';
 import { APP_LOGGER } from '../logging/pino-logger.factory';
@@ -19,6 +20,14 @@ import { MAIL_PORT } from './mail/mail.port';
 import { validatePasswordPolicy } from './domain/password-policy';
 import { RefreshTokenService } from './domain/refresh-token.service';
 import { TokenService, type ActionPurpose } from './domain/token.service';
+import { CAPTCHA_THRESHOLD, LOCK_THRESHOLD, LoginThrottleService } from './login-throttle.service';
+import { CaptchaService } from './captcha.service';
+import {
+  isValidPhone,
+  normalizePhone,
+  parseIdentifier,
+  type Identifier,
+} from './domain/identifier';
 import type {
   ChangeEmailRequestDto,
   ChangePasswordDto,
@@ -44,6 +53,10 @@ const USED_TOKEN_RETENTION_MS = 7 * 86_400_000;
 const NEW_IP_WINDOW_DAYS = 30;
 export const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
 export const INVALID_TOKEN_MESSAGE = 'Invalid or expired token';
+/** UC-01.01 A4: the locked answer is identical for existing and unknown identifiers. */
+export const LOCKED_MESSAGE = 'Too many failed login attempts';
+/** UC-01.01 A3: the captcha-required answer never reveals identifier existence. */
+export const CAPTCHA_REQUIRED_MESSAGE = 'CAPTCHA required';
 
 export interface SessionTokens {
   accessToken: string;
@@ -51,9 +64,20 @@ export interface SessionTokens {
   sessionId: string;
 }
 
+/** One selectable account of a requiresAccountSelection list (UC-01.01 A1). */
+export interface AccountChoice {
+  accountId: string;
+  email: string;
+  fullName: string | null;
+  role: string;
+  scopeLevel: string | null;
+}
+
 export interface LoginResult {
   tokens?: SessionTokens;
-  user: PublicUser;
+  user?: PublicUser;
+  requiresAccountSelection?: boolean;
+  accounts?: AccountChoice[];
 }
 
 export interface PublicUser {
@@ -63,6 +87,8 @@ export interface PublicUser {
   emailVerified: boolean;
   createdAt: Date;
 }
+
+type LoginCandidate = User & { roleRef?: { code: string } | null };
 
 @Injectable()
 export class AuthService {
@@ -74,6 +100,8 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly refreshTokens: RefreshTokenService,
     private readonly audit: AuditService,
+    private readonly throttle: LoginThrottleService,
+    private readonly captcha: CaptchaService,
     @Inject(MAIL_PORT) private readonly mail: MailPort,
     @Inject(SHARED_STORE) private readonly store: SharedStore,
     @Inject(APP_LOGGER) private readonly logger: Logger,
@@ -96,6 +124,14 @@ export class AuthService {
       // Minors never self-register (plan 7.1 / S-06): a parent registers and links them.
       throw new BadRequestException('Students under 18 must be registered by a parent or guardian');
     }
+    let phone: string | null = null;
+    if (dto.phone !== undefined && dto.phone !== '') {
+      phone = normalizePhone(dto.phone);
+      if (!isValidPhone(phone)) {
+        throw new BadRequestException('Invalid phone number format');
+      }
+      await this.assertPhoneCap(phone);
+    }
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing !== null) {
       // Anti-enumeration: identical response either way; the existing account is notified.
@@ -108,11 +144,31 @@ export class AuthService {
       );
       return { email: dto.email, requiresVerification: true };
     }
+    const person = await this.createPersonSafely({
+      fullName: dto.fullName,
+      email: dto.email.toLowerCase(),
+      phone,
+    });
+    const role = await this.prisma.role.findUnique({
+      where: { code: dto.role },
+      select: { id: true },
+    });
+    const defaultProvince =
+      (await this.prisma.province.findUnique({ where: { code: 'HCM' }, select: { id: true } })) ??
+      (await this.prisma.province.findFirst({
+        where: { status: 'ACTIVE' },
+        orderBy: [{ code: 'asc' }],
+        select: { id: true },
+      }));
     const user = await this.prisma.user.create({
       data: {
         email: dto.email,
         passwordHash: await bcrypt.hash(dto.password, BCRYPT_COST),
         role: dto.role,
+        personId: person.id,
+        roleId: role?.id,
+        provinceId: defaultProvince?.id ?? null,
+        scopeLevel: 'SELF',
       },
     });
     const token = this.tokens.signActionToken(user.id, 'VERIFY_EMAIL', VERIFY_EMAIL_TTL_SECONDS);
@@ -124,6 +180,48 @@ export class AuthService {
     );
     this.audit.record({ userId: user.id, event: 'register', success: true, ip });
     return { email: user.email, requiresVerification: true };
+  }
+
+  /**
+   * Identity row for a new account (v20 `people`). When another identity already
+   * holds the lowercased email (case-twin registration), the new identity is
+   * created without an email: the account keeps its exact users.email for login
+   * and nothing else is claimed (same posture as the migration's case-twin
+   * resolution).
+   */
+  private async createPersonSafely(data: {
+    fullName: string;
+    email: string;
+    phone: string | null;
+  }): Promise<{ id: string }> {
+    try {
+      return await this.prisma.person.create({ data, select: { id: true } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return this.prisma.person.create({
+          data: { ...data, email: null },
+          select: { id: true },
+        });
+      }
+      throw error;
+    }
+  }
+
+  /** R8: refuses to attach a phone when the active-account cap is already reached. */
+  private async assertPhoneCap(phone: string, excludePersonId?: string): Promise<void> {
+    const count = await this.prisma.user.count({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        person: {
+          phone,
+          ...(excludePersonId === undefined ? {} : { id: { not: excludePersonId } }),
+        },
+      },
+    });
+    if (count >= this.env.authMaxAccountsPerPhone) {
+      throw new BadRequestException('Phone number is linked to too many accounts');
+    }
   }
 
   async verifyEmail(dto: VerifyEmailDto, ip?: string): Promise<{ emailVerified: boolean }> {
@@ -236,18 +334,87 @@ export class AuthService {
 
   // ── Login / refresh / logout ─────────────────────────────────────────────────
 
+  /**
+   * UC-01.01 v20: email OR Vietnamese-phone login with the Redis failure counter,
+   * one-shot SVG CAPTCHA from the 3rd failure and the 10-minute lock (HTTP 423).
+   * When several active accounts share a phone and the password matches more than
+   * one, the answer is a selection list — the follow-up call re-submits the
+   * identifier + password + accountId and the password is re-verified against
+   * THAT account before any session is issued (never a session from the id alone).
+   */
   async login(dto: LoginDto, ip?: string, userAgent?: string): Promise<LoginResult> {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (user === null) {
-      await bcrypt.compare(dto.password, DUMMY_BCRYPT_HASH);
-      this.audit.record({ event: 'login_failed', success: false, ip, detail: 'unknown account' });
+    const rawIdentifier = dto.identifier ?? dto.email;
+    if (rawIdentifier === undefined || rawIdentifier === '') {
+      throw new BadRequestException('identifier or email is required');
+    }
+    const identifier = parseIdentifier(rawIdentifier);
+    if (identifier === null) {
+      throw new BadRequestException('Invalid identifier format');
+    }
+
+    // Lock check first (UC-01.01 basic flow step 4): a locked identifier never
+    // reaches credential verification. The answer is identical for unknown
+    // identifiers (nothing is revealed).
+    const lockSeconds = await this.throttle.lockRemainingSeconds(identifier.value);
+    if (lockSeconds > 0) {
+      throw new HttpException(
+        {
+          message: LOCKED_MESSAGE,
+          data: { locked: true, retryAfterSeconds: lockSeconds },
+        },
+        423,
+      );
+    }
+
+    await this.enforceCaptchaGate(identifier.value, dto);
+
+    const candidates = await this.resolveAccounts(identifier);
+    const targeted =
+      dto.accountId === undefined ? candidates : candidates.filter((u) => u.id === dto.accountId);
+
+    const matches: LoginCandidate[] = [];
+    for (const candidate of targeted) {
+      if (await bcrypt.compare(dto.password, candidate.passwordHash)) {
+        matches.push(candidate);
+      }
+    }
+    if (matches.length === 0) {
+      if (targeted.length === 0) {
+        // Timing equalization for unknown identifiers or non-matching accountId (plan 4.1 / S-09).
+        await bcrypt.compare(dto.password, DUMMY_BCRYPT_HASH);
+      }
+      await this.registerLoginFailure(
+        identifier,
+        ip,
+        targeted.length === 1 ? targeted[0] : undefined,
+      );
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
-    const passwordOk = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!passwordOk) {
-      await this.registerFailedAttempt(user, ip);
-      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
+
+    if (matches.length > 1) {
+      // UC-01.01 A1: several active accounts match — no session, no failure count
+      // (the password was correct). The list is capped by the R8 limit.
+      this.audit.record({ event: 'login_account_selection', success: true, ip });
+      const persons = await this.prisma.person.findMany({
+        where: {
+          id: { in: matches.map((m) => m.personId).filter((id): id is string => id !== null) },
+        },
+        select: { id: true, fullName: true },
+      });
+      const nameByPerson = new Map(persons.map((person) => [person.id, person.fullName]));
+      return {
+        requiresAccountSelection: true,
+        accounts: matches.slice(0, this.env.authMaxAccountsPerPhone).map((user) => ({
+          accountId: user.id,
+          email: user.email,
+          fullName: user.personId !== null ? (nameByPerson.get(user.personId) ?? null) : null,
+          role: user.roleRef?.code ?? user.role,
+          scopeLevel: user.scopeLevel ?? null,
+        })),
+      };
     }
+    const user = matches[0] as LoginCandidate;
+
     if (user.deletedAt !== null || !user.isActive) {
       await this.notify(
         user.email,
@@ -262,6 +429,10 @@ export class AuthService {
         ip,
         detail: 'disabled',
       });
+      const count = await this.throttle.recordFailure(identifier.value);
+      if (count >= LOCK_THRESHOLD) {
+        throw await this.lockedException(identifier.value);
+      }
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
     if (user.lockedUntil !== null && user.lockedUntil > new Date()) {
@@ -272,6 +443,10 @@ export class AuthService {
         'Your account is temporarily locked after repeated failed sign-ins. Try again later.',
       );
       this.audit.record({ userId: user.id, event: 'login_locked', success: false, ip });
+      const count = await this.throttle.recordFailure(identifier.value);
+      if (count >= LOCK_THRESHOLD) {
+        throw await this.lockedException(identifier.value);
+      }
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
     if (user.emailVerifiedAt === null) {
@@ -288,20 +463,131 @@ export class AuthService {
         ip,
         detail: 'unverified',
       });
+      const count = await this.throttle.recordFailure(identifier.value);
+      if (count >= LOCK_THRESHOLD) {
+        throw await this.lockedException(identifier.value);
+      }
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
 
+    // Success (UC-01.01 postcondition): clear the failure counter, then issue.
+    await this.throttle.clearFailures(identifier.value);
     const tokens = await this.issueSession(user.id, ip, userAgent);
     await this.alertOnNewIp(user, ip);
     this.audit.record({ userId: user.id, event: 'login', success: true, ip });
-    return { tokens, user: toPublicUser(user) };
+    return { tokens, user: toPublicUser(user, user.roleRef?.code ?? user.role) };
+  }
+
+  /**
+   * CAPTCHA gate (UC-01.01 A3): from the 3rd recorded failure every attempt must
+   * carry token + answer. A missing challenge is a malformed request (400, no
+   * attempt consumed); a wrong/expired/reused one IS a failed attempt (400 with
+   * the remaining attempts, or the 423 lock when it reaches the threshold).
+   */
+  private async enforceCaptchaGate(identifier: string, dto: LoginDto): Promise<void> {
+    const failCount = await this.throttle.failCount(identifier);
+    if (failCount < CAPTCHA_THRESHOLD) {
+      return;
+    }
+    const remaining = Math.max(0, LOCK_THRESHOLD - failCount);
+    if (dto.captchaToken === undefined || dto.captchaAnswer === undefined) {
+      throw new HttpException(
+        {
+          message: CAPTCHA_REQUIRED_MESSAGE,
+          data: { captchaRequired: true, remainingAttempts: remaining },
+        },
+        400,
+      );
+    }
+    const solved = await this.captcha.consume(dto.captchaToken, dto.captchaAnswer);
+    if (!solved) {
+      const count = await this.throttle.recordFailure(identifier);
+      if (count >= LOCK_THRESHOLD) {
+        throw await this.lockedException(identifier);
+      }
+      throw new HttpException(
+        {
+          message: CAPTCHA_REQUIRED_MESSAGE,
+          data: { captchaRequired: true, remainingAttempts: Math.max(0, LOCK_THRESHOLD - count) },
+        },
+        400,
+      );
+    }
+  }
+
+  /** Records one failed attempt against the identifier; answers 423 at the threshold. */
+  private async registerLoginFailure(
+    identifier: Identifier,
+    ip: string | undefined,
+    targetUser: User | undefined,
+  ): Promise<void> {
+    const count = await this.throttle.recordFailure(identifier.value);
+    if (targetUser !== undefined) {
+      // Per-account DB lockout stays on the single-target (email) path — it keeps
+      // the ACCOUNT_LOCKED alert and the account state; phone logins are protected
+      // by the identifier counter alone (V20-02 decisions).
+      await this.registerFailedAttempt(targetUser, ip);
+    } else {
+      this.audit.record({ event: 'login_failed', success: false, ip, detail: 'unknown account' });
+    }
+    if (count >= LOCK_THRESHOLD) {
+      throw await this.lockedException(identifier.value);
+    }
+  }
+
+  private async lockedException(identifier: string): Promise<HttpException> {
+    const retryAfterSeconds = await this.throttle.lockRemainingSeconds(identifier);
+    return new HttpException(
+      { message: LOCKED_MESSAGE, data: { locked: true, retryAfterSeconds } },
+      423,
+    );
+  }
+
+  /**
+   * Candidate accounts for an identifier (UC-01.01 step 5). Emails resolve
+   * exactly (legacy posture) first, then through the linked identity's
+   * lowercased email; phones resolve through people.phone (normalized), bounded
+   * by the R8 cap. Only ACTIVE, non-deleted accounts are candidates.
+   */
+  private async resolveAccounts(identifier: Identifier): Promise<LoginCandidate[]> {
+    if (identifier.kind === 'email') {
+      const byEmail = await this.prisma.user.findUnique({
+        where: { email: identifier.value },
+        include: { roleRef: { select: { code: true } } },
+      });
+      if (byEmail !== null) {
+        return [byEmail];
+      }
+      const person = await this.prisma.person.findUnique({
+        where: { email: identifier.value },
+        include: { userAccount: { include: { roleRef: { select: { code: true } } } } },
+      });
+      return person?.userAccount !== null && person?.userAccount !== undefined
+        ? [person.userAccount]
+        : [];
+    }
+    // Phone login (UC-01.01 A1): only ACTIVE, non-deleted accounts are selectable
+    // candidates, bounded by the R8 per-phone cap.
+    return this.prisma.user.findMany({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        person: { phone: identifier.value },
+      },
+      include: { roleRef: { select: { code: true } } },
+      orderBy: { createdAt: 'asc' },
+      take: this.env.authMaxAccountsPerPhone,
+    });
   }
 
   /** Issues a session plus access/refresh pair. Caller must have fully authenticated the user. */
   async issueSession(userId: string, ip?: string, userAgent?: string): Promise<SessionTokens> {
     const expiresAt = new Date(Date.now() + this.refreshTtlSeconds * 1000);
     const refreshToken = this.refreshTokens.generate();
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { roleRef: { select: { code: true } } },
+    });
     const session = await this.prisma.$transaction(async (tx) => {
       const created = await tx.session.create({ data: { userId, ip, userAgent, expiresAt } });
       await tx.refreshToken.create({
@@ -314,8 +600,12 @@ export class AuthService {
       });
       return created;
     });
+    const roleCode = user.roleRef?.code ?? user.role;
     return {
-      accessToken: this.tokens.signAccessToken(user, session.id),
+      accessToken: this.tokens.signAccessToken(
+        { id: user.id, role: roleCode, pwdVersion: user.pwdVersion },
+        session.id,
+      ),
       refreshToken,
       sessionId: session.id,
     };
@@ -330,7 +620,7 @@ export class AuthService {
     const tokenHash = this.refreshTokens.hash(refreshToken);
     const row = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
-      include: { user: true },
+      include: { user: { include: { roleRef: { select: { code: true } } } } },
     });
     if (row === null) {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
@@ -378,8 +668,12 @@ export class AuthService {
         data: { lastActiveAt: new Date() },
       }),
     ]);
+    const roleCode = user.roleRef?.code ?? user.role;
     return {
-      accessToken: this.tokens.signAccessToken(user, row.sessionId),
+      accessToken: this.tokens.signAccessToken(
+        { id: user.id, role: roleCode, pwdVersion: user.pwdVersion },
+        row.sessionId,
+      ),
       refreshToken: nextRefresh,
       sessionId: row.sessionId,
     };
@@ -458,11 +752,6 @@ export class AuthService {
       data: { revoked: true },
     });
     this.audit.record({ userId, event: 'session_revoked', success: true, ip, detail: sessionId });
-  }
-
-  async me(userId: string): Promise<PublicUser> {
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    return toPublicUser(user);
   }
 
   async auditLog(
@@ -741,11 +1030,11 @@ export class AuthService {
   }
 }
 
-export function toPublicUser(user: User): PublicUser {
+export function toPublicUser(user: User, roleCode?: string): PublicUser {
   return {
     id: user.id,
     email: user.email,
-    role: user.role,
+    role: roleCode ?? user.role,
     emailVerified: user.emailVerifiedAt !== null,
     createdAt: user.createdAt,
   };

@@ -20,6 +20,8 @@ export interface Env {
   APP_ENCRYPTION_KEY?: string;
   MAX_LOGIN_ATTEMPTS: number;
   LOGIN_LOCKOUT_DURATION: string;
+  /** R8 (UC-01.01): cap on active accounts sharing one phone number. */
+  AUTH_MAX_ACCOUNTS_PER_PHONE: number;
   RATE_LIMIT_TTL_SECONDS: number;
   RATE_LIMIT_MAX_REQUESTS: number;
   /** Strict per-IP window for the /auth surface only (login, register, tokens). */
@@ -97,6 +99,9 @@ export const envSchema = Joi.object({
     .when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: optionalString }),
   MAX_LOGIN_ATTEMPTS: Joi.number().integer().min(1).max(20).default(5),
   LOGIN_LOCKOUT_DURATION: Joi.string().default('15m'),
+  // R8 (audit): bounds the bcrypt fan-out of multi-account phone logins. New
+  // accounts are refused beyond the cap and the login selection list is capped.
+  AUTH_MAX_ACCOUNTS_PER_PHONE: Joi.number().integer().min(1).max(50).default(10),
   RATE_LIMIT_TTL_SECONDS: Joi.number().integer().min(1).default(60),
   RATE_LIMIT_MAX_REQUESTS: Joi.number().integer().min(1).default(100),
   AUTH_IP_LIMIT_MAX: Joi.number().integer().min(1).default(30),

@@ -5,6 +5,7 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   MaxLength,
   MinLength,
@@ -61,15 +62,78 @@ export class RegisterDto {
 }
 
 export class LoginDto {
-  @ApiProperty({ description: 'Account email.', example: 'thao.vovan@example.com' })
-  @IsEmail()
-  email!: string;
+  @ApiPropertyOptional({
+    description:
+      'Email or Vietnamese phone number (+84/84 are normalized to 0). Either this or the legacy "email" field is required.',
+    example: '0901234567',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  identifier?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Legacy login identifier field (email or Vietnamese phone; +84/84 normalized to 0), kept for backward compatibility.',
+    example: 'thao.vovan@example.com',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  email?: string;
 
   @ApiProperty({ description: 'Account password (plaintext over TLS).', example: 'VoSinh2026!x' })
   @IsString()
   @MinLength(1)
   @MaxLength(128)
   password!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Account id chosen from a requiresAccountSelection list. The password is re-verified against this account; a session is never issued from the id alone.',
+    example: '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+  })
+  @IsOptional()
+  @IsUUID()
+  accountId?: string;
+
+  @ApiPropertyOptional({
+    description: 'CAPTCHA token from GET /auth/captcha; required from the 3rd failed attempt.',
+    example: 'b1946ac92492d2347c6235b4dce1cf66',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(10, 64)
+  captchaToken?: string;
+
+  @ApiPropertyOptional({
+    description: 'The 5 characters shown in the CAPTCHA SVG (case-insensitive).',
+    example: 'K7M2P',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 10)
+  captchaAnswer?: string;
+}
+
+export class UpdateProfileDto {
+  @ApiPropertyOptional({
+    description: 'New full display name (trimmed, 2..150 characters).',
+    example: 'Võ Văn Thảo',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(2, 150)
+  fullName?: string;
+
+  @ApiPropertyOptional({
+    description: 'New contact phone; +84/84 are normalized to 0 before storing.',
+    example: '0901234567',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  phone?: string;
 }
 
 export class RefreshTokenDto {

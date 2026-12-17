@@ -7,7 +7,16 @@ import type { TokenService } from '../domain/token.service';
 
 describe('JwtAuthGuard', () => {
   const validClaims = { sub: 'u-1', jti: 'j-1', sid: 's-1', pwdver: 1 };
-  const activeUser = { id: 'u-1', role: 'STUDENT', pwdVersion: 1, deletedAt: null, isActive: true };
+  const activeUser = {
+    id: 'u-1',
+    role: 'STUDENT',
+    roleId: 'role-student',
+    managesGlobalRoles: false,
+    pwdVersion: 1,
+    deletedAt: null,
+    isActive: true,
+    roleRef: { id: 'role-student', code: 'STUDENT' },
+  };
   const activeSession = { id: 's-1', revoked: false, expiresAt: new Date(Date.now() + 86_400_000) };
 
   const store = new InMemorySharedStore();
@@ -15,6 +24,7 @@ describe('JwtAuthGuard', () => {
   const prisma = {
     user: { findUnique: jest.fn() },
     session: { findUnique: jest.fn() },
+    role: { findUnique: jest.fn() },
   };
   const guard = new JwtAuthGuard(
     tokenService as unknown as TokenService,
@@ -34,16 +44,50 @@ describe('JwtAuthGuard', () => {
     tokenService.verify.mockReturnValue(validClaims);
     prisma.user.findUnique.mockResolvedValue(activeUser);
     prisma.session.findUnique.mockResolvedValue(activeSession);
+    prisma.role.findUnique.mockResolvedValue(null);
   });
 
-  it('attaches the authenticated user on success', async () => {
+  it('attaches the authenticated user with dynamic role code and flags on success', async () => {
     const ctx = makeContext({ authorization: 'Bearer tok' });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
     expect((ctx.switchToHttp().getRequest() as AuthenticatedRequest).user).toEqual({
       id: 'u-1',
       role: 'STUDENT',
+      roleId: 'role-student',
+      managesGlobalRoles: false,
       sessionId: 's-1',
       jti: 'j-1',
+    });
+  });
+
+  it('prefers dynamic roleRef.code over the legacy enum sentinel and falls back when unlinked', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...activeUser,
+      role: 'DYNAMIC',
+      roleId: 'role-custom',
+      managesGlobalRoles: true,
+      roleRef: { id: 'role-custom', code: 'R-CUSTOM01' },
+    });
+    const ctx1 = makeContext({ authorization: 'Bearer tok' });
+    await guard.canActivate(ctx1);
+    expect((ctx1.switchToHttp().getRequest() as AuthenticatedRequest).user).toMatchObject({
+      role: 'R-CUSTOM01',
+      roleId: 'role-custom',
+      managesGlobalRoles: true,
+    });
+
+    // Legacy account without role_id resolves the system role id by code.
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...activeUser,
+      roleId: null,
+      roleRef: null,
+    });
+    prisma.role.findUnique.mockResolvedValueOnce({ id: 'role-student-sys' });
+    const ctx2 = makeContext({ authorization: 'Bearer tok' });
+    await guard.canActivate(ctx2);
+    expect((ctx2.switchToHttp().getRequest() as AuthenticatedRequest).user).toMatchObject({
+      role: 'STUDENT',
+      roleId: 'role-student-sys',
     });
   });
 
