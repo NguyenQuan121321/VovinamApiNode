@@ -7,6 +7,12 @@ describe('Billing and payments controllers', () => {
     list: jest.fn().mockResolvedValue({ items: [], total: 0 }),
     getById: jest.fn().mockResolvedValue({ id: 'inv-1' }),
     create: jest.fn().mockResolvedValue({ id: 'inv-1' }),
+    createBatch: jest.fn().mockResolvedValue({ createdCount: 1, skipped: [] }),
+    createOtherFees: jest
+      .fn()
+      .mockResolvedValue({ createdCount: 1, totalAmount: 350000, items: [] }),
+    update: jest.fn().mockResolvedValue({ id: 'inv-1' }),
+    remove: jest.fn().mockResolvedValue({ id: 'inv-1', deleted: true }),
     generateMonthly: jest.fn().mockResolvedValue({ created: 1 }),
     revenue: jest.fn().mockResolvedValue({ rows: [] }),
     tuitionReport: jest.fn().mockResolvedValue({ month: 9, year: 2026, collectedVnd: 0 }),
@@ -46,6 +52,36 @@ describe('Billing and payments controllers', () => {
       items: [],
     } as never);
     expect(billing.create).toHaveBeenCalled();
+
+    await billingController.createBatch(user, {
+      classId: 'c-1',
+      period: '2026-10',
+      dueDate: '2026-10-10',
+    });
+    expect(billing.createBatch).toHaveBeenCalledWith(user, {
+      classId: 'c-1',
+      period: '2026-10',
+      dueDate: '2026-10-10',
+    });
+
+    await billingController.createOtherFees(user, {
+      title: 'Uniform',
+      feeType: 'UNIFORM',
+      amount: 350000,
+      dueDate: '2026-10-10',
+      classId: 'c-1',
+    });
+    expect(billing.createOtherFees).toHaveBeenCalled();
+
+    await billingController.update(user, '3f2504e0-4f89-11d3-9a0c-0305e82c3301', {
+      dueDate: '2026-10-20',
+    });
+    expect(billing.update).toHaveBeenCalledWith(user, '3f2504e0-4f89-11d3-9a0c-0305e82c3301', {
+      dueDate: '2026-10-20',
+    });
+
+    await billingController.remove(user, '3f2504e0-4f89-11d3-9a0c-0305e82c3301');
+    expect(billing.remove).toHaveBeenCalledWith(user, '3f2504e0-4f89-11d3-9a0c-0305e82c3301');
 
     await billingController.generateMonthly(user, { month: 10, year: 2026, classIds: ['c-1'] });
     expect(billing.generateMonthly).toHaveBeenCalledWith(user, {
