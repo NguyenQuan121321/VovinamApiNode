@@ -1015,7 +1015,7 @@ model LeaveRequest {
   reviewedName      String?            @map("reviewed_name") @db.VarChar(150)
   reviewedRole      String?            @map("reviewed_role") @db.VarChar(50)
   reviewedAt        DateTime?
-  reviewNote        String?            @map("review_note") @db.VarChar(500)
+  reviewNote        String?            @db.VarChar(500)
   createdAt         DateTime           @default(now()) @map("created_at")
   updatedAt         DateTime           @updatedAt @map("updated_at")
 
