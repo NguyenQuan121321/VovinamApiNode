@@ -450,6 +450,14 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   AdminUsers: 'Scoped user account directory/management and the system-wide audit log.',
   Roles: 'Dynamic role catalog (system and custom roles with server-generated codes).',
   Permissions: 'Runtime module x role permission matrix (VCEDAP).',
+  Wards: 'Province-scoped administrative wards with server-generated codes.',
+  Clubs: 'Ward-scoped clubs and multi-club instructor assignments.',
+  Venues: 'Province-scoped training venues referenced by classes and schedules.',
+  Provinces: 'Read-only province directory scoped to the caller.',
+  Organization: 'Hierarchical Province -> Wards -> Clubs navigation tree.',
+  Lookups: 'Scope-filtered UI reference lookups without cross-unit exposure.',
+  Masters: 'Ward-level master (Võ sư) profiles and master_wards assignments.',
+  Instructors: 'Instructor (Huấn luyện viên) profiles and session revocation on pause.',
   Students: 'Student profiles: directory, self-service, invite codes and soft deletion.',
   Parents: 'Parent linking via single-use invite codes and child visibility.',
   Classes: 'Classes and their weekly schedules.',
@@ -961,6 +969,467 @@ export const CONTRACT: Record<string, OpContract> = {
       },
     ],
     errors: [E401, E403],
+  },
+
+  // ── Wards ─────────────────────────────────────────────────────────────────
+  'GET /api/v1/wards': {
+    summary: 'List wards',
+    description:
+      'Paginated list of wards scoped to ADMIN province or MASTER assigned wards, filterable by search, status, provinceId, or classId.',
+    auth: 'bearer',
+    data: page(ref('WardResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on code, name, or address.',
+        schema: s('Search text.', 'Bến Nghé'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'classId',
+        description: 'Filter wards hosting a class UUID.',
+        schema: uuid('Class UUID.'),
+      },
+      {
+        name: 'provinceId',
+        description: 'Filter by province UUID.',
+        schema: uuid('Province UUID.'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/wards': {
+    summary: 'Create a ward (ADMIN)',
+    description:
+      'Creates a ward in the province with a server-generated read-only code (W-xxxxxxxx). Restricted to ADMIN with DB permission wards:C.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    status: 201,
+    data: ref('WardResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { name: 'Phường Bến Nghé', address: '45 Lê Lợi, Q.1', status: 'ACTIVE' },
+  },
+  'GET /api/v1/wards/{id}': {
+    summary: 'Get ward detail',
+    description:
+      'Returns ward details and assigned master summary. Foreign or unassigned wards answer the uniform 404.',
+    auth: 'bearer',
+    data: ref('WardResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/wards/{id}': {
+    summary: 'Update a ward (ADMIN)',
+    description:
+      'Updates ward name, address, or status (code is read-only and immutable). Restricted to ADMIN with DB permission wards:E.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: ref('WardResponse'),
+    errors: [E400, E401, E403, E404],
+    requestExample: { name: 'Phường Đa Kao', status: 'ACTIVE' },
+  },
+  'DELETE /api/v1/wards/{id}': {
+    summary: 'Delete a ward (ADMIN)',
+    description:
+      'Deletes an unused ward. Returns 409 when clubs, exams, users, or master assignments depend on it.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted ward UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+
+  // ── Clubs ─────────────────────────────────────────────────────────────────
+  'GET /api/v1/clubs': {
+    summary: 'List clubs',
+    description:
+      'Paginated list of clubs scoped to ADMIN province or MASTER assigned wards, filterable by search, status, wardId, or classId.',
+    auth: 'bearer',
+    data: page(ref('ClubResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on code, name, or address.',
+        schema: s('Search text.', 'Tao Đàn'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward UUID.') },
+      {
+        name: 'classId',
+        description: 'Filter clubs containing a class UUID.',
+        schema: uuid('Class UUID.'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/clubs': {
+    summary: 'Create a club',
+    description:
+      'Creates a club inside an accessible ward with a server-generated read-only code (C-xxxxxxxx), required address, and optional monthlyTuition/scheduleSlots.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('ClubResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      wardId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05',
+      name: 'CLB Vovinam Tao Đàn',
+      address: '12 Đường Võ Đạo, Q.1',
+      monthlyTuition: 300000,
+    },
+  },
+  'GET /api/v1/clubs/{id}': {
+    summary: 'Get club detail',
+    description:
+      'Returns club details, class count, and assigned instructors. Foreign or unassigned clubs answer the uniform 404.',
+    auth: 'bearer',
+    data: ref('ClubResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/clubs/{id}': {
+    summary: 'Update a club',
+    description:
+      'Updates club name, address, wardId (same province), monthlyTuition, scheduleSlots, or status. Code remains read-only.',
+    auth: 'bearer',
+    data: ref('ClubResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { name: 'CLB Vovinam Tao Đàn 2', monthlyTuition: 350000 },
+  },
+  'DELETE /api/v1/clubs/{id}': {
+    summary: 'Delete a club',
+    description:
+      'Deletes an unused club within caller scope. Returns 409 when classes, users, instructors, or exam records reference it.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/clubs/{id}/instructors': {
+    summary: 'Assign an instructor to a club',
+    description:
+      'Assigns an active instructor to an additional club in club_instructors after verifying no cross-club weekly schedule overlap.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('ClubInstructorAssignmentResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { instructorId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06' },
+  },
+  'DELETE /api/v1/clubs/{id}/instructors/{instructorId}': {
+    summary: 'Unassign an instructor from a club',
+    description:
+      'Removes a club_instructors assignment when the instructor does not own active classes or upcoming scheduled sessions in that club.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['clubId', 'instructorId', 'unassigned'],
+      properties: {
+        clubId: s('Club UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07'),
+        instructorId: s('Instructor UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06'),
+        unassigned: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+
+  // ── Venues ────────────────────────────────────────────────────────────────
+  'GET /api/v1/venues': {
+    summary: 'List training venues',
+    description:
+      'Paginated list of province-scoped training venues (R2 gap resolution), filterable by search, status, and provinceId.',
+    auth: 'bearer',
+    data: page(ref('VenueResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on name, locationKey, or address.',
+        schema: s('Search text.', 'Nhà thi đấu'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'provinceId',
+        description: 'Filter by province UUID.',
+        schema: uuid('Province UUID.'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/venues': {
+    summary: 'Create a training venue',
+    description:
+      'Creates a province-scoped training venue with an automatically normalized locationKey when omitted.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('VenueResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { name: 'Nhà thi đấu Quận 1', address: '123 Nguyễn Du, Q.1' },
+  },
+  'GET /api/v1/venues/{id}': {
+    summary: 'Get venue detail',
+    description:
+      'Returns venue metadata and reference counts within the caller province. Foreign venues answer 404.',
+    auth: 'bearer',
+    data: ref('VenueResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/venues/{id}': {
+    summary: 'Update a training venue',
+    description: 'Updates venue name, locationKey, address, or status within the caller province.',
+    auth: 'bearer',
+    data: ref('VenueResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { address: '125 Nguyễn Du, Q.1' },
+  },
+  'DELETE /api/v1/venues/{id}': {
+    summary: 'Delete a training venue',
+    description:
+      'Deletes an unused venue within the caller province. Returns 409 when classes or training schedules reference it.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted venue UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a08'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+
+  // ── Provinces, Organization & Lookups ─────────────────────────────────────
+  'GET /api/v1/provinces': {
+    summary: 'List provinces (read-only)',
+    description:
+      'Read-only paginated list of provinces scoped to the caller (R2 reference lookup; scoped callers see only their own province).',
+    auth: 'bearer',
+    data: page(ref('ProvinceResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on code or name.',
+        schema: s('Search text.', 'HCM'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+    ],
+    errors: [E400, E401],
+  },
+  'GET /api/v1/organization/navigation': {
+    summary: 'Get organization navigation tree',
+    description:
+      'Returns the hierarchical Province -> Wards -> Clubs tree filtered strictly to the caller allowed scope.',
+    auth: 'bearer',
+    data: ref('OrganizationNavigationResponse'),
+    errors: [E401, E403],
+  },
+  'GET /api/v1/lookups': {
+    summary: 'Get scoped UI lookups',
+    description:
+      'Returns scope-filtered reference lists (beltRanks, provinces, venues, wards, clubs, classes, instructors, roles) for UI dropdowns without leaking out-of-scope records or PII.',
+    auth: 'bearer',
+    data: ref('LookupsResponse'),
+    errors: [E401],
+  },
+
+  // ── Masters ───────────────────────────────────────────────────────────────
+  'GET /api/v1/masters': {
+    summary: 'List master profiles',
+    description:
+      'Paginated list of master (Võ sư) profiles scoped to ADMIN province or MASTER assigned wards (0 assigned wards yields an empty dataset).',
+    auth: 'bearer',
+    data: page(ref('MasterResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on name, email, phone, or qualification.',
+        schema: s('Search text.', 'An'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      { name: 'wardId', description: 'Filter by assigned ward UUID.', schema: uuid('Ward UUID.') },
+      {
+        name: 'classId',
+        description: 'Filter masters overseeing a class UUID.',
+        schema: uuid('Class UUID.'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/masters': {
+    summary: 'Create a master profile',
+    description:
+      'Creates a master profile with optional email/phone, optional qualification, and zero or more assigned wards in master_wards.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('MasterResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      fullName: 'Nguyễn Minh An',
+      email: 'master.an@example.com',
+      phone: '0901234567',
+      qualification: 'Chuẩn Hồng đai',
+      wardIds: [],
+    },
+  },
+  'GET /api/v1/masters/{id}': {
+    summary: 'Get master detail',
+    description:
+      'Returns master profile and assigned wards. Out-of-scope masters answer the uniform 404.',
+    auth: 'bearer',
+    data: ref('MasterResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/masters/{id}': {
+    summary: 'Update a master profile',
+    description:
+      'Updates master details, status, or assigned wards. Setting status to PAUSED suspends the linked user account and revokes all active sessions.',
+    auth: 'bearer',
+    data: ref('MasterResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { phone: '0901234568', status: 'ACTIVE' },
+  },
+  'PUT /api/v1/masters/{id}/wards': {
+    summary: 'Assign wards to a master',
+    description:
+      'Atomically replaces a master assigned wards in master_wards (pass an empty array for 0-ward isolation) and synchronizes any linked user account.',
+    auth: 'bearer',
+    data: ref('MasterResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { wardIds: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a05'] },
+  },
+  'DELETE /api/v1/masters/{id}': {
+    summary: 'Delete a master profile',
+    description:
+      'Deletes a master profile, suspends any linked login account, and revokes all active sessions.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted master UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a09'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+
+  // ── Instructors ───────────────────────────────────────────────────────────
+  'GET /api/v1/instructors': {
+    summary: 'List instructor profiles',
+    description:
+      'Paginated list of instructor profiles scoped to ADMIN province or MASTER assigned wards, filterable by search, status, clubId, wardId, or classId.',
+    auth: 'bearer',
+    data: page(ref('InstructorResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Substring match on name, email, phone, or qualification.',
+        schema: s('Search text.', 'Bảo'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by status.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'clubId',
+        description: 'Filter by primary or assigned club UUID.',
+        schema: uuid('Club UUID.'),
+      },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward UUID.') },
+      {
+        name: 'classId',
+        description: 'Filter instructors teaching a class UUID.',
+        schema: uuid('Class UUID.'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/instructors': {
+    summary: 'Create an instructor profile',
+    description:
+      'Creates an instructor profile attached to an accessible origin club. Email is optional when a login account is not yet provisioned.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('InstructorResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      clubId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a07',
+      fullName: 'Trần Quốc Bảo',
+      phone: '0901234567',
+      qualification: 'HLV cấp II',
+    },
+  },
+  'GET /api/v1/instructors/{id}': {
+    summary: 'Get instructor detail',
+    description:
+      'Returns instructor profile and assigned clubs. Out-of-scope instructors answer the uniform 404.',
+    auth: 'bearer',
+    data: ref('InstructorResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/instructors/{id}': {
+    summary: 'Update an instructor profile',
+    description:
+      'Updates instructor contact details, qualification, or status (personId and origin clubId are immutable). Setting PAUSED suspends the linked user account and revokes active sessions.',
+    auth: 'bearer',
+    data: ref('InstructorResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { qualification: 'HLV cấp III', status: 'ACTIVE' },
+  },
+  'DELETE /api/v1/instructors/{id}': {
+    summary: 'Delete an instructor profile',
+    description:
+      'Deletes an instructor profile when no active classes or upcoming schedules depend on them, suspending any linked login account and revoking active sessions.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted instructor UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a06'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
   },
 
   // ── Students ──────────────────────────────────────────────────────────────
