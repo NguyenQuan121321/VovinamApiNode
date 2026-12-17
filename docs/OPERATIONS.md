@@ -40,6 +40,8 @@ The administrator refund endpoint records an externally completed refund; it doe
 
 ## VPS cutover
 
+For full automated setup, Caddy HTTPS termination, `.env.production` templates, and CI/CD via GHCR + SSH, see [DEPLOY_VPS.md](./DEPLOY_VPS.md).
+
 Use `compose.production.yml` only after supplying an immutable tested image in VOVINAM_IMAGE and a protected `.env.production`. Its DATABASE_URL must resolve to the internal `db` service. Keep PostgreSQL off public ports. The API is bound to loopback on the host; place a TLS reverse proxy in front of it, strip client-supplied forwarded headers and set TRUST_PROXY_HOPS to the measured trusted chain. Use zero for direct local access. Do not expose the origin in a way that bypasses the trusted proxy.
 
 Start the database, take a verified backup, run the migration service, then start the API:
