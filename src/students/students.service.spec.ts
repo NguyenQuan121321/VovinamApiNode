@@ -222,6 +222,12 @@ describe('StudentsService', () => {
         }),
       }),
     );
+    expect(auditRecord).toHaveBeenCalledWith({
+      event: 'student_profile_created',
+      userId: admin.id,
+      success: true,
+      detail: 'student_profile:sp-1',
+    });
   });
 
   it('rejects atomic creation when class is full or closed attendance session exists', async () => {

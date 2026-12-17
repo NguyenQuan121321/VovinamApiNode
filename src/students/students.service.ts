@@ -232,7 +232,7 @@ export class StudentsService {
       event: 'student_profile_created',
       userId: caller.id,
       success: true,
-      detail: `student_profile:${created.profile.id} code:${created.profile.studentCode ?? ''}`,
+      detail: `student_profile:${created.profile.id}`,
     });
 
     return {
