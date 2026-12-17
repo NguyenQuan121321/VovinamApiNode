@@ -2,8 +2,10 @@ import type { INestApplication } from '@nestjs/common';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type Redis from 'ioredis';
 import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
+import { REDIS_CLIENT, REDIS_KEYS } from '../../src/redis/redis.constants';
 import { extractToken, readMailLog } from '../e2e/helpers/mail-log';
 
 /**
@@ -55,7 +57,18 @@ describe('S-07: uniform login failures (e2e)', () => {
     delete process.env.MAIL_LOG_FILE;
   });
 
-  it('verified, unverified, locked and deactivated accounts all answer the same 401', async () => {
+  const solveCaptcha = async (): Promise<{ captchaToken: string; captchaAnswer: string }> => {
+    const res = await request(app.getHttpServer()).get('/api/v1/auth/captcha').expect(200);
+    const captchaToken = res.body.data.captchaToken as string;
+    const redis = app.get<Redis>(REDIS_CLIENT);
+    const captchaAnswer = await redis.get(REDIS_KEYS.authCaptcha(captchaToken));
+    if (captchaAnswer === null) {
+      throw new Error('Expected CAPTCHA answer in Redis');
+    }
+    return { captchaToken, captchaAnswer };
+  };
+
+  it('verified, unverified, locked and deactivated accounts all answer the same 401 and 423 locks are identical', async () => {
     await registerAndVerify(verified);
     await post('/api/v1/auth/register', {
       email: unverified.email,
@@ -76,15 +89,55 @@ describe('S-07: uniform login failures (e2e)', () => {
       .set('Authorization', `Bearer ${deactivatedToken}`)
       .expect(200);
 
-    // Lock the third account with 5 consecutive wrong passwords.
-    for (let i = 0; i < 5; i += 1) {
+    // D1 (UC-01.01): attempts 1..3 fail with 401; attempts 4..5 require a one-shot CAPTCHA,
+    // and the 5th failure triggers both the DB account lock (ACCOUNT_LOCKED) and HTTP 423.
+    for (let i = 0; i < 3; i += 1) {
       await post('/api/v1/auth/login', { email: locked.email, password: 'Wrong9999' }).expect(401);
     }
+    const c4 = await solveCaptcha();
+    await post('/api/v1/auth/login', {
+      email: locked.email,
+      password: 'Wrong9999',
+      ...c4,
+    }).expect(401);
+    const c5 = await solveCaptcha();
+    const lockedRes = await post('/api/v1/auth/login', {
+      email: locked.email,
+      password: 'Wrong9999',
+      ...c5,
+    }).expect(423);
+
+    // Anti-enumeration on the D1 423 lockout: an unknown identifier reaches the exact same 423 shape.
+    const unknownLockEmail = `ghost-lock-${stamp}@example.com`;
+    for (let i = 0; i < 3; i += 1) {
+      await post('/api/v1/auth/login', { email: unknownLockEmail, password: 'Wrong9999' }).expect(
+        401,
+      );
+    }
+    const u4 = await solveCaptcha();
+    await post('/api/v1/auth/login', {
+      email: unknownLockEmail,
+      password: 'Wrong9999',
+      ...u4,
+    }).expect(401);
+    const u5 = await solveCaptcha();
+    const unknownLockedRes = await post('/api/v1/auth/login', {
+      email: unknownLockEmail,
+      password: 'Wrong9999',
+      ...u5,
+    }).expect(423);
+    expect(lockedRes.body.message).toBe(unknownLockedRes.body.message);
+    expect(lockedRes.body.data.locked).toBe(true);
+    expect(unknownLockedRes.body.data.locked).toBe(true);
+
+    // Clear only the Redis identifier counter for `locked` so we also verify the DB
+    // lockedUntil uniform-401 + LOGIN_BLOCKED_LOCKED out-of-band mail invariant.
+    await app.get<Redis>(REDIS_CLIENT).del(REDIS_KEYS.authFail(locked.email));
 
     const attempts: Array<[string, string]> = [
-      ['ghost-user@example.com', 'Whatever1'], // unknown account
+      [`ghost-user-${stamp}@example.com`, 'Whatever1'], // unknown account
       [verified.email, 'Wrong9999'], // wrong password
-      [locked.email, locked.password], // locked
+      [locked.email, locked.password], // DB-locked
       [deactivated.email, deactivated.password], // deactivated
       [unverified.email, unverified.password], // unverified
     ];

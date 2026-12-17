@@ -30,12 +30,12 @@ describe('Health and ops endpoints (e2e)', () => {
         expect(res.headers['x-robots-tag']).toBe('noindex, nofollow');
       }));
 
-  it('GET /readyz answers 200 when the database is reachable', () =>
+  it('GET /readyz answers 200 when the database and Redis are reachable', () =>
     request(app.getHttpServer())
       .get('/readyz')
       .expect(200)
       .expect((res) => {
-        expect(res.body.data).toEqual({ status: 'ok', database: 'up' });
+        expect(res.body.data).toEqual({ status: 'ok', database: 'up', redis: 'up' });
       }));
 
   it('GET /metrics rejects a missing or wrong bearer token', async () => {
