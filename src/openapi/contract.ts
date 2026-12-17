@@ -130,9 +130,18 @@ const E409: ErrorSpec = {
   status: 409,
   description: 'Business conflict (duplicate, wrong state, capacity, ...).',
 };
+const E423: ErrorSpec = {
+  status: 423,
+  description:
+    'Identifier temporarily locked for 10 minutes after 5 failed attempts (data carries locked + retryAfterSeconds).',
+};
 const E429: ErrorSpec = {
   status: 429,
   description: 'Per-IP rate limit exceeded (global throttle or the stricter auth window).',
+};
+const E503: ErrorSpec = {
+  status: 503,
+  description: 'Required backing dependency (Redis or PostgreSQL) is unavailable.',
 };
 
 // ── Shared data schemas ───────────────────────────────────────────────────────
@@ -143,11 +152,19 @@ const auditPage = page(ref('AuditEntryResponse'));
 
 const loginData: JsonSchema = {
   type: 'object',
-  title: 'Session issued',
-  required: ['tokens', 'user'],
+  title: 'Login result (session issued or multi-account selection)',
   properties: {
     tokens: Tokens,
     user: PublicUser,
+    requiresAccountSelection: b(
+      'True when multiple active accounts share the phone number and password matched.',
+      true,
+    ),
+    accounts: {
+      type: 'array',
+      description: 'Selectable accounts returned alongside requiresAccountSelection=true.',
+      items: ref('AccountChoiceResponse'),
+    },
   },
 };
 
@@ -429,8 +446,10 @@ const examHistoryItem: JsonSchema = {
 
 /** Tag descriptions surfaced in Swagger UI. */
 export const TAG_DESCRIPTIONS: Record<string, string> = {
-  Auth: 'Registration, login, sessions and account lifecycle.',
-  AdminUsers: 'ADMIN backoffice over user accounts and the system-wide audit log.',
+  Auth: 'Registration, login, CAPTCHA, profile, sessions and account lifecycle.',
+  AdminUsers: 'Scoped user account directory/management and the system-wide audit log.',
+  Roles: 'Dynamic role catalog (system and custom roles with server-generated codes).',
+  Permissions: 'Runtime module x role permission matrix (VCEDAP).',
   Students: 'Student profiles: directory, self-service, invite codes and soft deletion.',
   Parents: 'Parent linking via single-use invite codes and child visibility.',
   Classes: 'Classes and their weekly schedules.',
@@ -486,14 +505,18 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /readyz': {
     summary: 'Readiness probe',
     description:
-      'Answers 200 only when the database answers a `SELECT 1`; 503 (uniform envelope) otherwise. Deploy orchestrations should gate traffic on it.',
+      'Answers 200 only when both PostgreSQL (SELECT 1) and Redis (PING) answer; 503 (uniform envelope) otherwise. Deploy orchestrations should gate traffic on it.',
     auth: 'public',
     data: {
       type: 'object',
-      required: ['status', 'database'],
-      properties: { status: s('Constant ok.', 'ok'), database: s('Database reachability.', 'up') },
+      required: ['status', 'database', 'redis'],
+      properties: {
+        status: s('Constant ok.', 'ok'),
+        database: s('Database reachability.', 'up'),
+        redis: s('Redis reachability.', 'up'),
+      },
     },
-    errors: [{ status: 503, description: 'The database does not answer.' }],
+    errors: [{ status: 503, description: 'PostgreSQL or Redis does not answer.' }],
   },
   'GET /metrics': {
     summary: 'Prometheus metrics',
@@ -533,13 +556,21 @@ export const CONTRACT: Record<string, OpContract> = {
     },
   },
   'POST /api/v1/auth/login': {
-    summary: 'Log in (password)',
+    summary: 'Log in (email or phone)',
     description:
-      'Verifies credentials and issues a session (access + refresh token). Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.',
+      'Verifies email or normalized Vietnamese phone (+84/84 -> 0) and password. Enforces a Redis failure counter (CAPTCHA required from the 3rd failure, 10-minute 423 lockout on the 5th failure) with anti-enumeration parity. When multiple active accounts share a phone and match the password, returns requiresAccountSelection=true and the follow-up call must re-submit identifier + password + accountId.',
     auth: 'public',
     data: loginData,
-    errors: [E400, E401, E429],
-    requestExample: { email: 'thao.vovan@example.com', password: 'VoSinh2026!x' },
+    errors: [E400, E401, E423, E429, E503],
+    requestExample: { identifier: '0901234567', password: 'VoSinh2026!x' },
+  },
+  'GET /api/v1/auth/captcha': {
+    summary: 'Issue one-shot SVG CAPTCHA',
+    description:
+      'Generates a 5-character SVG challenge stored in Redis under auth:captcha:<token> with a 5-minute TTL. Required from the 3rd failed login attempt and consumed atomically on use. Tightly rate-limited per IP.',
+    auth: 'public',
+    data: ref('CaptchaChallengeResponse'),
+    errors: [E429, E503],
   },
   'POST /api/v1/auth/refresh-token': {
     summary: 'Rotate the refresh token',
@@ -647,12 +678,21 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E400, E401, E429],
   },
   'GET /api/v1/auth/me': {
-    summary: 'Current account',
+    summary: 'Current account profile and permissions',
     description:
-      'The authenticated account’s id, email, role and verification status — the "who am I" call for session bootstrap.',
+      'Returns the authenticated account identity (fullName, phone), effective role code, hierarchical scope anchors (scopeLevel, provinceId, wardIds, clubId), managesGlobalRoles, and effective permission matrix summary.',
     auth: 'bearer',
-    data: PublicUser,
+    data: ref('AuthMeResponse'),
     errors: [E401],
+  },
+  'PATCH /api/v1/auth/profile': {
+    summary: 'Update own profile contact info',
+    description:
+      'Updates trimmed fullName (min 2 chars) and/or normalized phone (+84/84 -> 0, subject to the R8 active-account cap) on the caller linked Person record.',
+    auth: 'bearer',
+    data: ref('ProfileUpdateResponse'),
+    errors: [E400, E401, E429],
+    requestExample: { fullName: 'Vo Van Thao', phone: '+84901234567' },
   },
   'GET /api/v1/auth/me/audit-log': {
     summary: 'Own security audit log',
@@ -677,7 +717,6 @@ export const CONTRACT: Record<string, OpContract> = {
     requestExample: {
       currentPassword: 'VoSinh2026!x',
       newPassword: 'VoSinh2026!z',
-      code: '492031',
     },
   },
   'POST /api/v1/auth/change-email/request': {
@@ -717,7 +756,7 @@ export const CONTRACT: Record<string, OpContract> = {
       properties: { deactivated: b('Constant true.', true) },
     },
     errors: [E400, E401, E429],
-    requestExample: { password: 'VoSinh2026!z', code: '492031' },
+    requestExample: { password: 'VoSinh2026!z' },
   },
   'DELETE /api/v1/auth/me': {
     summary: 'Delete own account (alias of deactivate)',
@@ -735,60 +774,78 @@ export const CONTRACT: Record<string, OpContract> = {
 
   // ── Admin users ───────────────────────────────────────────────────────────
   'GET /api/v1/users': {
-    summary: 'List user accounts (ADMIN)',
+    summary: 'List user accounts',
     description:
-      'Paginated account directory, newest first, with role filter and case-insensitive email search. Never includes credential material.',
+      'Scope-isolated paginated account directory, newest first, filterable by role code, status, scopeLevel, provinceId, wardId, clubId, and search (email/name/phone). Protected by DB permission users:V.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: page(UserAccount),
     query: [
       pageParam('page'),
       pageParam('limit'),
       {
         name: 'role',
-        description: 'Filter by role.',
-        schema: en('Role.', ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'], 'STUDENT'),
+        description: 'Filter by role code (system or custom).',
+        schema: s('Role code.', 'INSTRUCTOR'),
       },
       {
+        name: 'status',
+        description: 'Filter by account status.',
+        schema: en('Activity status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'scopeLevel',
+        description: 'Filter by hierarchical scope level.',
+        schema: en('Scope level.', ['PROVINCE', 'WARD', 'CLUB', 'ASSIGNED', 'SELF'], 'WARD'),
+      },
+      { name: 'provinceId', description: 'Filter by province UUID.', schema: uuid('Province id.') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      {
         name: 'search',
-        description: 'Case-insensitive substring match on the email.',
+        description: 'Case-insensitive substring match on email, full name, or phone.',
         schema: s('Search substring.', '@example.com'),
       },
     ],
-    errors: [E401, E403],
+    errors: [E400, E401, E403],
+  },
+  'GET /api/v1/users/{id}': {
+    summary: 'Get a user account by id',
+    description:
+      'Returns one user account within the caller hierarchical scope (foreign or unknown ids answer the uniform 404). Protected by DB permission users:V.',
+    auth: 'bearer',
+    data: UserAccount,
+    errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/users': {
-    summary: 'Create a user account (ADMIN)',
+    summary: 'Create a user account',
     description:
-      'Creates a verified account of any role — the supported path for INSTRUCTOR/ADMIN staff accounts. The initial password must satisfy the policy and is handed to the user out of band. Duplicate emails answer 409.',
+      'Creates a verified account with roleId/roleCode/legacy role, validated role-to-scope invariants, optional verified profile linking (Student/Master/Instructor), ward/club unit assignments, and R8 phone cap checks. Protected by DB permission users:C.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     status: 201,
     data: UserAccount,
-    errors: [E400, E401, E403, E409],
+    errors: [E400, E401, E403, E404, E409],
     requestExample: {
       email: 'hlv.hong@example.com',
       password: 'VoSinh2026!a',
-      role: 'INSTRUCTOR',
-      fullName: 'Nguyễn Thị Hồng',
+      roleCode: 'INSTRUCTOR',
+      fullName: 'Nguyen Thi Hong',
+      scopeLevel: 'ASSIGNED',
     },
   },
   'PATCH /api/v1/users/{id}': {
-    summary: 'Update a user account (ADMIN)',
+    summary: 'Update a user account',
     description:
-      'Changes role, activation or password. Any trust-affecting change (role change, deactivation, new password) revokes all sessions and refresh tokens immediately. Admins cannot change their own role or deactivate themselves.',
+      'Updates role, scope, profile link, activation status, contact fields, or password within caller scope. Any trust-affecting change increments pwdVersion and revokes all active sessions immediately. Admins cannot change their own role, scope, or deactivate themselves. Protected by DB permission users:E.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: UserAccount,
-    errors: [E400, E401, E403, E404],
-    requestExample: { role: 'INSTRUCTOR', isActive: true },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { roleCode: 'INSTRUCTOR', status: 'ACTIVE' },
   },
   'DELETE /api/v1/users/{id}': {
-    summary: 'Deactivate a user account (ADMIN)',
+    summary: 'Deactivate a user account',
     description:
-      'Soft-deletes the account (deletedAt + isActive=false) and revokes all sessions. Self-deactivation is refused (400). Invoices and other history are retained.',
+      'Soft-deletes the account (deletedAt + isActive=false), bumps pwdVersion, and revokes all sessions within caller scope. Self-deactivation is refused (400). Protected by DB permission users:D.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: {
       type: 'object',
       required: ['id', 'deactivated'],
@@ -798,6 +855,89 @@ export const CONTRACT: Record<string, OpContract> = {
       },
     },
     errors: [E400, E401, E403, E404],
+  },
+
+  // ── Roles & Permissions ───────────────────────────────────────────────────
+  'GET /api/v1/roles': {
+    summary: 'List roles',
+    description:
+      'Paginated list of system and custom dynamic roles with assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.',
+    auth: 'bearer',
+    data: page(ref('RoleResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Case-insensitive substring match on role code, name, or description.',
+        schema: s('Search substring.', 'master'),
+      },
+      {
+        name: 'isSystem',
+        description: 'Filter by built-in system roles (true) or custom roles (false).',
+        schema: en('System flag.', ['true', 'false'], 'true'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/roles': {
+    summary: 'Create a custom role',
+    description:
+      'Creates a custom dynamic role with a server-generated read-only code. Restricted to ADMIN with managesGlobalRoles and DB permission roles:C.',
+    auth: 'bearer',
+    status: 201,
+    data: ref('RoleResponse'),
+    errors: [E400, E401, E403, E409],
+    requestExample: { name: 'Club Lead', description: 'Manages club operations' },
+  },
+  'GET /api/v1/roles/{id}': {
+    summary: 'Get a role by id',
+    description:
+      'Returns role metadata, userCount, and granted permissions per module. Protected by DB permission roles:V.',
+    auth: 'bearer',
+    data: ref('RoleDetailResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/roles/{id}': {
+    summary: 'Update a role',
+    description:
+      'Updates display name or description (code is read-only; system roles cannot be renamed). Restricted to ADMIN with managesGlobalRoles and DB permission roles:E.',
+    auth: 'bearer',
+    data: ref('RoleResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { name: 'Head Instructor', description: 'Leads technical curriculum' },
+  },
+  'DELETE /api/v1/roles/{id}': {
+    summary: 'Delete a custom role',
+    description:
+      'Deletes an unused custom role. System roles and roles assigned to any user are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted role id.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'GET /api/v1/permissions': {
+    summary: 'Get caller permissions and matrix',
+    description:
+      'Returns the caller effective permissions and application modules; callers holding roles:V also receive all roles and the full module x role matrix.',
+    auth: 'bearer',
+    data: ref('PermissionsMatrixResponse'),
+    errors: [E401],
+  },
+  'PATCH /api/v1/permissions': {
+    summary: 'Update role permission matrix',
+    description:
+      'Atomically updates module x role permissions (VCEDAP) and bumps pwdVersion plus revokes active sessions for every user holding an affected role. Restricted to ADMIN with managesGlobalRoles and DB permission roles:E.',
+    auth: 'bearer',
+    data: ref('PermissionsMatrixResponse'),
+    errors: [E400, E401, E403],
+    requestExample: { matrix: { evaluations: { INSTRUCTOR: 'VCE' } } },
   },
   'GET /api/v1/admin/audit-log': {
     summary: 'System-wide audit log (ADMIN)',

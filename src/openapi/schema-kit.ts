@@ -26,7 +26,7 @@ export function envelopeOf(data: JsonSchema): JsonSchema {
   };
 }
 
-/** The uniform error envelope: data is always null. */
+/** The uniform error envelope: data is normally null (400 CAPTCHA / 423 lock carry structured challenge/lock metadata). */
 export function envelopeError(): JsonSchema {
   return {
     type: 'object',
@@ -44,9 +44,10 @@ export function envelopeError(): JsonSchema {
         example: 'Bad request',
       },
       data: {
-        type: 'string',
+        type: 'object',
         nullable: true,
-        description: 'Always null on errors.',
+        description:
+          'Normally null on errors; auth CAPTCHA (400) and lockout (423) responses return structured challenge/countdown metadata.',
         example: null,
       },
     },
@@ -553,15 +554,44 @@ export const EvaluationSchema: JsonSchema = {
 
 export const UserAccountSchema: JsonSchema = {
   type: 'object',
-  required: ['id', 'email', 'role', 'emailVerified', 'isActive', 'createdAt'],
+  required: [
+    'id',
+    'email',
+    'role',
+    'emailVerified',
+    'isActive',
+    'status',
+    'createdAt',
+    'wardIds',
+    'managesGlobalRoles',
+  ],
   properties: {
     id: str('User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
     email: str('Account email.', 'hlv.hong@example.com'),
-    role: enumOf('Role.', ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'], 'INSTRUCTOR'),
+    role: str('Effective role code (system or custom dynamic role).', 'INSTRUCTOR'),
+    roleId: nullableStr('Linked Role UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02'),
+    roleName: nullableStr('Display name of the linked role.', 'Huấn luyện viên'),
     emailVerified: bool('Whether the email is verified.', true),
     isActive: bool('Deactivated accounts cannot log in.', true),
+    status: enumOf('Account activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
     deletedAt: nullableDateTime('Soft-deactivation timestamp; null while active.', null),
     createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+    personId: nullableStr('Linked Person identity UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03'),
+    fullName: nullableStr('Display name from linked Person.', 'Nguyen Thi Hong'),
+    phone: nullableStr('Normalized phone number from linked Person.', '0901234567'),
+    scopeLevel: nullableStr(
+      'Hierarchical scope anchor (PROVINCE, WARD, CLUB, ASSIGNED, SELF).',
+      'ASSIGNED',
+    ),
+    provinceId: nullableStr('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    wardId: nullableStr('Primary assigned ward UUID.', null),
+    wardIds: {
+      type: 'array',
+      description: 'Assigned ward UUIDs (from master_wards or primary wardId).',
+      items: { type: 'string', format: 'uuid' },
+    },
+    clubId: nullableStr('Assigned club UUID.', null),
+    managesGlobalRoles: bool('Whether the user may manage global roles and permissions.', false),
   },
 };
 
@@ -600,9 +630,170 @@ export const PublicUserSchema: JsonSchema = {
   properties: {
     id: str('User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
     email: str('Account email.', 'thao.vovan@example.com'),
-    role: enumOf('Role.', ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'], 'STUDENT'),
+    role: str('Effective role code (system or custom dynamic role).', 'STUDENT'),
     emailVerified: bool('Whether the email is verified.', true),
     createdAt: dateTimeStr('Account created at.', '2026-09-01T00:00:00.000Z'),
+  },
+};
+
+export const AuthMeSchema: JsonSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'email',
+    'role',
+    'emailVerified',
+    'createdAt',
+    'wardIds',
+    'managesGlobalRoles',
+    'permissions',
+  ],
+  properties: {
+    id: str('User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    email: str('Account email.', 'thao.vovan@example.com'),
+    role: str('Effective role code.', 'STUDENT'),
+    emailVerified: bool('Whether the email is verified.', true),
+    createdAt: dateTimeStr('Account created at.', '2026-09-01T00:00:00.000Z'),
+    fullName: nullableStr('Full name from linked Person.', 'Vo Van Thao'),
+    phone: nullableStr('Normalized phone number from linked Person.', '0901234567'),
+    scopeLevel: nullableStr(
+      'Hierarchical scope anchor (PROVINCE, WARD, CLUB, ASSIGNED, SELF).',
+      'SELF',
+    ),
+    provinceId: nullableStr('Owning province UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04'),
+    wardIds: {
+      type: 'array',
+      description: 'Assigned ward UUIDs for WARD-scoped callers.',
+      items: { type: 'string', format: 'uuid' },
+    },
+    clubId: nullableStr('Assigned club UUID.', null),
+    managesGlobalRoles: bool('Whether the caller can manage global roles and permissions.', false),
+    permissions: {
+      type: 'object',
+      description: 'Effective moduleCode -> action letters (VCEDAP) map for the caller role.',
+      additionalProperties: { type: 'string' },
+      example: { students: 'VE', attendance: 'V' },
+    },
+  },
+};
+
+export const CaptchaChallengeSchema: JsonSchema = {
+  type: 'object',
+  required: ['captchaToken', 'captchaSvg'],
+  properties: {
+    captchaToken: str(
+      'Opaque 32-hex-char one-shot token to submit with login.',
+      'b1946ac92492d2347c6235b4dce1cf66',
+    ),
+    captchaSvg: str('Base64-encoded SVG challenge image (5-minute TTL).', 'PHN2ZyB4bWxucz0i...'),
+  },
+};
+
+export const ProfileUpdateSchema: JsonSchema = {
+  type: 'object',
+  required: ['fullName', 'phone'],
+  properties: {
+    fullName: nullableStr('Updated full name.', 'Vo Van Thao'),
+    phone: nullableStr('Normalized phone number (0-prefixed).', '0901234567'),
+  },
+};
+
+export const AccountChoiceSchema: JsonSchema = {
+  type: 'object',
+  required: ['accountId', 'email', 'role'],
+  properties: {
+    accountId: str(
+      'Account UUID to select on the follow-up login call.',
+      '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
+    ),
+    email: str('Account email.', 'thao.vovan@example.com'),
+    fullName: nullableStr('Display name from linked Person.', 'Vo Van Thao'),
+    role: str('Effective role code.', 'STUDENT'),
+    scopeLevel: nullableStr('Hierarchical scope level.', 'SELF'),
+  },
+};
+
+const roleProperties: Record<string, JsonSchema> = {
+  id: str('Role UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02'),
+  code: str('Read-only business code (server-generated for custom roles).', 'R-A7B9C2D4'),
+  name: str('Display name.', 'Club Lead'),
+  description: nullableStr('Role description.', 'Manages club operations'),
+  isSystem: bool('System roles cannot be renamed or deleted.', false),
+  userCount: int('Number of user accounts referencing this role.', 3),
+  createdAt: dateTimeStr('Created at.', '2026-09-01T00:00:00.000Z'),
+};
+
+export const RoleSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'code', 'name', 'isSystem', 'userCount', 'createdAt'],
+  properties: roleProperties,
+};
+
+export const RoleDetailSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'code', 'name', 'isSystem', 'userCount', 'createdAt', 'permissions'],
+  properties: {
+    ...roleProperties,
+    permissions: {
+      type: 'object',
+      description: 'Map of moduleCode -> granted action letters (VCEDAP).',
+      additionalProperties: { type: 'string' },
+      example: { classes: 'VCE', attendance: 'V' },
+    },
+  },
+};
+
+export const AppModuleSchema: JsonSchema = {
+  type: 'object',
+  required: ['code', 'name'],
+  properties: {
+    code: str('Unique module key.', 'students'),
+    name: str('Module display name.', 'Hồ sơ võ sinh'),
+  },
+};
+
+export const PermissionsMatrixSchema: JsonSchema = {
+  type: 'object',
+  required: ['roleId', 'roleCode', 'managesGlobalRoles', 'permissions', 'modules'],
+  properties: {
+    roleId: nullableStr('Caller role UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02'),
+    roleCode: str('Caller role code.', 'ADMIN'),
+    managesGlobalRoles: bool('Whether caller may modify global roles and permissions.', true),
+    permissions: {
+      type: 'object',
+      description: 'Caller effective moduleCode -> action letters map.',
+      additionalProperties: { type: 'string' },
+      example: { users: 'VCED', roles: 'VCED' },
+    },
+    modules: {
+      type: 'array',
+      description: 'Catalog of configurable application modules.',
+      items: { $ref: '#/components/schemas/AppModuleResponse' },
+    },
+    roles: {
+      type: 'array',
+      description: 'All roles (included when caller holds roles:V).',
+      items: {
+        type: 'object',
+        required: ['id', 'code', 'name', 'isSystem'],
+        properties: {
+          id: str('Role UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02'),
+          code: str('Role code.', 'ADMIN'),
+          name: str('Role name.', 'Quản trị viên'),
+          isSystem: bool('Whether the role is built-in.', true),
+        },
+      },
+    },
+    matrix: {
+      type: 'object',
+      description:
+        'Full moduleCode -> roleCode -> action letters map (included when caller holds roles:V).',
+      additionalProperties: {
+        type: 'object',
+        additionalProperties: { type: 'string' },
+      },
+      example: { evaluations: { ADMIN: 'VCED', INSTRUCTOR: 'VCE' } },
+    },
   },
 };
 
@@ -649,5 +840,13 @@ export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   AuditEntryResponse: AuditEntrySchema,
   SessionResponse: SessionSchema,
   PublicUserResponse: PublicUserSchema,
+  AuthMeResponse: AuthMeSchema,
+  CaptchaChallengeResponse: CaptchaChallengeSchema,
+  ProfileUpdateResponse: ProfileUpdateSchema,
+  AccountChoiceResponse: AccountChoiceSchema,
+  RoleResponse: RoleSchema,
+  RoleDetailResponse: RoleDetailSchema,
+  AppModuleResponse: AppModuleSchema,
+  PermissionsMatrixResponse: PermissionsMatrixSchema,
   SessionTokensResponse: SessionTokensSchema,
 };

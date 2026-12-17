@@ -86,7 +86,8 @@
                       "type": "object",
                       "required": [
                         "status",
-                        "database"
+                        "database",
+                        "redis"
                       ],
                       "properties": {
                         "status": {
@@ -98,6 +99,11 @@
                           "type": "string",
                           "description": "Database reachability.",
                           "example": "up"
+                        },
+                        "redis": {
+                          "type": "string",
+                          "description": "Redis reachability.",
+                          "example": "up"
                         }
                       }
                     }
@@ -107,7 +113,7 @@
             }
           },
           "503": {
-            "description": "The database does not answer.",
+            "description": "PostgreSQL or Redis does not answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -121,7 +127,7 @@
           "Health"
         ],
         "summary": "Readiness probe",
-        "description": "Answers 200 only when the database answers a `SELECT 1`; 503 (uniform envelope) otherwise. Deploy orchestrations should gate traffic on it.",
+        "description": "Answers 200 only when both PostgreSQL (SELECT 1) and Redis (PING) answer; 503 (uniform envelope) otherwise. Deploy orchestrations should gate traffic on it.",
         "security": []
       }
     },
@@ -358,7 +364,7 @@
                 "$ref": "#/components/schemas/LoginDto"
               },
               "example": {
-                "email": "thao.vovan@example.com",
+                "identifier": "0901234567",
                 "password": "VoSinh2026!x"
               }
             }
@@ -389,17 +395,25 @@
                     },
                     "data": {
                       "type": "object",
-                      "title": "Session issued",
-                      "required": [
-                        "tokens",
-                        "user"
-                      ],
+                      "title": "Login result (session issued or multi-account selection)",
                       "properties": {
                         "tokens": {
                           "$ref": "#/components/schemas/SessionTokensResponse"
                         },
                         "user": {
                           "$ref": "#/components/schemas/PublicUserResponse"
+                        },
+                        "requiresAccountSelection": {
+                          "type": "boolean",
+                          "description": "True when multiple active accounts share the phone number and password matched.",
+                          "example": true
+                        },
+                        "accounts": {
+                          "type": "array",
+                          "description": "Selectable accounts returned alongside requiresAccountSelection=true.",
+                          "items": {
+                            "$ref": "#/components/schemas/AccountChoiceResponse"
+                          }
                         }
                       }
                     }
@@ -428,8 +442,28 @@
               }
             }
           },
+          "423": {
+            "description": "Identifier temporarily locked for 10 minutes after 5 failed attempts (data carries locked + retryAfterSeconds).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Per-IP rate limit exceeded (global throttle or the stricter auth window).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required backing dependency (Redis or PostgreSQL) is unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -442,8 +476,72 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Log in (password)",
-        "description": "Verifies credentials and issues a session (access + refresh token). Every failure (unknown email, wrong password, locked, deactivated, unverified) answers the same 401 message. Per-account lockout after repeated failures; strict per-IP throttle on the whole auth surface.",
+        "summary": "Log in (email or phone)",
+        "description": "Verifies email or normalized Vietnamese phone (+84/84 -> 0) and password. Enforces a Redis failure counter (CAPTCHA required from the 3rd failure, 10-minute 423 lockout on the 5th failure) with anti-enumeration parity. When multiple active accounts share a phone and match the password, returns requiresAccountSelection=true and the follow-up call must re-submit identifier + password + accountId.",
+        "security": []
+      }
+    },
+    "/api/v1/auth/captcha": {
+      "get": {
+        "operationId": "AuthController_captcha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CaptchaChallengeResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-IP rate limit exceeded (global throttle or the stricter auth window).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required backing dependency (Redis or PostgreSQL) is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Issue one-shot SVG CAPTCHA",
+        "description": "Generates a 5-character SVG challenge stored in Redis under auth:captcha:<token> with a 5-minute TTL. Required from the 3rd failed login attempt and consumed atomically on use. Tightly rate-limited per IP.",
         "security": []
       }
     },
@@ -1245,7 +1343,7 @@
                       "example": "OK"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/PublicUserResponse"
+                      "$ref": "#/components/schemas/AuthMeResponse"
                     }
                   }
                 }
@@ -1266,8 +1364,8 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Current account",
-        "description": "The authenticated account’s id, email, role and verification status — the \"who am I\" call for session bootstrap.",
+        "summary": "Current account profile and permissions",
+        "description": "Returns the authenticated account identity (fullName, phone), effective role code, hierarchical scope anchors (scopeLevel, provinceId, wardIds, clubId), managesGlobalRoles, and effective permission matrix summary.",
         "security": [
           {
             "bearer": []
@@ -1367,6 +1465,98 @@
         ],
         "summary": "Delete own account (alias of deactivate)",
         "description": "REST-delete alias of POST /auth/deactivate with identical semantics and body, so clients can use the idiomatic verb.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/profile": {
+      "patch": {
+        "operationId": "AuthController_updateProfile",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              },
+              "example": {
+                "fullName": "Vo Van Thao",
+                "phone": "+84901234567"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProfileUpdateResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-IP rate limit exceeded (global throttle or the stricter auth window).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Update own profile contact info",
+        "description": "Updates trimmed fullName (min 2 chars) and/or normalized phone (+84/84 -> 0, subject to the R8 active-account cap) on the caller linked Person record.",
         "security": [
           {
             "bearer": []
@@ -1498,8 +1688,7 @@
               },
               "example": {
                 "currentPassword": "VoSinh2026!x",
-                "newPassword": "VoSinh2026!z",
-                "code": "492031"
+                "newPassword": "VoSinh2026!z"
               }
             }
           }
@@ -1819,8 +2008,7 @@
                 "$ref": "#/components/schemas/SensitiveOperationDto"
               },
               "example": {
-                "password": "VoSinh2026!z",
-                "code": "492031"
+                "password": "VoSinh2026!z"
               }
             }
           }
@@ -1940,24 +2128,84 @@
             "name": "role",
             "in": "query",
             "required": false,
-            "description": "Filter by role.",
+            "description": "Filter by role code (system or custom).",
+            "schema": {
+              "type": "string",
+              "description": "Role code.",
+              "example": "INSTRUCTOR"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by account status.",
             "schema": {
               "type": "string",
               "enum": [
-                "ADMIN",
-                "INSTRUCTOR",
-                "STUDENT",
-                "PARENT"
+                "ACTIVE",
+                "PAUSED"
               ],
-              "description": "Role.",
-              "example": "STUDENT"
+              "description": "Activity status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "scopeLevel",
+            "in": "query",
+            "required": false,
+            "description": "Filter by hierarchical scope level.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PROVINCE",
+                "WARD",
+                "CLUB",
+                "ASSIGNED",
+                "SELF"
+              ],
+              "description": "Scope level.",
+              "example": "WARD"
+            }
+          },
+          {
+            "name": "provinceId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by province UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Province id."
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
             }
           },
           {
             "name": "search",
             "in": "query",
             "required": false,
-            "description": "Case-insensitive substring match on the email.",
+            "description": "Case-insensitive substring match on email, full name, or phone.",
             "schema": {
               "type": "string",
               "description": "Search substring.",
@@ -2025,6 +2273,16 @@
               }
             }
           },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing, invalid, expired or revoked bearer token.",
             "content": {
@@ -2049,8 +2307,8 @@
         "tags": [
           "AdminUsers"
         ],
-        "summary": "List user accounts (ADMIN)",
-        "description": "Paginated account directory, newest first, with role filter and case-insensitive email search. Never includes credential material.\n\n**Roles:** ADMIN.",
+        "summary": "List user accounts",
+        "description": "Scope-isolated paginated account directory, newest first, filterable by role code, status, scopeLevel, provinceId, wardId, clubId, and search (email/name/phone). Protected by DB permission users:V.",
         "security": [
           {
             "bearer": []
@@ -2070,8 +2328,9 @@
               "example": {
                 "email": "hlv.hong@example.com",
                 "password": "VoSinh2026!a",
-                "role": "INSTRUCTOR",
-                "fullName": "Nguyễn Thị Hồng"
+                "roleCode": "INSTRUCTOR",
+                "fullName": "Nguyen Thi Hong",
+                "scopeLevel": "ASSIGNED"
               }
             }
           }
@@ -2137,6 +2396,16 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Business conflict (duplicate, wrong state, capacity, ...).",
             "content": {
@@ -2151,8 +2420,8 @@
         "tags": [
           "AdminUsers"
         ],
-        "summary": "Create a user account (ADMIN)",
-        "description": "Creates a verified account of any role — the supported path for INSTRUCTOR/ADMIN staff accounts. The initial password must satisfy the policy and is handed to the user out of band. Duplicate emails answer 409.\n\n**Roles:** ADMIN.",
+        "summary": "Create a user account",
+        "description": "Creates a verified account with roleId/roleCode/legacy role, validated role-to-scope invariants, optional verified profile linking (Student/Master/Instructor), ward/club unit assignments, and R8 phone cap checks. Protected by DB permission users:C.",
         "security": [
           {
             "bearer": []
@@ -2161,8 +2430,8 @@
       }
     },
     "/api/v1/users/{id}": {
-      "patch": {
-        "operationId": "AdminUsersController_update",
+      "get": {
+        "operationId": "AdminUsersController_getById",
         "parameters": [
           {
             "name": "id",
@@ -2173,20 +2442,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateUserDto"
-              },
-              "example": {
-                "role": "INSTRUCTOR",
-                "isActive": true
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Success; the envelope wraps the documented data.",
@@ -2262,8 +2517,127 @@
         "tags": [
           "AdminUsers"
         ],
-        "summary": "Update a user account (ADMIN)",
-        "description": "Changes role, activation or password. Any trust-affecting change (role change, deactivation, new password) revokes all sessions and refresh tokens immediately. Admins cannot change their own role or deactivate themselves.\n\n**Roles:** ADMIN.",
+        "summary": "Get a user account by id",
+        "description": "Returns one user account within the caller hierarchical scope (foreign or unknown ids answer the uniform 404). Protected by DB permission users:V.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "AdminUsersController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserDto"
+              },
+              "example": {
+                "roleCode": "INSTRUCTOR",
+                "status": "ACTIVE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/UserAccountResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AdminUsers"
+        ],
+        "summary": "Update a user account",
+        "description": "Updates role, scope, profile link, activation status, contact fields, or password within caller scope. Any trust-affecting change increments pwdVersion and revokes all active sessions immediately. Admins cannot change their own role, scope, or deactivate themselves. Protected by DB permission users:E.",
         "security": [
           {
             "bearer": []
@@ -2373,8 +2747,8 @@
         "tags": [
           "AdminUsers"
         ],
-        "summary": "Deactivate a user account (ADMIN)",
-        "description": "Soft-deletes the account (deletedAt + isActive=false) and revokes all sessions. Self-deactivation is refused (400). Invoices and other history are retained.\n\n**Roles:** ADMIN.",
+        "summary": "Deactivate a user account",
+        "description": "Soft-deletes the account (deletedAt + isActive=false), bumps pwdVersion, and revokes all sessions within caller scope. Self-deactivation is refused (400). Protected by DB permission users:D.",
         "security": [
           {
             "bearer": []
@@ -2518,6 +2892,751 @@
         ],
         "summary": "System-wide audit log (ADMIN)",
         "description": "Paginated audit trail of every recorded event (auth, billing, admin actions, ...), filterable by acting user and event name, newest first.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/roles": {
+      "get": {
+        "operationId": "RolesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive substring match on role code, name, or description.",
+            "schema": {
+              "type": "string",
+              "description": "Search substring.",
+              "example": "master"
+            }
+          },
+          {
+            "name": "isSystem",
+            "in": "query",
+            "required": false,
+            "description": "Filter by built-in system roles (true) or custom roles (false).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "System flag.",
+              "example": "true"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/RoleResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ],
+        "summary": "List roles",
+        "description": "Paginated list of system and custom dynamic roles with assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "RolesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleDto"
+              },
+              "example": {
+                "name": "Club Lead",
+                "description": "Manages club operations"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RoleResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ],
+        "summary": "Create a custom role",
+        "description": "Creates a custom dynamic role with a server-generated read-only code. Restricted to ADMIN with managesGlobalRoles and DB permission roles:C.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/roles/{id}": {
+      "get": {
+        "operationId": "RolesController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetailResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ],
+        "summary": "Get a role by id",
+        "description": "Returns role metadata, userCount, and granted permissions per module. Protected by DB permission roles:V.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "RolesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleDto"
+              },
+              "example": {
+                "name": "Head Instructor",
+                "description": "Leads technical curriculum"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RoleResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ],
+        "summary": "Update a role",
+        "description": "Updates display name or description (code is read-only; system roles cannot be renamed). Restricted to ADMIN with managesGlobalRoles and DB permission roles:E.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "RolesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted role id.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ],
+        "summary": "Delete a custom role",
+        "description": "Deletes an unused custom role. System roles and roles assigned to any user are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/permissions": {
+      "get": {
+        "operationId": "PermissionsController_getMatrix",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PermissionsMatrixResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Permissions"
+        ],
+        "summary": "Get caller permissions and matrix",
+        "description": "Returns the caller effective permissions and application modules; callers holding roles:V also receive all roles and the full module x role matrix.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "PermissionsController_updateMatrix",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePermissionsDto"
+              },
+              "example": {
+                "matrix": {
+                  "evaluations": {
+                    "INSTRUCTOR": "VCE"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PermissionsMatrixResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Permissions"
+        ],
+        "summary": "Update role permission matrix",
+        "description": "Atomically updates module x role permissions (VCEDAP) and bumps pwdVersion plus revokes active sessions for every user holding an affected role. Restricted to ADMIN with managesGlobalRoles and DB permission roles:E.",
         "security": [
           {
             "bearer": []
@@ -12107,11 +13226,19 @@
   "tags": [
     {
       "name": "Auth",
-      "description": "Registration, login, sessions and account lifecycle."
+      "description": "Registration, login, CAPTCHA, profile, sessions and account lifecycle."
     },
     {
       "name": "AdminUsers",
-      "description": "ADMIN backoffice over user accounts and the system-wide audit log."
+      "description": "Scoped user account directory/management and the system-wide audit log."
+    },
+    {
+      "name": "Roles",
+      "description": "Dynamic role catalog (system and custom roles with server-generated codes)."
+    },
+    {
+      "name": "Permissions",
+      "description": "Runtime module x role permission matrix (VCEDAP)."
     },
     {
       "name": "Students",
@@ -12237,19 +13364,38 @@
       "LoginDto": {
         "type": "object",
         "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Email or Vietnamese phone number (+84/84 are normalized to 0). Either this or the legacy \"email\" field is required.",
+            "example": "0901234567"
+          },
           "email": {
             "type": "string",
-            "description": "Account email.",
+            "description": "Legacy login identifier field (email or Vietnamese phone; +84/84 normalized to 0), kept for backward compatibility.",
             "example": "thao.vovan@example.com"
           },
           "password": {
             "type": "string",
             "description": "Account password (plaintext over TLS).",
             "example": "VoSinh2026!x"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Account id chosen from a requiresAccountSelection list. The password is re-verified against this account; a session is never issued from the id alone.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "captchaToken": {
+            "type": "string",
+            "description": "CAPTCHA token from GET /auth/captcha; required from the 3rd failed attempt.",
+            "example": "b1946ac92492d2347c6235b4dce1cf66"
+          },
+          "captchaAnswer": {
+            "type": "string",
+            "description": "The 5 characters shown in the CAPTCHA SVG (case-insensitive).",
+            "example": "K7M2P"
           }
         },
         "required": [
-          "email",
           "password"
         ]
       },
@@ -12310,6 +13456,21 @@
           "token",
           "password"
         ]
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "description": "New full display name (trimmed, 2..150 characters).",
+            "example": "Võ Văn Thảo"
+          },
+          "phone": {
+            "type": "string",
+            "description": "New contact phone; +84/84 are normalized to 0 before storing.",
+            "example": "0901234567"
+          }
+        }
       },
       "ChangePasswordDto": {
         "type": "object",
@@ -12390,7 +13551,7 @@
           },
           "role": {
             "type": "string",
-            "description": "Role of the new account; creating INSTRUCTOR/ADMIN accounts is the supported staff path.",
+            "description": "Legacy static role shorthand (kept for backward compatibility). Prefer roleId or roleCode for dynamic roles (including MASTER and custom roles).",
             "enum": [
               "ADMIN",
               "INSTRUCTOR",
@@ -12399,16 +13560,85 @@
             ],
             "example": "INSTRUCTOR"
           },
+          "roleId": {
+            "type": "string",
+            "description": "Dynamic role UUID from GET /roles.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "roleCode": {
+            "type": "string",
+            "description": "Dynamic role code (ADMIN, MASTER, INSTRUCTOR, STUDENT, PARENT, or custom code).",
+            "example": "MASTER"
+          },
           "fullName": {
             "type": "string",
-            "description": "Optional display name stored on the linked student profile, not on the account.",
-            "example": "Nguyễn Thị Hồng"
+            "description": "Display name stored on the linked Person identity row.",
+            "example": "Nguyen Thi Hong"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Contact phone number (+84/84 normalized to 0). Subject to the R8 per-phone cap.",
+            "example": "0901234567"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "description": "Hierarchical data scope level (must satisfy the role-to-scope invariant).",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "example": "WARD"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID (defaults to the caller province when scoped).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "wardId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Single assigned ward UUID (WARD scope).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "wardIds": {
+            "description": "Assigned ward UUIDs (WARD scope). Replaces master_wards when linked to a Master profile.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned club UUID (CLUB or ASSIGNED scope).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "profileId": {
+            "type": "string",
+            "description": "Verified profile UUID (StudentProfile, Master, or Instructor matching the assigned role) whose Person identity row is linked to this account.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "status": {
+            "type": "string",
+            "description": "Initial account status (ACTIVE or PAUSED). Defaults to ACTIVE.",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          },
+          "managesGlobalRoles": {
+            "type": "boolean",
+            "description": "Grant global role/permission matrix management. Caller must hold managesGlobalRoles.",
+            "example": false
           }
         },
         "required": [
           "email",
-          "password",
-          "role"
+          "password"
         ]
       },
       "UpdateUserDto": {
@@ -12416,7 +13646,7 @@
         "properties": {
           "role": {
             "type": "string",
-            "description": "New role. Changing it revokes all sessions and bumps the password version immediately.",
+            "description": "Legacy static role shorthand (revokes all sessions and bumps pwdVersion immediately).",
             "enum": [
               "ADMIN",
               "INSTRUCTOR",
@@ -12425,9 +13655,85 @@
             ],
             "example": "INSTRUCTOR"
           },
+          "roleId": {
+            "type": "string",
+            "description": "Dynamic role UUID (revokes all sessions and bumps pwdVersion immediately).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "roleCode": {
+            "type": "string",
+            "description": "Dynamic role code (revokes all sessions and bumps pwdVersion immediately).",
+            "example": "MASTER"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Updated display name on the linked Person row.",
+            "example": "Nguyen Thi Hong"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated contact phone (+84/84 normalized to 0; null clears it).",
+            "example": "0901234567"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "description": "Updated hierarchical data scope level.",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "example": "WARD"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Updated owning province UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "wardId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated ward UUID (null clears).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "wardIds": {
+            "description": "Updated ward UUID list (WARD scope).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated club UUID (null clears).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "profileId": {
+            "type": "string",
+            "description": "Link a verified StudentProfile, Master, or Instructor UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "status": {
+            "type": "string",
+            "description": "Account status (PAUSED suspends login and revokes all sessions immediately).",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "PAUSED"
+          },
           "isActive": {
             "type": "boolean",
-            "description": "Deactivating (false) revokes all sessions; reactivation does not restore them.",
+            "description": "Legacy activation toggle (false pauses and revokes all sessions; true reactivates).",
+            "example": false
+          },
+          "managesGlobalRoles": {
+            "type": "boolean",
+            "description": "Grant or revoke global role matrix management (caller must hold it).",
             "example": false
           },
           "newPassword": {
@@ -12436,6 +13742,57 @@
             "example": "VoSinh2026!b"
           }
         }
+      },
+      "CreateRoleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name of the role (trimmed, 2..100 characters).",
+            "example": "Club Lead"
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional description of the role responsibilities.",
+            "example": "Manages club operations and class schedules"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateRoleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Updated display name (read-only code cannot be changed; system roles cannot be renamed).",
+            "example": "Head Instructor"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated description (null clears it).",
+            "example": "Leads technical curriculum for the club"
+          }
+        }
+      },
+      "UpdatePermissionsDto": {
+        "type": "object",
+        "properties": {
+          "matrix": {
+            "type": "object",
+            "description": "Map of moduleCode -> roleCode -> action letters (V, C, E, D, A, P). Empty string clears all actions for that role and module.",
+            "example": {
+              "evaluations": {
+                "INSTRUCTOR": "VCE"
+              }
+            }
+          }
+        },
+        "required": [
+          "matrix"
+        ]
       },
       "CreateInvoiceItemDto": {
         "type": "object",
@@ -14811,7 +16168,10 @@
           "role",
           "emailVerified",
           "isActive",
-          "createdAt"
+          "status",
+          "createdAt",
+          "wardIds",
+          "managesGlobalRoles"
         ],
         "properties": {
           "id": {
@@ -14826,14 +16186,20 @@
           },
           "role": {
             "type": "string",
-            "enum": [
-              "ADMIN",
-              "INSTRUCTOR",
-              "STUDENT",
-              "PARENT"
-            ],
-            "description": "Role.",
+            "description": "Effective role code (system or custom dynamic role).",
             "example": "INSTRUCTOR"
+          },
+          "roleId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked Role UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+          },
+          "roleName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the linked role.",
+            "example": "Huấn luyện viên"
           },
           "emailVerified": {
             "type": "boolean",
@@ -14844,6 +16210,15 @@
             "type": "boolean",
             "description": "Deactivated accounts cannot log in.",
             "example": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Account activity state.",
+            "example": "ACTIVE"
           },
           "deletedAt": {
             "type": "string",
@@ -14857,6 +16232,61 @@
             "format": "date-time",
             "description": "Created at.",
             "example": "2026-09-01T00:00:00.000Z"
+          },
+          "personId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked Person identity UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a03"
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name from linked Person.",
+            "example": "Nguyen Thi Hong"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Normalized phone number from linked Person.",
+            "example": "0901234567"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hierarchical scope anchor (PROVINCE, WARD, CLUB, ASSIGNED, SELF).",
+            "example": "ASSIGNED"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "wardId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Primary assigned ward UUID.",
+            "example": null
+          },
+          "wardIds": {
+            "type": "array",
+            "description": "Assigned ward UUIDs (from master_wards or primary wardId).",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned club UUID.",
+            "example": null
+          },
+          "managesGlobalRoles": {
+            "type": "boolean",
+            "description": "Whether the user may manage global roles and permissions.",
+            "example": false
           }
         }
       },
@@ -14971,13 +16401,7 @@
           },
           "role": {
             "type": "string",
-            "enum": [
-              "ADMIN",
-              "INSTRUCTOR",
-              "STUDENT",
-              "PARENT"
-            ],
-            "description": "Role.",
+            "description": "Effective role code (system or custom dynamic role).",
             "example": "STUDENT"
           },
           "emailVerified": {
@@ -14990,6 +16414,406 @@
             "format": "date-time",
             "description": "Account created at.",
             "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "AuthMeResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "emailVerified",
+          "createdAt",
+          "wardIds",
+          "managesGlobalRoles",
+          "permissions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User id (UUID).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "email": {
+            "type": "string",
+            "description": "Account email.",
+            "example": "thao.vovan@example.com"
+          },
+          "role": {
+            "type": "string",
+            "description": "Effective role code.",
+            "example": "STUDENT"
+          },
+          "emailVerified": {
+            "type": "boolean",
+            "description": "Whether the email is verified.",
+            "example": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Account created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full name from linked Person.",
+            "example": "Vo Van Thao"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Normalized phone number from linked Person.",
+            "example": "0901234567"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hierarchical scope anchor (PROVINCE, WARD, CLUB, ASSIGNED, SELF).",
+            "example": "SELF"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a04"
+          },
+          "wardIds": {
+            "type": "array",
+            "description": "Assigned ward UUIDs for WARD-scoped callers.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned club UUID.",
+            "example": null
+          },
+          "managesGlobalRoles": {
+            "type": "boolean",
+            "description": "Whether the caller can manage global roles and permissions.",
+            "example": false
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Effective moduleCode -> action letters (VCEDAP) map for the caller role.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "students": "VE",
+              "attendance": "V"
+            }
+          }
+        }
+      },
+      "CaptchaChallengeResponse": {
+        "type": "object",
+        "required": [
+          "captchaToken",
+          "captchaSvg"
+        ],
+        "properties": {
+          "captchaToken": {
+            "type": "string",
+            "description": "Opaque 32-hex-char one-shot token to submit with login.",
+            "example": "b1946ac92492d2347c6235b4dce1cf66"
+          },
+          "captchaSvg": {
+            "type": "string",
+            "description": "Base64-encoded SVG challenge image (5-minute TTL).",
+            "example": "PHN2ZyB4bWxucz0i..."
+          }
+        }
+      },
+      "ProfileUpdateResponse": {
+        "type": "object",
+        "required": [
+          "fullName",
+          "phone"
+        ],
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Updated full name.",
+            "example": "Vo Van Thao"
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Normalized phone number (0-prefixed).",
+            "example": "0901234567"
+          }
+        }
+      },
+      "AccountChoiceResponse": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "email",
+          "role"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account UUID to select on the follow-up login call.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "email": {
+            "type": "string",
+            "description": "Account email.",
+            "example": "thao.vovan@example.com"
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name from linked Person.",
+            "example": "Vo Van Thao"
+          },
+          "role": {
+            "type": "string",
+            "description": "Effective role code.",
+            "example": "STUDENT"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hierarchical scope level.",
+            "example": "SELF"
+          }
+        }
+      },
+      "RoleResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "isSystem",
+          "userCount",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Role UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+          },
+          "code": {
+            "type": "string",
+            "description": "Read-only business code (server-generated for custom roles).",
+            "example": "R-A7B9C2D4"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name.",
+            "example": "Club Lead"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Role description.",
+            "example": "Manages club operations"
+          },
+          "isSystem": {
+            "type": "boolean",
+            "description": "System roles cannot be renamed or deleted.",
+            "example": false
+          },
+          "userCount": {
+            "type": "integer",
+            "description": "Number of user accounts referencing this role.",
+            "example": 3
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          }
+        }
+      },
+      "RoleDetailResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "isSystem",
+          "userCount",
+          "createdAt",
+          "permissions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Role UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+          },
+          "code": {
+            "type": "string",
+            "description": "Read-only business code (server-generated for custom roles).",
+            "example": "R-A7B9C2D4"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name.",
+            "example": "Club Lead"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Role description.",
+            "example": "Manages club operations"
+          },
+          "isSystem": {
+            "type": "boolean",
+            "description": "System roles cannot be renamed or deleted.",
+            "example": false
+          },
+          "userCount": {
+            "type": "integer",
+            "description": "Number of user accounts referencing this role.",
+            "example": 3
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-01T00:00:00.000Z"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Map of moduleCode -> granted action letters (VCEDAP).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "classes": "VCE",
+              "attendance": "V"
+            }
+          }
+        }
+      },
+      "AppModuleResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Unique module key.",
+            "example": "students"
+          },
+          "name": {
+            "type": "string",
+            "description": "Module display name.",
+            "example": "Hồ sơ võ sinh"
+          }
+        }
+      },
+      "PermissionsMatrixResponse": {
+        "type": "object",
+        "required": [
+          "roleId",
+          "roleCode",
+          "managesGlobalRoles",
+          "permissions",
+          "modules"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Caller role UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+          },
+          "roleCode": {
+            "type": "string",
+            "description": "Caller role code.",
+            "example": "ADMIN"
+          },
+          "managesGlobalRoles": {
+            "type": "boolean",
+            "description": "Whether caller may modify global roles and permissions.",
+            "example": true
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Caller effective moduleCode -> action letters map.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "users": "VCED",
+              "roles": "VCED"
+            }
+          },
+          "modules": {
+            "type": "array",
+            "description": "Catalog of configurable application modules.",
+            "items": {
+              "$ref": "#/components/schemas/AppModuleResponse"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "description": "All roles (included when caller holds roles:V).",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "code",
+                "name",
+                "isSystem"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Role UUID.",
+                  "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a02"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "Role code.",
+                  "example": "ADMIN"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Role name.",
+                  "example": "Quản trị viên"
+                },
+                "isSystem": {
+                  "type": "boolean",
+                  "description": "Whether the role is built-in.",
+                  "example": true
+                }
+              }
+            }
+          },
+          "matrix": {
+            "type": "object",
+            "description": "Full moduleCode -> roleCode -> action letters map (included when caller holds roles:V).",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "example": {
+              "evaluations": {
+                "ADMIN": "VCED",
+                "INSTRUCTOR": "VCE"
+              }
+            }
           }
         }
       },
@@ -15037,9 +16861,9 @@
             "example": "Bad request"
           },
           "data": {
-            "type": "string",
+            "type": "object",
             "nullable": true,
-            "description": "Always null on errors.",
+            "description": "Normally null on errors; auth CAPTCHA (400) and lockout (423) responses return structured challenge/countdown metadata.",
             "example": null
           }
         }
