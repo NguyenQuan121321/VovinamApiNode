@@ -1,20 +1,24 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ScopeService } from '../auth/scope/scope.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 
 /**
- * Ownership guard (plan 7.3) — the most important control in the system. Applies to
- * EVERY route carrying a student id. Violations return 404, never 403, so callers
- * cannot probe which student ids exist.
+ * Ownership guard (plan 7.3) — applies to EVERY route carrying a student id.
+ * Violations return 404, never 403, so callers cannot probe which student ids exist.
  *
- * - ADMIN: full access.
- * - STUDENT: only the profile linked to their own account.
- * - PARENT: only profiles linked through a verified parent_student_links row.
- * - INSTRUCTOR: only students currently enrolled in a class they teach.
+ * - ADMIN: province-scoped access (or unrestricted when unscoped).
+ * - MASTER: students in clubs/classes belonging to their assigned master_wards.
+ * - STUDENT: own profile (linked via userId or personId).
+ * - PARENT: profiles linked through a verified parent_student_links row.
+ * - INSTRUCTOR: students currently enrolled (non-cancelled) in a class they teach.
  */
 @Injectable()
 export class StudentOwnershipService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly scope?: ScopeService,
+  ) {}
 
   async assertCanAccess(caller: AuthenticatedUser, studentId: string): Promise<void> {
     const allowed = await this.canAccess(caller, studentId);
@@ -24,8 +28,19 @@ export class StudentOwnershipService {
   }
 
   async canAccess(caller: AuthenticatedUser, studentId: string): Promise<boolean> {
-    // Existence first for every role, including admins: unknown or deleted student
-    // ids answer 404 uniformly instead of revealing anything by passing the guard.
+    if (this.scope !== undefined) {
+      try {
+        await this.scope.assertCanAccessStudent(caller, studentId);
+        return true;
+      } catch (error) {
+        if (error instanceof NotFoundException) {
+          return false;
+        }
+        throw error;
+      }
+    }
+
+    // Fallback path when instantiated without ScopeService in isolated unit tests.
     const profile = await this.prisma.studentProfile.findFirst({
       where: { id: studentId, deletedAt: null },
       select: { id: true, userId: true },
@@ -47,12 +62,11 @@ export class StudentOwnershipService {
       return link !== null;
     }
     if (caller.role === 'INSTRUCTOR') {
-      // Only students currently enrolled in a class this instructor teaches
-      // (plan 7.3). Past enrollments do not count.
       const enrollment = await this.prisma.enrollment.findFirst({
         where: {
           studentId,
           leftAt: null,
+          cancelledAt: null,
           class: { instructorId: caller.id },
         },
         select: { id: true },
@@ -64,10 +78,23 @@ export class StudentOwnershipService {
 
   /**
    * Ids of the students whose data this caller may see — the list-scoping half of
-   * guard 7.3. Returns null for ADMIN (= unrestricted); every other role gets an
+   * guard 7.3. Returns null for unrestricted ADMIN; every other role gets an
    * explicit id set that list queries filter by.
    */
   async visibleStudentIds(caller: AuthenticatedUser): Promise<string[] | null> {
+    if (this.scope !== undefined) {
+      const resolved = await this.scope.resolve(caller);
+      if (resolved.level === 'PROVINCE' && resolved.provinceId === null) {
+        return null;
+      }
+      const where = this.scope.buildStudentWhere(caller.id, resolved);
+      const rows = await this.prisma.studentProfile.findMany({
+        where: { deletedAt: null, AND: [where] },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
+    }
+
     if (caller.role === 'ADMIN') {
       return null;
     }
@@ -86,7 +113,7 @@ export class StudentOwnershipService {
       return links.map((link) => link.studentId);
     }
     const enrollments = await this.prisma.enrollment.findMany({
-      where: { leftAt: null, class: { instructorId: caller.id } },
+      where: { leftAt: null, cancelledAt: null, class: { instructorId: caller.id } },
       select: { studentId: true },
       distinct: ['studentId'],
     });

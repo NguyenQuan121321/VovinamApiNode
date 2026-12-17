@@ -287,13 +287,48 @@ describe('Billing: invoices and payments (e2e)', () => {
       parentToken,
     ).expect(201);
 
+    // V20-04 class fixture setup: club, venue, and instructor profile required by POST /classes.
+    const prov =
+      (await prisma.province.findFirst({ orderBy: { createdAt: 'asc' } })) ??
+      (await prisma.province.create({
+        data: { code: `PB${String(stamp).slice(-6)}`, name: 'Bill Prov' },
+      }));
+    const ward = await prisma.ward.create({
+      data: { provinceId: prov.id, code: `WB-${String(stamp).slice(-6)}`, name: 'Bill Ward' },
+    });
+    const club = await prisma.club.create({
+      data: {
+        wardId: ward.id,
+        code: `CB-${String(stamp).slice(-6)}`,
+        name: 'Bill Club',
+        address: '123 Bill St',
+      },
+    });
+    const venue = await prisma.venue.create({
+      data: { provinceId: prov.id, name: 'Bill Venue', locationKey: `BILL-V-${stamp}` },
+    });
+    const billInstUser = await prisma.user.findUniqueOrThrow({
+      where: { email: users.instructor },
+    });
+    const billInstPerson = await prisma.person.create({
+      data: { fullName: 'Bill Instructor', email: `bill-inst-${stamp}@example.com` },
+    });
+    await prisma.user.update({
+      where: { id: billInstUser.id },
+      data: { personId: billInstPerson.id, provinceId: prov.id },
+    });
+    await prisma.instructor.create({ data: { personId: billInstPerson.id, clubId: club.id } });
+
     const cls = await send(
       'post',
       '/api/v1/classes',
       {
+        clubId: club.id,
         name: `Billing class ${stamp}`,
-        instructorId: (await prisma.user.findUniqueOrThrow({ where: { email: users.instructor } }))
-          .id,
+        instructorId: billInstUser.id,
+        defaultVenueId: venue.id,
+        capacity: 30,
+        defaultTuition: 500000,
       },
       adminToken,
     ).expect(201);
@@ -302,9 +337,12 @@ describe('Billing: invoices and payments (e2e)', () => {
       'post',
       '/api/v1/classes',
       {
+        clubId: club.id,
         name: `No-rate class ${stamp}`,
-        instructorId: (await prisma.user.findUniqueOrThrow({ where: { email: users.instructor } }))
-          .id,
+        instructorId: billInstUser.id,
+        defaultVenueId: venue.id,
+        capacity: 30,
+        defaultTuition: 500000,
       },
       adminToken,
     ).expect(201);

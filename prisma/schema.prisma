@@ -435,12 +435,13 @@ model Province {
 
   wards          Ward[]
   venues         Venue[]
-  users          User[]          @relation("UserProvince")
-  masters        Master[]
-  beltExams      BeltExam[]
-  systemSettings SystemSetting[]
-  auditLogs      AuditLog[]      @relation("AuditLogProvince")
-  announcements  Announcement[]
+  users           User[]          @relation("UserProvince")
+  masters         Master[]
+  beltExams       BeltExam[]
+  systemSettings  SystemSetting[]
+  auditLogs       AuditLog[]      @relation("AuditLogProvince")
+  announcements   Announcement[]
+  students        StudentProfile[] @relation("StudentProvince")
 
   @@map("provinces")
 }
@@ -489,6 +490,7 @@ model Club {
   clubInstructors ClubInstructor[]
   hostedBeltExams BeltExam[]       @relation("BeltExamHostClub")
   examCandidates  ExamCandidate[]
+  students        StudentProfile[] @relation("StudentClub")
 
   @@unique([wardId, code])
   @@index([wardId])
@@ -696,8 +698,8 @@ model SystemSetting {
 /// One profile per student. Minors (plan 7.1) get a profile WITHOUT a user account;
 /// an adult student self-registers and the admin links/approves the profile
 /// (userId set, status PENDING -> ACTIVE). Soft delete only (plan 7.2).
-/// v20 student fields (parentName/parentPhone, studentCode, province, club) land
-/// with the /students rebuild in V20-04.
+/// v20 student fields (parentName/parentPhone, studentCode, provinceId, clubId)
+/// support V20-04 multi-unit scoping and <18 parent validation alongside D3 links.
 model StudentProfile {
   id                    String        @id @default(uuid()) @db.Uuid
   userId                String?       @unique @map("user_id") @db.Uuid
@@ -705,11 +707,19 @@ model StudentProfile {
   /// v20 identity row: shares the account's person for adult students.
   personId              String?       @unique @map("person_id") @db.Uuid
   person                Person?       @relation("StudentPerson", fields: [personId], references: [id], onDelete: Restrict)
+  /// Server-generated read-only student business code (e.g. VS-XXXXXXXX).
+  studentCode           String?       @unique @map("student_code") @db.VarChar(32)
+  provinceId            String?       @map("province_id") @db.Uuid
+  province              Province?     @relation("StudentProvince", fields: [provinceId], references: [id], onDelete: Restrict)
+  clubId                String?       @map("club_id") @db.Uuid
+  club                  Club?         @relation("StudentClub", fields: [clubId], references: [id], onDelete: Restrict)
   fullName              String        @map("full_name") @db.VarChar(100)
   dob                   DateTime      @db.Date
   gender                Gender
   phone                 String?       @db.VarChar(20)
   address               String?       @db.VarChar(255)
+  parentName            String?       @map("parent_name") @db.VarChar(100)
+  parentPhone           String?       @map("parent_phone") @db.VarChar(20)
   emergencyContactName  String?       @map("emergency_contact_name") @db.VarChar(100)
   emergencyContactPhone String?       @map("emergency_contact_phone") @db.VarChar(20)
   medicalNotes          String?       @map("medical_notes") @db.VarChar(1000)
@@ -737,6 +747,8 @@ model StudentProfile {
   attendanceEntries AttendanceEntry[]
   attendanceChanges AttendanceChange[]
 
+  @@index([provinceId])
+  @@index([clubId])
   @@map("student_profiles")
 }
 

@@ -5146,6 +5146,127 @@
         ]
       }
     },
+    "/api/v1/clubs/{id}/sync-schedules": {
+      "post": {
+        "operationId": "ClubsController_syncSchedules",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncClubSchedulesDto"
+              },
+              "example": {
+                "weeks": 4,
+                "startDate": "2026-12-21"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SyncClubSchedulesResultResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Generate concrete training schedules for a club",
+        "description": "R3 club schedule sync: generates non-overlapping training_schedules across N weeks (1..16) from per-class scheduleSlots (falling back to ClassSchedule rows or club scheduleSlots).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/venues": {
       "get": {
         "operationId": "VenuesController_list",
@@ -6026,6 +6147,2316 @@
         ],
         "summary": "Get scoped UI lookups",
         "description": "Returns scope-filtered reference lists (beltRanks, provinces, venues, wards, clubs, classes, instructors, roles) for UI dropdowns without leaking out-of-scope records or PII.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/classes": {
+      "get": {
+        "operationId": "ClassesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by lifecycle status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED",
+                "ARCHIVED"
+              ],
+              "description": "Lifecycle status.",
+              "example": "ACTIVE"
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "instructorId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by instructor User UUID or Instructor profile UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Instructor id."
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive substring match on class name, location, or club name.",
+            "schema": {
+              "type": "string",
+              "description": "Search substring.",
+              "example": "Cơ bản"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ClassResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "List classes",
+        "description": "Scope-filtered paginated class catalog with club, venue, instructor, and schedule slot metadata. Protected by DB permission classes:V.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ClassesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClassDto"
+              },
+              "example": {
+                "clubId": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+                "name": "Cơ bản A1 — Thứ 3/5",
+                "instructorId": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+                "defaultVenueId": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+                "capacity": 30,
+                "defaultTuition": 400000
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClassResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Create a class",
+        "description": "Creates a class requiring active clubId, active same-province defaultVenueId/venueId, active instructor assigned to the same club, capacity >= 1, and defaultTuition >= 0.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/classes/{id}": {
+      "get": {
+        "operationId": "ClassesController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Class with `activeEnrollmentCount` present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClassResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Class detail",
+        "description": "One class within caller scope with club, venue, schedules, and current active enrollment count.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "ClassesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClassDto"
+              },
+              "example": {
+                "capacity": 35
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClassResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Update a class",
+        "description": "Updates class metadata within caller scope. Enforces club-assigned active instructor, same-province active venue, and capacity-shrink checks against current and future scheduled enrollments (409).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "ClassesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted class UUID.",
+                          "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Delete an unused class",
+        "description": "Deletes a class only when it has no enrollments, schedules, or dependent records (returns 409 otherwise; use PAUSED/ARCHIVED status to retire active classes).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/classes/{id}/schedules": {
+      "post": {
+        "operationId": "ClassesController_addSchedule",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScheduleDto"
+              },
+              "example": {
+                "weekday": 2,
+                "startTime": "18:00",
+                "endTime": "19:30",
+                "effectiveFrom": "2026-09-01"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "classId"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Schedule id (UUID).",
+                          "example": "d1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
+                        },
+                        "classId": {
+                          "type": "string",
+                          "description": "Class id.",
+                          "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Add a weekly schedule slot",
+        "description": "Adds a recurring slot (weekday + HH:MM window + validity range) within caller scope. Start must be before end; the effective range must be ordered.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/classes/{id}/schedules/{scheduleId}": {
+      "delete": {
+        "operationId": "ClassesController_removeSchedule",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scheduleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "removed"
+                      ],
+                      "properties": {
+                        "removed": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Classes"
+        ],
+        "summary": "Remove a schedule slot",
+        "description": "Deletes one schedule slot of the class within caller scope. Foreign/unknown slot ids answer the uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/enrollments": {
+      "post": {
+        "operationId": "EnrollmentsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEnrollmentDto"
+              },
+              "example": {
+                "studentId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01",
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "joinedOn": "2026-12-17"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnrollmentResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "Enroll a student",
+        "description": "Enrolls an ACTIVE student into an ACTIVE class starting on joinedOn (YYYY-MM-DD, Vietnam timezone). Enforces FOR UPDATE class lock, interval capacity over [joinedOn, leftOn), GiST non-overlap (409), and rejects backdating into closed attendance sessions (409).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "EnrollmentsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          },
+          {
+            "name": "studentId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by student.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "StudentProfile id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by derived lifecycle status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "UPCOMING",
+                "ACTIVE",
+                "LEFT",
+                "CANCELLED"
+              ],
+              "description": "Derived status.",
+              "example": "ACTIVE"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EnrollmentResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "List enrollments",
+        "description": "Scope-filtered paginated enrollment ledger (newest first), filterable by class, student, club, ward, and derived status (UPCOMING|ACTIVE|LEFT|CANCELLED).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/enrollments/batch-transfer": {
+      "post": {
+        "operationId": "EnrollmentsController_batchTransfer",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchTransferEnrollmentsDto"
+              },
+              "example": {
+                "targetClassId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "ids": [
+                  "a1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d"
+                ],
+                "effectiveDate": "2026-12-20"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BatchTransferResultResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "Batch-transfer enrollments to another class",
+        "description": "Sorts deduplicated enrollment IDs and atomically closes each old enrollment on effectiveDate while opening a new enrollment in targetClassId. Returns { updated, skipped, failedIds, errors }; failures preserve old enrollments.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/enrollments/{id}": {
+      "get": {
+        "operationId": "EnrollmentsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnrollmentResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "Get an enrollment by id",
+        "description": "Returns one enrollment record within caller scope (foreign or unknown ids answer uniform 404).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "EnrollmentsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEnrollmentDto"
+              },
+              "example": {
+                "leftOn": "2027-01-15"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnrollmentResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "Set enrollment leftOn date",
+        "description": "Closes an enrollment on leftOn (YYYY-MM-DD, strictly after joinedOn), rejecting dates on or before existing attendance entries (409).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "EnrollmentsController_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": true,
+            "description": "Required cancellation reason (2..500 chars).",
+            "schema": {
+              "type": "string",
+              "description": "Cancellation reason.",
+              "example": "Student switched schedule before start date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnrollmentResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Enrollments"
+        ],
+        "summary": "Cancel an unused future enrollment",
+        "description": "Cancels ONLY an unstarted future enrollment (joinedOn > today in Vietnam time and 0 attendance entries), recording cancelledAt, cancelledBy, and cancellationReason.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schedules": {
+      "get": {
+        "operationId": "SchedulesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "venueId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by venue UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Venue id."
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by schedule status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SCHEDULED",
+                "COMPLETED",
+                "CANCELLED"
+              ],
+              "description": "Schedule status.",
+              "example": "SCHEDULED"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Filter by Vietnam calendar month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "fromDate",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive start date YYYY-MM-DD.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "From date.",
+              "example": "2026-12-01"
+            }
+          },
+          {
+            "name": "toDate",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive end date YYYY-MM-DD.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "To date.",
+              "example": "2026-12-31"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring search on class, venue, or instructor name.",
+            "schema": {
+              "type": "string",
+              "description": "Search substring.",
+              "example": "Cơ bản"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TrainingScheduleResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Schedules"
+        ],
+        "summary": "List concrete training schedules",
+        "description": "Role-scoped paginated training_schedules list, filterable by classId, clubId, venueId, status, month, date range, and search.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "SchedulesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTrainingScheduleDto"
+              },
+              "example": {
+                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                "sessionDate": "2026-12-21",
+                "startTime": "18:00",
+                "endTime": "19:30",
+                "repeatWeeks": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TrainingScheduleResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Schedules"
+        ],
+        "summary": "Create single or recurring training schedules",
+        "description": "Creates 1..16 weekly training_schedules occurrences from Vietnam local sessionDate + HH:mm times, deriving the class instructor and rejecting class/instructor/venue overlaps (409).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schedules/{id}": {
+      "get": {
+        "operationId": "SchedulesController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TrainingScheduleResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Schedules"
+        ],
+        "summary": "Get a training schedule by id",
+        "description": "Returns one training schedule within caller scope (foreign or unknown ids answer uniform 404).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "SchedulesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTrainingScheduleDto"
+              },
+              "example": {
+                "startTime": "18:30",
+                "endTime": "20:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TrainingScheduleResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Schedules"
+        ],
+        "summary": "Update a training schedule",
+        "description": "Updates date, time, venue, or status of a schedule within caller scope. Rejects edits (409) when attendance entries, closed sessions, or leave requests exist, and rejects overlaps (409).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "SchedulesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "deleted"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted schedule UUID.",
+                          "example": "d1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Schedules"
+        ],
+        "summary": "Delete an unused training schedule",
+        "description": "Deletes a training schedule within caller scope. Rejects deletes (409) when attendance entries, closed sessions, or leave requests exist.",
         "security": [
           {
             "bearer": []
@@ -9992,10 +12423,10 @@
             "name": "search",
             "in": "query",
             "required": false,
-            "description": "Substring match on the full name (min 2 chars).",
+            "description": "Case-insensitive substring match on student full name or code.",
             "schema": {
               "type": "string",
-              "description": "Name substring.",
+              "description": "Search substring.",
               "example": "Thảo"
             }
           },
@@ -10008,6 +12439,39 @@
               "type": "string",
               "format": "uuid",
               "description": "Class id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "rankId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by current belt rank id.",
+            "schema": {
+              "type": "integer",
+              "description": "Belt rank id.",
+              "example": 1
             }
           }
         ],
@@ -10071,6 +12535,16 @@
               }
             }
           },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing, invalid, expired or revoked bearer token.",
             "content": {
@@ -10096,7 +12570,7 @@
           "Students"
         ],
         "summary": "List student profiles",
-        "description": "ADMIN sees the whole non-deleted directory; INSTRUCTOR sees only students currently enrolled in their own classes (a foreign classId filter yields an empty list, never an error). Fields: instructors receive identity/belt/medical only; admin receives contacts as well.\n\n**Roles:** ADMIN, INSTRUCTOR.",
+        "description": "Scope-filtered student directory: ADMIN sees province, MASTER sees assigned wards, INSTRUCTOR sees own-class students (contacts hidden), STUDENT/PARENT see self/linked profiles. Protected by DB permission students:V.",
         "security": [
           {
             "bearer": []
@@ -10115,9 +12589,11 @@
               },
               "example": {
                 "fullName": "Võ Văn Thảo",
-                "dob": "2008-05-14",
+                "dob": "2012-05-14",
                 "gender": "MALE",
-                "phone": "+84901234567",
+                "phone": "0901234567",
+                "parentName": "Võ Văn Bảo",
+                "parentPhone": "0909876543",
                 "medicalNotes": "Mild asthma; inhaler in gym bag"
               }
             }
@@ -10125,7 +12601,7 @@
         },
         "responses": {
           "201": {
-            "description": "The created profile plus the one-time inviteCode field. Subsequent reads never include the code.",
+            "description": "The created profile plus the one-time inviteCode field (and enrollment summary when classId is provided).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10208,8 +12684,8 @@
         "tags": [
           "Students"
         ],
-        "summary": "Create a student profile (ADMIN)",
-        "description": "Creates the profile (ACTIVE) and its first single-use parent invite code. `linkedUserEmail` attaches the profile to an existing verified STUDENT account. The invite code is returned exactly once here — hand it to the parent.\n\n**Roles:** ADMIN.",
+        "summary": "Create a student profile",
+        "description": "Generates a unique read-only studentCode (VS-...), enforces dob and minor (<18) parentName/parentPhone validation, allows optional empty email, and optionally creates the initial class enrollment atomically with row lock. Protected by DB permission students:C.",
         "security": [
           {
             "bearer": []
@@ -10230,105 +12706,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/StudentProfileResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Students"
-        ],
-        "summary": "Student profile detail",
-        "description": "Role-scoped through the ownership guard: STUDENT sees their own profile, PARENT verified-linked children, INSTRUCTOR students currently enrolled in classes they teach (contacts hidden), ADMIN everyone. Foreign/unknown ids answer the uniform 404.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "operationId": "StudentsController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateStudentDto"
-              },
-              "example": {
-                "status": "ACTIVE",
-                "currentBeltRankId": 1
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Success; the envelope wraps the documented data.",
@@ -10404,8 +12781,127 @@
         "tags": [
           "Students"
         ],
-        "summary": "Update a student profile (ADMIN)",
-        "description": "Full-field admin edit: identity, contacts, medical notes, belt rank and lifecycle status (e.g. approving a PENDING profile to ACTIVE).\n\n**Roles:** ADMIN.",
+        "summary": "Student profile detail",
+        "description": "Role-scoped through ScopeService / ownership guard: STUDENT sees own profile, PARENT verified-linked children, INSTRUCTOR own-class students (contacts hidden), MASTER ward students, ADMIN province students. Foreign/unknown ids answer uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "StudentsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStudentDto"
+              },
+              "example": {
+                "status": "ACTIVE",
+                "phone": "0901234567"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/StudentProfileResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Students"
+        ],
+        "summary": "Update a student profile",
+        "description": "Updates student fields within caller scope while preserving immutable studentCode, personId, and currentBeltRankId (rank changes happen strictly via exam PASS). Re-validates minor (<18) parent fields.",
         "security": [
           {
             "bearer": []
@@ -10509,8 +13005,8 @@
         "tags": [
           "Students"
         ],
-        "summary": "Soft-delete a student profile (ADMIN)",
-        "description": "Marks the profile deleted and deactivates the linked account. Invoices and attendance history are retained (financial integrity); the profile disappears from every directory query. Idempotent-per-state: repeating answers 404.\n\n**Roles:** ADMIN.",
+        "summary": "Soft-delete a student profile",
+        "description": "Marks the profile deleted and suspends the linked login account (revoking sessions). Financial and attendance history are retained. Repeating answers 404.",
         "security": [
           {
             "bearer": []
@@ -10616,8 +13112,8 @@
         "tags": [
           "Students"
         ],
-        "summary": "Regenerate the parent invite code (ADMIN)",
-        "description": "Replaces the single-use invite code. The old code stops working immediately (e.g. a code leaked or mistyped too often). Returns the new code — hand it to the parent.\n\n**Roles:** ADMIN.",
+        "summary": "Regenerate the parent invite code",
+        "description": "Replaces the single-use invite code within caller scope. The old code stops working immediately.\n\n**Roles:** ADMIN, MASTER.",
         "security": [
           {
             "bearer": []
@@ -10911,1044 +13407,6 @@
         ],
         "summary": "Mark a notification read",
         "description": "Marks one of the caller’s notifications read. Idempotent: re-reading returns the row with its readAt unchanged; foreign/unknown ids answer the uniform 404.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/classes": {
-      "get": {
-        "operationId": "ClassesController_list",
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "description": "1-based page number (default 1).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Page size (default 20, hard cap 100).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "description": "Filter by lifecycle status.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "ACTIVE",
-                "PAUSED",
-                "ARCHIVED"
-              ],
-              "description": "Lifecycle status.",
-              "example": "ACTIVE"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "items",
-                        "total",
-                        "page",
-                        "limit"
-                      ],
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/components/schemas/ClassResponse"
-                          }
-                        },
-                        "total": {
-                          "type": "integer",
-                          "description": "Total rows across all pages.",
-                          "example": 42
-                        },
-                        "page": {
-                          "type": "integer",
-                          "description": "Current 1-based page.",
-                          "example": 1
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "description": "Page size applied (capped at 100).",
-                          "example": 20
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "List classes",
-        "description": "Paginated class catalog with weekly schedules; every authenticated role can read it (students need it to see what to attend). Filter by lifecycle status.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "operationId": "ClassesController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateClassDto"
-              },
-              "example": {
-                "name": "Cơ bản A1 — Thứ 3/5",
-                "instructorId": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
-                "location": "Sân A — CLB Q.1",
-                "capacity": 30
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Resource created; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/ClassResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "Create a class (ADMIN)",
-        "description": "Creates a class taught by an active INSTRUCTOR-role user; assigning anyone else answers 404/400.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/classes/{id}": {
-      "get": {
-        "operationId": "ClassesController_getById",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Class with `activeEnrollmentCount` present.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/ClassResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "Class detail",
-        "description": "One class with schedules and the current number of active enrollments (the \"how full is it\" field).",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "operationId": "ClassesController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateClassDto"
-              },
-              "example": {
-                "capacity": 35
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/ClassResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "Update a class (ADMIN)",
-        "description": "Renames, moves, re-staffs, resizes or pauses/archives a class. Capacity cannot drop below the current active enrollments (409). PAUSED/ARCHIVED classes accept no new sessions or enrollments; history stays readable.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/classes/{id}/schedules": {
-      "post": {
-        "operationId": "ClassesController_addSchedule",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateScheduleDto"
-              },
-              "example": {
-                "weekday": 2,
-                "startTime": "18:00",
-                "endTime": "19:30",
-                "effectiveFrom": "2026-09-01"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Resource created; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "classId"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "description": "Schedule id (UUID).",
-                          "example": "d1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
-                        },
-                        "classId": {
-                          "type": "string",
-                          "description": "Class id.",
-                          "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "Add a weekly schedule slot (ADMIN)",
-        "description": "Adds a recurring slot (weekday + HH:MM window + validity range). Start must be before end; the effective range must be ordered.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/classes/{id}/schedules/{scheduleId}": {
-      "delete": {
-        "operationId": "ClassesController_removeSchedule",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "scheduleId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "removed"
-                      ],
-                      "properties": {
-                        "removed": {
-                          "type": "boolean",
-                          "description": "Constant true.",
-                          "example": true
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Classes"
-        ],
-        "summary": "Remove a schedule slot (ADMIN)",
-        "description": "Deletes one schedule slot of the class. Foreign/unknown slot ids answer the uniform 404.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/enrollments": {
-      "post": {
-        "operationId": "EnrollmentsController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateEnrollmentDto"
-              },
-              "example": {
-                "studentId": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01",
-                "classId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Resource created; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/EnrollmentResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Enrollments"
-        ],
-        "summary": "Enroll a student (ADMIN)",
-        "description": "Enrolls an ACTIVE student into an ACTIVE class. Serialized per class (row lock), so concurrent enrollments cannot overbook capacity. Rules enforced: no duplicate open enrollment, one enrollment per (student, class, day) — rejoining is allowed on a later day, class capacity must have room. Each violation answers a distinct 409.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "get": {
-        "operationId": "EnrollmentsController_list",
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "description": "1-based page number (default 1).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Page size (default 20, hard cap 100).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "classId",
-            "in": "query",
-            "required": false,
-            "description": "Filter by class.",
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "Class id."
-            }
-          },
-          {
-            "name": "studentId",
-            "in": "query",
-            "required": false,
-            "description": "Filter by student.",
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "StudentProfile id."
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "items",
-                        "total",
-                        "page",
-                        "limit"
-                      ],
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/components/schemas/EnrollmentResponse"
-                          }
-                        },
-                        "total": {
-                          "type": "integer",
-                          "description": "Total rows across all pages.",
-                          "example": 42
-                        },
-                        "page": {
-                          "type": "integer",
-                          "description": "Current 1-based page.",
-                          "example": 1
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "description": "Page size applied (capped at 100).",
-                          "example": 20
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Enrollments"
-        ],
-        "summary": "List enrollments (ADMIN)",
-        "description": "Paginated enrollment ledger (newest first), filterable by class and/or student. Includes past (left) enrollments for history screens.\n\n**Roles:** ADMIN.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/enrollments/{id}": {
-      "delete": {
-        "operationId": "EnrollmentsController_remove",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the envelope wraps the documented data.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "description": "HTTP status code mirrored in the body.",
-                      "example": 200
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable status message.",
-                      "example": "OK"
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "left"
-                      ],
-                      "properties": {
-                        "left": {
-                          "type": "boolean",
-                          "description": "Constant true.",
-                          "example": true
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired or revoked bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated, but the role does not admit this operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Enrollments"
-        ],
-        "summary": "Remove an enrollment (ADMIN)",
-        "description": "Soft leave: sets leftAt so attendance history, reports and the FK chain survive. Re-enrollment later is a new row.\n\n**Roles:** ADMIN.",
         "security": [
           {
             "bearer": []
@@ -17061,11 +18519,15 @@
     },
     {
       "name": "Classes",
-      "description": "Classes and their weekly schedules."
+      "description": "Classes, capacity invariants, club/venue/instructor links, and weekly slot metadata."
     },
     {
       "name": "Enrollments",
-      "description": "Class enrollment management (capacity, duplicate and rejoin rules)."
+      "description": "Class enrollment management (interval capacity, GiST overlap, cutoff, cancel, and batch transfer)."
+    },
+    {
+      "name": "Schedules",
+      "description": "Concrete training sessions (training_schedules) and club schedule sync."
     },
     {
       "name": "Attendance",
@@ -17780,6 +19242,30 @@
           "instructorId"
         ]
       },
+      "SyncClubSchedulesDto": {
+        "type": "object",
+        "properties": {
+          "weeks": {
+            "type": "number",
+            "description": "Number of weeks to generate from startDate (1..16, default 4).",
+            "example": 4,
+            "minimum": 1,
+            "maximum": 16
+          },
+          "startDate": {
+            "type": "string",
+            "description": "Start calendar date YYYY-MM-DD in Vietnam time (default today).",
+            "example": "2026-12-21"
+          },
+          "classIds": {
+            "description": "Optional subset of class ids in this club to sync.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "CreateVenueDto": {
         "type": "object",
         "properties": {
@@ -17837,6 +19323,355 @@
               "ACTIVE",
               "PAUSED"
             ]
+          }
+        }
+      },
+      "ClassScheduleSlotDto": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "number",
+            "description": "Day of week (0 = Sunday .. 6 = Saturday).",
+            "example": 2
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Start time HH:mm (24h).",
+            "example": "18:00"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "End time HH:mm (24h).",
+            "example": "19:30"
+          }
+        },
+        "required": [
+          "weekday",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "CreateClassDto": {
+        "type": "object",
+        "properties": {
+          "clubId": {
+            "type": "string",
+            "description": "Owning club id (must be an ACTIVE club within caller scope).",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "name": {
+            "type": "string",
+            "description": "Class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "instructorId": {
+            "type": "string",
+            "description": "User id or Instructor profile id of the assigned instructor (must be ACTIVE and assigned to the same club).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "defaultVenueId": {
+            "type": "string",
+            "description": "Default training venue id (must be ACTIVE and in the same province).",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "venueId": {
+            "type": "string",
+            "description": "Alias for defaultVenueId.",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "capacity": {
+            "type": "number",
+            "description": "Maximum number of simultaneously active enrollments (1..500).",
+            "example": 30
+          },
+          "defaultTuition": {
+            "type": "number",
+            "description": "Default monthly tuition in VND (>= 0).",
+            "example": 400000
+          },
+          "location": {
+            "type": "string",
+            "description": "Where the class trains.",
+            "example": "Sân A — CLB Q.1"
+          },
+          "status": {
+            "type": "string",
+            "description": "Initial lifecycle status (defaults to ACTIVE).",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "example": "ACTIVE"
+          },
+          "scheduleSlots": {
+            "description": "R3: per-class weekly schedule slots used by club sync-schedules.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassScheduleSlotDto"
+            }
+          }
+        },
+        "required": [
+          "clubId",
+          "name",
+          "instructorId",
+          "capacity",
+          "defaultTuition"
+        ]
+      },
+      "UpdateClassDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "instructorId": {
+            "type": "string",
+            "description": "User id or Instructor profile id of the new instructor (must be ACTIVE and assigned to the same club).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "defaultVenueId": {
+            "type": "string",
+            "description": "Default training venue id (must be ACTIVE and in the same province).",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "venueId": {
+            "type": "string",
+            "description": "Alias for defaultVenueId.",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "location": {
+            "type": "string",
+            "description": "Where the class trains.",
+            "example": "Sân A — CLB Q.1",
+            "nullable": true
+          },
+          "capacity": {
+            "type": "number",
+            "description": "New capacity; cannot be lower than current or future scheduled occupancy.",
+            "example": 35
+          },
+          "defaultTuition": {
+            "type": "number",
+            "description": "Default monthly tuition in VND (>= 0).",
+            "example": 450000
+          },
+          "status": {
+            "type": "string",
+            "description": "Lifecycle status. PAUSED/ARCHIVED block new sessions and enrollments; history stays readable.",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "example": "ACTIVE"
+          },
+          "scheduleSlots": {
+            "description": "R3: per-class weekly schedule slots (null clears override to club fallback).",
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassScheduleSlotDto"
+            }
+          }
+        }
+      },
+      "CreateScheduleDto": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "number",
+            "description": "Day of week, 0 = Sunday .. 6 = Saturday (Postgres DOW convention).",
+            "example": 2
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Start time HH:MM (24h).",
+            "example": "18:00"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "End time HH:MM (24h); must be after the start time.",
+            "example": "19:30"
+          },
+          "effectiveFrom": {
+            "type": "string",
+            "description": "First date the slot applies (ISO 8601 date).",
+            "example": "2026-09-01"
+          },
+          "effectiveTo": {
+            "type": "string",
+            "description": "Last date the slot applies; omit for an open-ended slot.",
+            "example": "2026-12-31"
+          }
+        },
+        "required": [
+          "weekday",
+          "startTime",
+          "endTime",
+          "effectiveFrom"
+        ]
+      },
+      "CreateEnrollmentDto": {
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string",
+            "description": "StudentProfile id to enroll (must be an ACTIVE profile).",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class id to enroll into (must be an ACTIVE class with free capacity).",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "joinedOn": {
+            "type": "string",
+            "description": "Local Vietnam enrollment start date YYYY-MM-DD (defaults to today).",
+            "example": "2026-12-17"
+          },
+          "joinedAt": {
+            "type": "string",
+            "description": "Alias for joinedOn (YYYY-MM-DD).",
+            "example": "2026-12-17"
+          }
+        },
+        "required": [
+          "studentId",
+          "classId"
+        ]
+      },
+      "BatchTransferEnrollmentsDto": {
+        "type": "object",
+        "properties": {
+          "targetClassId": {
+            "type": "string",
+            "description": "Destination ACTIVE class id.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "ids": {
+            "description": "Enrollment ids (NOT student ids) to transfer atomically.",
+            "example": [
+              "a1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effectiveDate": {
+            "type": "string",
+            "description": "Transfer effective date YYYY-MM-DD (closes old and opens new on this date).",
+            "example": "2026-12-20"
+          }
+        },
+        "required": [
+          "targetClassId",
+          "ids",
+          "effectiveDate"
+        ]
+      },
+      "UpdateEnrollmentDto": {
+        "type": "object",
+        "properties": {
+          "leftOn": {
+            "type": "string",
+            "description": "Last-day-excluded end date YYYY-MM-DD (must be strictly after joinedOn).",
+            "example": "2027-01-15"
+          }
+        },
+        "required": [
+          "leftOn"
+        ]
+      },
+      "CreateTrainingScheduleDto": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string",
+            "description": "Class id (must be an ACTIVE class).",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "sessionDate": {
+            "type": "string",
+            "description": "Vietnam local calendar date YYYY-MM-DD.",
+            "example": "2026-12-21"
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Start time HH:mm in Vietnam time (24h).",
+            "example": "18:00"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "End time HH:mm in Vietnam time (24h).",
+            "example": "19:30"
+          },
+          "venueId": {
+            "type": "string",
+            "description": "Venue id (defaults to the class defaultVenueId).",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "status": {
+            "type": "string",
+            "description": "Initial schedule status (defaults to SCHEDULED).",
+            "enum": [
+              "SCHEDULED",
+              "COMPLETED",
+              "CANCELLED"
+            ],
+            "example": "SCHEDULED"
+          },
+          "repeatWeeks": {
+            "type": "number",
+            "description": "Optional weekly recurrence count (1..16 weeks, UC-16.13).",
+            "example": 4,
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": [
+          "classId",
+          "sessionDate",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "UpdateTrainingScheduleDto": {
+        "type": "object",
+        "properties": {
+          "sessionDate": {
+            "type": "string",
+            "description": "Vietnam local calendar date YYYY-MM-DD.",
+            "example": "2026-12-22"
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Start time HH:mm in Vietnam time (24h).",
+            "example": "18:30"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "End time HH:mm in Vietnam time (24h).",
+            "example": "20:00"
+          },
+          "venueId": {
+            "type": "string",
+            "description": "Venue id (must be ACTIVE and in the same province).",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "status": {
+            "type": "string",
+            "description": "Schedule status.",
+            "enum": [
+              "SCHEDULED",
+              "COMPLETED",
+              "CANCELLED"
+            ],
+            "example": "CANCELLED"
           }
         }
       },
@@ -18346,27 +20181,44 @@
           "phone": {
             "type": "string",
             "description": "Contact phone number.",
-            "example": "+84901234567"
+            "example": "+84901234567",
+            "nullable": true
           },
           "address": {
             "type": "string",
             "description": "Home address.",
-            "example": "12 Nguyễn Trãi, Q.1, TP.HCM"
+            "example": "12 Nguyễn Trãi, Q.1, TP.HCM",
+            "nullable": true
+          },
+          "parentName": {
+            "type": "string",
+            "description": "Parent/guardian name.",
+            "example": "Võ Văn Bảo",
+            "nullable": true
+          },
+          "parentPhone": {
+            "type": "string",
+            "description": "Parent/guardian phone.",
+            "example": "0909876543",
+            "nullable": true
           },
           "emergencyContactName": {
             "type": "string",
             "description": "Emergency contact person.",
-            "example": "Võ Văn Bảo"
+            "example": "Võ Văn Bảo",
+            "nullable": true
           },
           "emergencyContactPhone": {
             "type": "string",
             "description": "Emergency contact phone.",
-            "example": "+84909876543"
+            "example": "+84909876543",
+            "nullable": true
           },
           "medicalNotes": {
             "type": "string",
             "description": "Medical notes visible to instructors for safety.",
-            "example": "Recovering ankle sprain"
+            "example": "Recovering ankle sprain",
+            "nullable": true
           }
         }
       },
@@ -18393,6 +20245,11 @@
             ],
             "example": "MALE"
           },
+          "email": {
+            "type": "string",
+            "description": "Optional contact email (may be omitted when no login account is provisioned yet).",
+            "example": "thao.vovan@example.com"
+          },
           "phone": {
             "type": "string",
             "description": "Contact phone number.",
@@ -18403,9 +20260,19 @@
             "description": "Home address.",
             "example": "12 Nguyễn Trãi, Q.1, TP.HCM"
           },
+          "parentName": {
+            "type": "string",
+            "description": "Parent/guardian full name (required when student age is under 18).",
+            "example": "Võ Văn Bảo"
+          },
+          "parentPhone": {
+            "type": "string",
+            "description": "Parent/guardian phone number (required when student age is under 18).",
+            "example": "0909876543"
+          },
           "emergencyContactName": {
             "type": "string",
-            "description": "Emergency contact person (typically a parent).",
+            "description": "Emergency contact person.",
             "example": "Võ Văn Bảo"
           },
           "emergencyContactPhone": {
@@ -18422,6 +20289,37 @@
             "type": "number",
             "description": "BeltRank id the student currently holds; omit for an unranked beginner.",
             "example": 1
+          },
+          "rankId": {
+            "type": "number",
+            "description": "v20 alias for currentBeltRankId.",
+            "example": 1
+          },
+          "classId": {
+            "type": "string",
+            "description": "Optional initial class id to enroll the student atomically at creation.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "joinedOn": {
+            "type": "string",
+            "description": "Optional initial enrollment start date (YYYY-MM-DD, Vietnam timezone).",
+            "example": "2026-12-17"
+          },
+          "clubId": {
+            "type": "string",
+            "description": "Optional owning club id (derived automatically when classId is provided).",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "status": {
+            "type": "string",
+            "description": "Lifecycle status on creation (defaults to ACTIVE).",
+            "enum": [
+              "PENDING",
+              "ACTIVE",
+              "PAUSED",
+              "LEFT"
+            ],
+            "example": "ACTIVE"
           },
           "linkedUserEmail": {
             "type": "string",
@@ -18458,35 +20356,58 @@
             ],
             "example": "MALE"
           },
+          "email": {
+            "type": "string",
+            "description": "Contact email (empty string clears it when no login account is linked).",
+            "example": "thao.vovan@example.com",
+            "nullable": true
+          },
           "phone": {
             "type": "string",
             "description": "Contact phone number.",
-            "example": "+84901234567"
+            "example": "+84901234567",
+            "nullable": true
           },
           "address": {
             "type": "string",
             "description": "Home address.",
-            "example": "12 Nguyễn Trãi, Q.1, TP.HCM"
+            "example": "12 Nguyễn Trãi, Q.1, TP.HCM",
+            "nullable": true
+          },
+          "parentName": {
+            "type": "string",
+            "description": "Parent/guardian full name (required while student age is under 18).",
+            "example": "Võ Văn Bảo",
+            "nullable": true
+          },
+          "parentPhone": {
+            "type": "string",
+            "description": "Parent/guardian phone number (required while student age is under 18).",
+            "example": "0909876543",
+            "nullable": true
           },
           "emergencyContactName": {
             "type": "string",
             "description": "Emergency contact person.",
-            "example": "Võ Văn Bảo"
+            "example": "Võ Văn Bảo",
+            "nullable": true
           },
           "emergencyContactPhone": {
             "type": "string",
             "description": "Emergency contact phone.",
-            "example": "+84909876543"
+            "example": "+84909876543",
+            "nullable": true
           },
           "medicalNotes": {
             "type": "string",
             "description": "Medical notes the instructors must know (injuries, asthma, ...).",
-            "example": "Mild asthma; inhaler in gym bag"
+            "example": "Mild asthma; inhaler in gym bag",
+            "nullable": true
           },
-          "currentBeltRankId": {
-            "type": "number",
-            "description": "BeltRank id the student currently holds.",
-            "example": 2
+          "clubId": {
+            "type": "string",
+            "description": "Owning club id (within caller scope and province).",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
           },
           "status": {
             "type": "string",
@@ -18500,125 +20421,6 @@
             "example": "ACTIVE"
           }
         }
-      },
-      "CreateClassDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Class name.",
-            "example": "Cơ bản A1 — Thứ 3/5"
-          },
-          "instructorId": {
-            "type": "string",
-            "description": "User id of the assigned instructor; must be an active user with the INSTRUCTOR role.",
-            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
-          },
-          "location": {
-            "type": "string",
-            "description": "Where the class trains.",
-            "example": "Sân A — CLB Q.1"
-          },
-          "capacity": {
-            "type": "number",
-            "description": "Maximum number of simultaneously active enrollments (1..500).",
-            "example": 30
-          }
-        },
-        "required": [
-          "name",
-          "instructorId"
-        ]
-      },
-      "UpdateClassDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Class name.",
-            "example": "Cơ bản A1 — Thứ 3/5"
-          },
-          "instructorId": {
-            "type": "string",
-            "description": "User id of the new instructor (must have the INSTRUCTOR role).",
-            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
-          },
-          "location": {
-            "type": "string",
-            "description": "Where the class trains.",
-            "example": "Sân A — CLB Q.1"
-          },
-          "capacity": {
-            "type": "number",
-            "description": "New capacity; cannot be lower than the current number of active enrollments.",
-            "example": 35
-          },
-          "status": {
-            "type": "string",
-            "description": "Lifecycle status. PAUSED/ARCHIVED block new sessions and enrollments; history stays readable.",
-            "enum": [
-              "ACTIVE",
-              "PAUSED",
-              "ARCHIVED"
-            ],
-            "example": "ACTIVE"
-          }
-        }
-      },
-      "CreateScheduleDto": {
-        "type": "object",
-        "properties": {
-          "weekday": {
-            "type": "number",
-            "description": "Day of week, 0 = Sunday .. 6 = Saturday (Postgres DOW convention).",
-            "example": 2
-          },
-          "startTime": {
-            "type": "string",
-            "description": "Start time HH:MM (24h).",
-            "example": "18:00"
-          },
-          "endTime": {
-            "type": "string",
-            "description": "End time HH:MM (24h); must be after the start time.",
-            "example": "19:30"
-          },
-          "effectiveFrom": {
-            "type": "string",
-            "description": "First date the slot applies (ISO 8601 date).",
-            "example": "2026-09-01"
-          },
-          "effectiveTo": {
-            "type": "string",
-            "description": "Last date the slot applies; omit for an open-ended slot.",
-            "example": "2026-12-31"
-          }
-        },
-        "required": [
-          "weekday",
-          "startTime",
-          "endTime",
-          "effectiveFrom"
-        ]
-      },
-      "CreateEnrollmentDto": {
-        "type": "object",
-        "properties": {
-          "studentId": {
-            "type": "string",
-            "description": "StudentProfile id to enroll (must be an ACTIVE profile).",
-            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
-          },
-          "classId": {
-            "type": "string",
-            "description": "Class id to enroll into (must be an ACTIVE class with free capacity).",
-            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-          }
-        },
-        "required": [
-          "studentId",
-          "classId"
-        ]
       },
       "CreateAttendanceSessionDto": {
         "type": "object",
@@ -19218,6 +21020,12 @@
             "description": "StudentProfile id (UUID).",
             "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
           },
+          "studentCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Server-generated read-only business code.",
+            "example": "VS-A7K2M9Q4"
+          },
           "fullName": {
             "type": "string",
             "description": "Full name.",
@@ -19262,17 +21070,53 @@
             "description": "When the profile was created.",
             "example": "2026-09-01T00:00:00.000Z"
           },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Primary club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "personId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked Person UUID. Hidden from instructors.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional contact email. Hidden from instructors.",
+            "example": "thao.vovan@example.com"
+          },
           "phone": {
             "type": "string",
             "nullable": true,
-            "description": "Contact phone. Hidden from instructors; present for admin/student/parent views.",
-            "example": "+84901234567"
+            "description": "Contact phone. Hidden from instructors; present for admin/master/student/parent views.",
+            "example": "0901234567"
           },
           "address": {
             "type": "string",
             "nullable": true,
             "description": "Home address. Hidden from instructors.",
             "example": "12 Nguyễn Trãi, Q.1, TP.HCM"
+          },
+          "parentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Parent/guardian full name (required when age < 18). Hidden from instructors.",
+            "example": "Võ Văn Bảo"
+          },
+          "parentPhone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Parent/guardian phone (required when age < 18). Hidden from instructors.",
+            "example": "0909876543"
           },
           "emergencyContactName": {
             "type": "string",
@@ -19284,7 +21128,7 @@
             "type": "string",
             "nullable": true,
             "description": "Emergency contact phone. Hidden from instructors.",
-            "example": "+84909876543"
+            "example": "0909876543"
           },
           "medicalNotes": {
             "type": "string",
@@ -19370,10 +21214,64 @@
             "description": "Class name.",
             "example": "Cơ bản A1 — Thứ 3/5"
           },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "clubName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "wardId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ward UUID of the owning club.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Province UUID of the owning club.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
           "instructorId": {
             "type": "string",
             "description": "User id of the assigned instructor.",
             "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "instructorName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Assigned instructor full name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "instructorProfileId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Instructor profile UUID.",
+            "example": "4f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "defaultVenueId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Default training venue UUID.",
+            "example": "3f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "venueId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Alias of defaultVenueId.",
+            "example": "3f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "venueName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Default venue name.",
+            "example": "Sân tập Q.1"
           },
           "location": {
             "type": "string",
@@ -19384,8 +21282,44 @@
           "capacity": {
             "type": "integer",
             "nullable": true,
-            "description": "Maximum number of active enrollments; null when unbounded.",
+            "description": "Maximum number of simultaneously active enrollments.",
             "example": 30
+          },
+          "defaultTuition": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Default monthly tuition (VND).",
+            "example": 400000
+          },
+          "scheduleSlots": {
+            "type": "array",
+            "nullable": true,
+            "description": "R3 per-class weekly schedule slots used by club sync-schedules.",
+            "items": {
+              "type": "object",
+              "required": [
+                "weekday",
+                "startTime",
+                "endTime"
+              ],
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "description": "Weekday 0..6.",
+                  "example": 2
+                },
+                "startTime": {
+                  "type": "string",
+                  "description": "Start time HH:mm.",
+                  "example": "18:00"
+                },
+                "endTime": {
+                  "type": "string",
+                  "description": "End time HH:mm.",
+                  "example": "19:30"
+                }
+              }
+            }
           },
           "status": {
             "type": "string",
@@ -19426,17 +21360,25 @@
         "type": "object",
         "required": [
           "id",
+          "studentId",
           "student",
           "classId",
           "className",
           "classStatus",
-          "enrolledAt"
+          "joinedOn",
+          "enrolledAt",
+          "status"
         ],
         "properties": {
           "id": {
             "type": "string",
             "description": "Enrollment id (UUID).",
             "example": "a1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "studentId": {
+            "type": "string",
+            "description": "StudentProfile id.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
           },
           "student": {
             "$ref": "#/components/schemas/StudentProfileResponse"
@@ -19461,6 +21403,30 @@
             "description": "Class status.",
             "example": "ACTIVE"
           },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "clubName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "joinedOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Enrollment start calendar date (YYYY-MM-DD).",
+            "example": "2026-09-02"
+          },
+          "leftOn": {
+            "type": "string",
+            "nullable": true,
+            "description": "Enrollment end calendar date (exclusive); null while active.",
+            "example": null
+          },
           "enrolledAt": {
             "type": "string",
             "format": "date-time",
@@ -19473,6 +21439,262 @@
             "nullable": true,
             "description": "When the student left (soft leave); null while enrolled.",
             "example": null
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "UPCOMING",
+              "ACTIVE",
+              "LEFT",
+              "CANCELLED"
+            ],
+            "description": "Derived enrollment status.",
+            "example": "ACTIVE"
+          },
+          "cancelledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Cancellation timestamp if unused future enrollment was cancelled.",
+            "example": null
+          },
+          "cancelledBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "User id who cancelled the enrollment.",
+            "example": null
+          },
+          "cancellationReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Cancellation reason.",
+            "example": null
+          }
+        }
+      },
+      "TrainingScheduleResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "classId",
+          "className",
+          "instructorId",
+          "venueId",
+          "venueName",
+          "sessionDate",
+          "startTime",
+          "endTime",
+          "startsAt",
+          "endsAt",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "TrainingSchedule UUID.",
+            "example": "d1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "classId": {
+            "type": "string",
+            "description": "Class UUID.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "className": {
+            "type": "string",
+            "description": "Class name.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "clubId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "clubName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Club name.",
+            "example": "CLB Vovinam Tao Đàn"
+          },
+          "instructorId": {
+            "type": "string",
+            "description": "Instructor User UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "instructorName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Instructor full name.",
+            "example": "Trần Quốc Bảo"
+          },
+          "venueId": {
+            "type": "string",
+            "description": "Venue UUID.",
+            "example": "4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "venueName": {
+            "type": "string",
+            "description": "Venue name.",
+            "example": "Sân tập Q.1"
+          },
+          "sessionDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Vietnam business date YYYY-MM-DD.",
+            "example": "2026-12-21"
+          },
+          "startTime": {
+            "type": "string",
+            "description": "Local Vietnam start time HH:mm.",
+            "example": "18:00"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "Local Vietnam end time HH:mm.",
+            "example": "19:30"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC start timestamp.",
+            "example": "2026-12-21T11:00:00.000Z"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC end timestamp.",
+            "example": "2026-12-21T12:30:00.000Z"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SCHEDULED",
+              "COMPLETED",
+              "CANCELLED"
+            ],
+            "description": "Schedule status (CLOSED sessions read as COMPLETED).",
+            "example": "SCHEDULED"
+          },
+          "sessionStatus": {
+            "type": "string",
+            "nullable": true,
+            "description": "Linked attendance session state (OPEN|CLOSED|null).",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-12-17T00:00:00.000Z"
+          }
+        }
+      },
+      "BatchTransferResultResponse": {
+        "type": "object",
+        "required": [
+          "updated",
+          "skipped",
+          "failedIds",
+          "errors"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "description": "Count of enrollments transferred.",
+            "example": 2
+          },
+          "skipped": {
+            "type": "integer",
+            "description": "Count of enrollments already transferred/in target class.",
+            "example": 1
+          },
+          "failedIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Per-id error messages for failedIds."
+          }
+        }
+      },
+      "SyncClubSchedulesResultResponse": {
+        "type": "object",
+        "required": [
+          "clubId",
+          "startDate",
+          "weeks",
+          "created",
+          "skippedConflicts",
+          "classesSynced",
+          "classesSkipped"
+        ],
+        "properties": {
+          "clubId": {
+            "type": "string",
+            "description": "Club UUID.",
+            "example": "7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Start date YYYY-MM-DD.",
+            "example": "2026-12-21"
+          },
+          "weeks": {
+            "type": "integer",
+            "description": "Number of weeks synced.",
+            "example": 4
+          },
+          "created": {
+            "type": "integer",
+            "description": "Number of training_schedules rows created.",
+            "example": 12
+          },
+          "skippedConflicts": {
+            "type": "integer",
+            "description": "Number of conflicting slots skipped.",
+            "example": 1
+          },
+          "classesSynced": {
+            "type": "integer",
+            "description": "Number of classes processed.",
+            "example": 2
+          },
+          "classesSkipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "classId",
+                "className",
+                "reason"
+              ],
+              "properties": {
+                "classId": {
+                  "type": "string",
+                  "description": "Class UUID.",
+                  "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                },
+                "className": {
+                  "type": "string",
+                  "description": "Class name.",
+                  "example": "Cơ bản A1"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Skip reason.",
+                  "example": "No schedule slots configured on class or club"
+                }
+              }
+            }
           }
         }
       },

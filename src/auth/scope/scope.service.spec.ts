@@ -228,6 +228,9 @@ describe('ScopeService', () => {
       id: 'st-2',
       userId: null,
       personId: 'p-other',
+      provinceId: 'prov-1',
+      clubId: 'c-2',
+      club: { wardId: 'w-2', ward: { provinceId: 'prov-1' } },
       enrollments: [
         {
           class: {
@@ -329,6 +332,9 @@ describe('ScopeService', () => {
       id: 'st-foreign',
       userId: null,
       personId: null,
+      provinceId: 'prov-2',
+      clubId: 'c-x',
+      club: { wardId: 'w-x', ward: { provinceId: 'prov-2' } },
       enrollments: [
         {
           class: {
@@ -401,6 +407,9 @@ describe('ScopeService', () => {
       id: 'st-1',
       userId: null,
       personId: null,
+      provinceId: 'prov-1',
+      clubId: 'c-1',
+      club: null,
       enrollments: [{ class: { id: 'cls-1', instructorId: 'u-1', clubId: 'c-1', club: null } }],
     });
     await expect(service.assertCanAccessStudent(clubCaller, 'st-1')).resolves.toBeUndefined();
@@ -453,6 +462,9 @@ describe('ScopeService', () => {
       id: 'st-2',
       userId: null,
       personId: null,
+      provinceId: 'prov-1',
+      clubId: 'c-2',
+      club: null,
       enrollments: [{ class: { id: 'cls-2', instructorId: 'u-other', clubId: 'c-2', club: null } }],
     });
     await expect(service.assertCanAccessStudent(instCaller, 'st-2')).rejects.toBeInstanceOf(
@@ -499,6 +511,9 @@ describe('ScopeService', () => {
       id: 'st-self',
       userId: 'u-self',
       personId: 'p-self',
+      provinceId: 'prov-1',
+      clubId: null,
+      club: null,
       enrollments: [],
     });
     await expect(service.assertCanAccessStudent(selfCaller, 'st-self')).resolves.toBeUndefined();
@@ -506,10 +521,52 @@ describe('ScopeService', () => {
       id: 'st-other',
       userId: 'u-other',
       personId: 'p-other',
+      provinceId: 'prov-1',
+      clubId: null,
+      club: null,
       enrollments: [],
     });
     await expect(service.assertCanAccessStudent(selfCaller, 'st-other')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('builds studentScopeWhere across PROVINCE, WARD, CLUB, ASSIGNED, and SELF scopes', async () => {
+    expect(service.buildStudentWhere('u-a', { level: 'PROVINCE', provinceId: null })).toEqual({});
+    expect(
+      service.buildStudentWhere('u-a', { level: 'PROVINCE', provinceId: 'prov-1' }),
+    ).toHaveProperty('OR');
+    expect(
+      service.buildStudentWhere('u-m', { level: 'WARD', provinceId: 'prov-1', wardIds: [] }),
+    ).toEqual({ id: { in: [] } });
+    expect(
+      service.buildStudentWhere('u-m', { level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] }),
+    ).toHaveProperty('AND');
+    expect(
+      service.buildStudentWhere('u-c', { level: 'CLUB', provinceId: 'prov-1', clubId: null }),
+    ).toEqual({ id: { in: [] } });
+    expect(
+      service.buildStudentWhere('u-c', { level: 'CLUB', provinceId: 'prov-1', clubId: 'c-1' }),
+    ).toHaveProperty('OR');
+    expect(
+      service.buildStudentWhere('u-i', {
+        level: 'ASSIGNED',
+        provinceId: 'prov-1',
+        clubIds: ['c-1'],
+        classIds: ['cls-1'],
+      }),
+    ).toEqual({
+      enrollments: {
+        some: { leftAt: null, cancelledAt: null, class: { instructorId: 'u-i' } },
+      },
+    });
+    expect(
+      service.buildStudentWhere('u-s', {
+        level: 'SELF',
+        provinceId: 'prov-1',
+        personId: 'p-1',
+        studentIds: ['st-1'],
+      }),
+    ).toEqual({ id: { in: ['st-1'] } });
   });
 });

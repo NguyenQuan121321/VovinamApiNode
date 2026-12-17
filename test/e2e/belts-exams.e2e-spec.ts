@@ -172,7 +172,13 @@ describe('Belt ranks and exams (e2e)', () => {
     const second = await send(
       'post',
       '/api/v1/students',
-      { fullName: 'Tran Thi B', dob: '2013-03-03', gender: 'FEMALE' },
+      {
+        fullName: 'Tran Thi B',
+        dob: '2013-03-03',
+        gender: 'FEMALE',
+        parentName: 'Tran Van B',
+        parentPhone: '0902223334',
+      },
       adminToken,
     ).expect(201);
     secondProfileId = second.body.data.id as string;

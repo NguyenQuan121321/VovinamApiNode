@@ -460,8 +460,10 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Instructors: 'Instructor (Huấn luyện viên) profiles and session revocation on pause.',
   Students: 'Student profiles: directory, self-service, invite codes and soft deletion.',
   Parents: 'Parent linking via single-use invite codes and child visibility.',
-  Classes: 'Classes and their weekly schedules.',
-  Enrollments: 'Class enrollment management (capacity, duplicate and rejoin rules).',
+  Classes: 'Classes, capacity invariants, club/venue/instructor links, and weekly slot metadata.',
+  Enrollments:
+    'Class enrollment management (interval capacity, GiST overlap, cutoff, cancel, and batch transfer).',
+  Schedules: 'Concrete training sessions (training_schedules) and club schedule sync.',
   Attendance: 'Attendance sessions, bulk record upserts, history, summaries and reports.',
   Belts: 'Belt rank catalog and distribution report.',
   Exams: 'Belt exams: lifecycle, registration with automatic fee invoice, results and promotion.',
@@ -1152,6 +1154,15 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E403, E404, E409],
   },
+  'POST /api/v1/clubs/{id}/sync-schedules': {
+    summary: 'Generate concrete training schedules for a club',
+    description:
+      'R3 club schedule sync: generates non-overlapping training_schedules across N weeks (1..16) from per-class scheduleSlots (falling back to ClassSchedule rows or club scheduleSlots).',
+    auth: 'bearer',
+    data: ref('SyncClubSchedulesResultResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { weeks: 4, startDate: '2026-12-21' },
+  },
 
   // ── Venues ────────────────────────────────────────────────────────────────
   'GET /api/v1/venues': {
@@ -1455,9 +1466,8 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/students': {
     summary: 'List student profiles',
     description:
-      'ADMIN sees the whole non-deleted directory; INSTRUCTOR sees only students currently enrolled in their own classes (a foreign classId filter yields an empty list, never an error). Fields: instructors receive identity/belt/medical only; admin receives contacts as well.',
+      'Scope-filtered student directory: ADMIN sees province, MASTER sees assigned wards, INSTRUCTOR sees own-class students (contacts hidden), STUDENT/PARENT see self/linked profiles. Protected by DB permission students:V.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
     data: page(Student),
     query: [
       pageParam('page'),
@@ -1469,60 +1479,74 @@ export const CONTRACT: Record<string, OpContract> = {
       },
       {
         name: 'search',
-        description: 'Substring match on the full name (min 2 chars).',
-        schema: s('Name substring.', 'Thảo'),
+        description: 'Case-insensitive substring match on student full name or code.',
+        schema: s('Search substring.', 'Thảo'),
       },
       {
         name: 'classId',
         description: 'Limit to students currently enrolled in this class.',
         schema: uuid('Class id.'),
       },
+      {
+        name: 'clubId',
+        description: 'Filter by club UUID.',
+        schema: uuid('Club id.'),
+      },
+      {
+        name: 'wardId',
+        description: 'Filter by ward UUID.',
+        schema: uuid('Ward id.'),
+      },
+      {
+        name: 'rankId',
+        description: 'Filter by current belt rank id.',
+        schema: i('Belt rank id.', 1),
+      },
     ],
-    errors: [E401, E403],
+    errors: [E400, E401, E403],
   },
   'POST /api/v1/students': {
-    summary: 'Create a student profile (ADMIN)',
+    summary: 'Create a student profile',
     description:
-      'Creates the profile (ACTIVE) and its first single-use parent invite code. `linkedUserEmail` attaches the profile to an existing verified STUDENT account. The invite code is returned exactly once here — hand it to the parent.',
+      'Generates a unique read-only studentCode (VS-...), enforces dob and minor (<18) parentName/parentPhone validation, allows optional empty email, and optionally creates the initial class enrollment atomically with row lock. Protected by DB permission students:C.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     status: 201,
     data: Student,
     dataDescription:
-      'The created profile plus the one-time inviteCode field. Subsequent reads never include the code.',
+      'The created profile plus the one-time inviteCode field (and enrollment summary when classId is provided).',
     errors: [E400, E401, E403, E404, E409],
     requestExample: {
       fullName: 'Võ Văn Thảo',
-      dob: '2008-05-14',
+      dob: '2012-05-14',
       gender: 'MALE',
-      phone: '+84901234567',
+      phone: '0901234567',
+      parentName: 'Võ Văn Bảo',
+      parentPhone: '0909876543',
       medicalNotes: 'Mild asthma; inhaler in gym bag',
     },
   },
   'GET /api/v1/students/{id}': {
     summary: 'Student profile detail',
     description:
-      'Role-scoped through the ownership guard: STUDENT sees their own profile, PARENT verified-linked children, INSTRUCTOR students currently enrolled in classes they teach (contacts hidden), ADMIN everyone. Foreign/unknown ids answer the uniform 404.',
+      'Role-scoped through ScopeService / ownership guard: STUDENT sees own profile, PARENT verified-linked children, INSTRUCTOR own-class students (contacts hidden), MASTER ward students, ADMIN province students. Foreign/unknown ids answer uniform 404.',
     auth: 'bearer',
-    data: Student,
-    errors: [E400, E401, E404],
-  },
-  'PATCH /api/v1/students/{id}': {
-    summary: 'Update a student profile (ADMIN)',
-    description:
-      'Full-field admin edit: identity, contacts, medical notes, belt rank and lifecycle status (e.g. approving a PENDING profile to ACTIVE).',
-    auth: 'bearer',
-    roles: ['ADMIN'],
     data: Student,
     errors: [E400, E401, E403, E404],
-    requestExample: { status: 'ACTIVE', currentBeltRankId: 1 },
+  },
+  'PATCH /api/v1/students/{id}': {
+    summary: 'Update a student profile',
+    description:
+      'Updates student fields within caller scope while preserving immutable studentCode, personId, and currentBeltRankId (rank changes happen strictly via exam PASS). Re-validates minor (<18) parent fields.',
+    auth: 'bearer',
+    data: Student,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { status: 'ACTIVE', phone: '0901234567' },
   },
   'DELETE /api/v1/students/{id}': {
-    summary: 'Soft-delete a student profile (ADMIN)',
+    summary: 'Soft-delete a student profile',
     description:
-      'Marks the profile deleted and deactivates the linked account. Invoices and attendance history are retained (financial integrity); the profile disappears from every directory query. Idempotent-per-state: repeating answers 404.',
+      'Marks the profile deleted and suspends the linked login account (revoking sessions). Financial and attendance history are retained. Repeating answers 404.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: {
       type: 'object',
       required: ['deleted'],
@@ -1531,11 +1555,11 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/students/{id}/invite-code': {
-    summary: 'Regenerate the parent invite code (ADMIN)',
+    summary: 'Regenerate the parent invite code',
     description:
-      'Replaces the single-use invite code. The old code stops working immediately (e.g. a code leaked or mistyped too often). Returns the new code — hand it to the parent.',
+      'Replaces the single-use invite code within caller scope. The old code stops working immediately.',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    roles: ['ADMIN', 'MASTER'],
     data: {
       type: 'object',
       required: ['inviteCode'],
@@ -1583,7 +1607,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/classes': {
     summary: 'List classes',
     description:
-      'Paginated class catalog with weekly schedules; every authenticated role can read it (students need it to see what to attend). Filter by lifecycle status.',
+      'Scope-filtered paginated class catalog with club, venue, instructor, and schedule slot metadata. Protected by DB permission classes:V.',
     auth: 'bearer',
     data: page(Class),
     query: [
@@ -1594,50 +1618,76 @@ export const CONTRACT: Record<string, OpContract> = {
         description: 'Filter by lifecycle status.',
         schema: en('Lifecycle status.', ['ACTIVE', 'PAUSED', 'ARCHIVED'], 'ACTIVE'),
       },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      {
+        name: 'instructorId',
+        description: 'Filter by instructor User UUID or Instructor profile UUID.',
+        schema: uuid('Instructor id.'),
+      },
+      {
+        name: 'search',
+        description: 'Case-insensitive substring match on class name, location, or club name.',
+        schema: s('Search substring.', 'Cơ bản'),
+      },
     ],
-    errors: [E401],
+    errors: [E400, E401, E403],
   },
   'GET /api/v1/classes/{id}': {
     summary: 'Class detail',
     description:
-      'One class with schedules and the current number of active enrollments (the "how full is it" field).',
+      'One class within caller scope with club, venue, schedules, and current active enrollment count.',
     auth: 'bearer',
     data: Class,
     dataDescription: 'Class with `activeEnrollmentCount` present.',
-    errors: [E400, E401, E404],
+    errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/classes': {
-    summary: 'Create a class (ADMIN)',
+    summary: 'Create a class',
     description:
-      'Creates a class taught by an active INSTRUCTOR-role user; assigning anyone else answers 404/400.',
+      'Creates a class requiring active clubId, active same-province defaultVenueId/venueId, active instructor assigned to the same club, capacity >= 1, and defaultTuition >= 0.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     status: 201,
     data: Class,
-    errors: [E400, E401, E403, E404],
+    errors: [E400, E401, E403, E404, E409],
     requestExample: {
+      clubId: '7f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
       name: 'Cơ bản A1 — Thứ 3/5',
       instructorId: '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
-      location: 'Sân A — CLB Q.1',
+      defaultVenueId: '4a0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f',
       capacity: 30,
+      defaultTuition: 400000,
     },
   },
   'PATCH /api/v1/classes/{id}': {
-    summary: 'Update a class (ADMIN)',
+    summary: 'Update a class',
     description:
-      'Renames, moves, re-staffs, resizes or pauses/archives a class. Capacity cannot drop below the current active enrollments (409). PAUSED/ARCHIVED classes accept no new sessions or enrollments; history stays readable.',
+      'Updates class metadata within caller scope. Enforces club-assigned active instructor, same-province active venue, and capacity-shrink checks against current and future scheduled enrollments (409).',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: Class,
     errors: [E400, E401, E403, E404, E409],
     requestExample: { capacity: 35 },
   },
-  'POST /api/v1/classes/{id}/schedules': {
-    summary: 'Add a weekly schedule slot (ADMIN)',
+  'DELETE /api/v1/classes/{id}': {
+    summary: 'Delete an unused class',
     description:
-      'Adds a recurring slot (weekday + HH:MM window + validity range). Start must be before end; the effective range must be ordered.',
+      'Deletes a class only when it has no enrollments, schedules, or dependent records (returns 409 otherwise; use PAUSED/ARCHIVED status to retire active classes).',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted class UUID.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Constant true.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/classes/{id}/schedules': {
+    summary: 'Add a weekly schedule slot',
+    description:
+      'Adds a recurring slot (weekday + HH:MM window + validity range) within caller scope. Start must be before end; the effective range must be ordered.',
+    auth: 'bearer',
     status: 201,
     data: {
       type: 'object',
@@ -1656,11 +1706,10 @@ export const CONTRACT: Record<string, OpContract> = {
     },
   },
   'DELETE /api/v1/classes/{id}/schedules/{scheduleId}': {
-    summary: 'Remove a schedule slot (ADMIN)',
+    summary: 'Remove a schedule slot',
     description:
-      'Deletes one schedule slot of the class. Foreign/unknown slot ids answer the uniform 404.',
+      'Deletes one schedule slot of the class within caller scope. Foreign/unknown slot ids answer the uniform 404.',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: {
       type: 'object',
       required: ['removed'],
@@ -1671,46 +1720,175 @@ export const CONTRACT: Record<string, OpContract> = {
 
   // ── Enrollments ───────────────────────────────────────────────────────────
   'POST /api/v1/enrollments': {
-    summary: 'Enroll a student (ADMIN)',
+    summary: 'Enroll a student',
     description:
-      'Enrolls an ACTIVE student into an ACTIVE class. Serialized per class (row lock), so concurrent enrollments cannot overbook capacity. Rules enforced: no duplicate open enrollment, one enrollment per (student, class, day) — rejoining is allowed on a later day, class capacity must have room. Each violation answers a distinct 409.',
+      'Enrolls an ACTIVE student into an ACTIVE class starting on joinedOn (YYYY-MM-DD, Vietnam timezone). Enforces FOR UPDATE class lock, interval capacity over [joinedOn, leftOn), GiST non-overlap (409), and rejects backdating into closed attendance sessions (409).',
     auth: 'bearer',
-    roles: ['ADMIN'],
     status: 201,
     data: Enrollment,
     errors: [E400, E401, E403, E404, E409],
     requestExample: {
       studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
       classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      joinedOn: '2026-12-17',
     },
   },
   'GET /api/v1/enrollments': {
-    summary: 'List enrollments (ADMIN)',
+    summary: 'List enrollments',
     description:
-      'Paginated enrollment ledger (newest first), filterable by class and/or student. Includes past (left) enrollments for history screens.',
+      'Scope-filtered paginated enrollment ledger (newest first), filterable by class, student, club, ward, and derived status (UPCOMING|ACTIVE|LEFT|CANCELLED).',
     auth: 'bearer',
-    roles: ['ADMIN'],
     data: page(Enrollment),
     query: [
       pageParam('page'),
       pageParam('limit'),
       { name: 'classId', description: 'Filter by class.', schema: uuid('Class id.') },
       { name: 'studentId', description: 'Filter by student.', schema: uuid('StudentProfile id.') },
+      { name: 'clubId', description: 'Filter by club.', schema: uuid('Club id.') },
+      { name: 'wardId', description: 'Filter by ward.', schema: uuid('Ward id.') },
+      {
+        name: 'status',
+        description: 'Filter by derived lifecycle status.',
+        schema: en('Derived status.', ['UPCOMING', 'ACTIVE', 'LEFT', 'CANCELLED'], 'ACTIVE'),
+      },
     ],
-    errors: [E401, E403],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/enrollments/batch-transfer': {
+    summary: 'Batch-transfer enrollments to another class',
+    description:
+      'Sorts deduplicated enrollment IDs and atomically closes each old enrollment on effectiveDate while opening a new enrollment in targetClassId. Returns { updated, skipped, failedIds, errors }; failures preserve old enrollments.',
+    auth: 'bearer',
+    data: ref('BatchTransferResultResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      targetClassId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      ids: ['a1b2c3d4-2222-4bad-9bdd-2b0d7b3dcb6d'],
+      effectiveDate: '2026-12-20',
+    },
+  },
+  'GET /api/v1/enrollments/{id}': {
+    summary: 'Get an enrollment by id',
+    description:
+      'Returns one enrollment record within caller scope (foreign or unknown ids answer uniform 404).',
+    auth: 'bearer',
+    data: Enrollment,
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/enrollments/{id}': {
+    summary: 'Set enrollment leftOn date',
+    description:
+      'Closes an enrollment on leftOn (YYYY-MM-DD, strictly after joinedOn), rejecting dates on or before existing attendance entries (409).',
+    auth: 'bearer',
+    data: Enrollment,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { leftOn: '2027-01-15' },
   },
   'DELETE /api/v1/enrollments/{id}': {
-    summary: 'Remove an enrollment (ADMIN)',
+    summary: 'Cancel an unused future enrollment',
     description:
-      'Soft leave: sets leftAt so attendance history, reports and the FK chain survive. Re-enrollment later is a new row.',
+      'Cancels ONLY an unstarted future enrollment (joinedOn > today in Vietnam time and 0 attendance entries), recording cancelledAt, cancelledBy, and cancellationReason.',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    query: [
+      {
+        name: 'reason',
+        description: 'Required cancellation reason (2..500 chars).',
+        required: true,
+        schema: s('Cancellation reason.', 'Student switched schedule before start date'),
+      },
+    ],
+    data: Enrollment,
+    errors: [E400, E401, E403, E404, E409],
+  },
+
+  // ── Training Schedules ────────────────────────────────────────────────────
+  'GET /api/v1/schedules': {
+    summary: 'List concrete training schedules',
+    description:
+      'Role-scoped paginated training_schedules list, filterable by classId, clubId, venueId, status, month, date range, and search.',
+    auth: 'bearer',
+    data: page(ref('TrainingScheduleResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'venueId', description: 'Filter by venue UUID.', schema: uuid('Venue id.') },
+      {
+        name: 'status',
+        description: 'Filter by schedule status.',
+        schema: en('Schedule status.', ['SCHEDULED', 'COMPLETED', 'CANCELLED'], 'SCHEDULED'),
+      },
+      {
+        name: 'month',
+        description: 'Filter by Vietnam calendar month YYYY-MM.',
+        schema: s('Month.', '2026-12'),
+      },
+      {
+        name: 'fromDate',
+        description: 'Inclusive start date YYYY-MM-DD.',
+        schema: d('From date.', '2026-12-01'),
+      },
+      {
+        name: 'toDate',
+        description: 'Inclusive end date YYYY-MM-DD.',
+        schema: d('To date.', '2026-12-31'),
+      },
+      {
+        name: 'search',
+        description: 'Substring search on class, venue, or instructor name.',
+        schema: s('Search substring.', 'Cơ bản'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/schedules': {
+    summary: 'Create single or recurring training schedules',
+    description:
+      'Creates 1..16 weekly training_schedules occurrences from Vietnam local sessionDate + HH:mm times, deriving the class instructor and rejecting class/instructor/venue overlaps (409).',
+    auth: 'bearer',
+    status: 201,
+    data: ref('TrainingScheduleResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      sessionDate: '2026-12-21',
+      startTime: '18:00',
+      endTime: '19:30',
+      repeatWeeks: 1,
+    },
+  },
+  'GET /api/v1/schedules/{id}': {
+    summary: 'Get a training schedule by id',
+    description:
+      'Returns one training schedule within caller scope (foreign or unknown ids answer uniform 404).',
+    auth: 'bearer',
+    data: ref('TrainingScheduleResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/schedules/{id}': {
+    summary: 'Update a training schedule',
+    description:
+      'Updates date, time, venue, or status of a schedule within caller scope. Rejects edits (409) when attendance entries, closed sessions, or leave requests exist, and rejects overlaps (409).',
+    auth: 'bearer',
+    data: ref('TrainingScheduleResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { startTime: '18:30', endTime: '20:00' },
+  },
+  'DELETE /api/v1/schedules/{id}': {
+    summary: 'Delete an unused training schedule',
+    description:
+      'Deletes a training schedule within caller scope. Rejects deletes (409) when attendance entries, closed sessions, or leave requests exist.',
+    auth: 'bearer',
     data: {
       type: 'object',
-      required: ['left'],
-      properties: { left: b('Constant true.', true) },
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted schedule UUID.', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Constant true.', true),
+      },
     },
-    errors: [E400, E401, E403, E404],
+    errors: [E400, E401, E403, E404, E409],
   },
 
   // ── Attendance ────────────────────────────────────────────────────────────

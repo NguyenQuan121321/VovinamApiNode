@@ -124,10 +124,18 @@ describe('Students roles and access (e2e)', () => {
     await get(`/api/v1/students/${studentProfileId}`, studentToken).expect(200);
   });
 
-  it('student cannot use admin-only routes (403), admin can', async () => {
-    // The uniform 403 body was last asserted in the MFA spec that D1 removed; keep it here.
-    const denied = await get('/api/v1/students', studentToken).expect(403);
+  it('student cannot use admin-only routes (403), admin can; GET /students scopes self', async () => {
+    // V20-04: students:V is granted to STUDENT (scoped to own profile via ScopeService),
+    // while students:C (POST /students) remains restricted (403 Forbidden).
+    const denied = await send(
+      'post',
+      '/api/v1/students',
+      { fullName: 'Unauthorized Create', dob: '2005-01-01', gender: 'MALE' },
+      studentToken,
+    ).expect(403);
     expect(denied.body.message).toBe('Forbidden');
+    const ownList = await get('/api/v1/students', studentToken).expect(200);
+    expect(ownList.body.data.total).toBe(1);
     const list = await get('/api/v1/students', adminToken).expect(200);
     expect(list.body.data.total).toBeGreaterThanOrEqual(1);
   });
@@ -211,7 +219,13 @@ describe('Students roles and access (e2e)', () => {
     const created = await send(
       'post',
       '/api/v1/students',
-      { fullName: 'Tran Thi S02', dob: '2013-03-03', gender: 'FEMALE' },
+      {
+        fullName: 'Tran Thi S02',
+        dob: '2013-03-03',
+        gender: 'FEMALE',
+        parentName: 'Tran Van S02',
+        parentPhone: '0905551111',
+      },
       adminToken,
     ).expect(201);
     const s02ProfileId = created.body.data.id as string;
