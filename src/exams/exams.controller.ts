@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -9,51 +10,158 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/guards/roles.decorator';
+import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RequirePermission } from '../auth/guards/permissions.decorator';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { Roles } from '../auth/guards/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { ParseUuidPipe } from '../common/parse-uuid.pipe';
-import { ExamsService } from './exams.service';
 import {
+  AddExamCandidatesDto,
+  ApproveBeltExamDto,
   CreateBeltExamDto,
   ExamResultDto,
+  ListExamCandidatesQueryDto,
   ListExamRegistrationsQueryDto,
   ListExamsQueryDto,
   RegisterExamDto,
+  RejectBeltExamDto,
+  ReviewExamCandidatesDto,
+  UnlockBeltExamResultsDto,
   UpdateBeltExamDto,
 } from './dto/exams.dto';
+import { ExamsService } from './exams.service';
 
+@ApiTags('Exams')
 @Controller()
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 export class ExamsController {
   constructor(private readonly exams: ExamsService) {}
 
-  /** Any authenticated role may browse exams (a student must see what to register for). */
   @Get('belt-exams')
-  list(@Query() query: ListExamsQueryDto) {
-    return this.exams.list(query);
+  @RequirePermission('exams', 'V')
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListExamsQueryDto) {
+    return this.exams.list(user, query);
   }
 
   @Get('belt-exams/:id')
-  getById(@Param('id', ParseUuidPipe) id: string) {
-    return this.exams.getById(id);
+  @RequirePermission('exams', 'V')
+  getById(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.exams.getById(user, id);
   }
 
   @Post('belt-exams')
-  @Roles('ADMIN')
-  create(@Body() dto: CreateBeltExamDto) {
-    return this.exams.create(dto);
+  @RequirePermission('exams', 'C')
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateBeltExamDto) {
+    return this.exams.create(user, dto);
   }
 
   @Patch('belt-exams/:id')
-  @Roles('ADMIN')
-  update(@Param('id', ParseUuidPipe) id: string, @Body() dto: UpdateBeltExamDto) {
-    return this.exams.update(id, dto);
+  @RequirePermission('exams', 'E')
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: UpdateBeltExamDto,
+  ) {
+    return this.exams.update(user, id, dto);
   }
 
-  /** STUDENT self / PARENT verified-link registration (guard 7.3); issues the EXAM_FEE invoice. */
+  @Delete('belt-exams/:id')
+  @RequirePermission('exams', 'D')
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.exams.remove(user, id);
+  }
+
+  @Post('belt-exams/:id/actions/approve')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  approveExam(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: ApproveBeltExamDto,
+  ) {
+    return this.exams.approveExam(user, id, dto);
+  }
+
+  @Post('belt-exams/:id/actions/reject')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  rejectExam(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: RejectBeltExamDto,
+  ) {
+    return this.exams.rejectExam(user, id, dto);
+  }
+
+  @Get('belt-exams/:id/candidates')
+  @RequirePermission('exams', 'V')
+  listCandidates(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Query() query: ListExamCandidatesQueryDto,
+  ) {
+    return this.exams.listCandidates(user, id, query);
+  }
+
+  @Post('belt-exams/:id/candidates')
+  @RequirePermission('exams', 'C')
+  addCandidates(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: AddExamCandidatesDto,
+  ) {
+    return this.exams.addCandidates(user, id, dto);
+  }
+
+  @Post('belt-exams/:id/candidates/review')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  reviewCandidates(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: ReviewExamCandidatesDto,
+  ) {
+    return this.exams.reviewCandidates(user, id, dto);
+  }
+
+  @Post('belt-exams/:id/send-fees')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  sendFees(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.exams.sendFees(user, id);
+  }
+
+  @Post('belt-exams/:id/complete')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  complete(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.exams.complete(user, id);
+  }
+
+  @Post('belt-exams/:id/lock-results')
+  @HttpCode(200)
+  @RequirePermission('exams', 'A')
+  lockResults(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.exams.lockResults(user, id);
+  }
+
+  @Post('belt-exams/:id/unlock-results')
+  @HttpCode(200)
+  @Roles('ADMIN')
+  @RequirePermission('exams', 'A')
+  unlockResults(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: UnlockBeltExamResultsDto,
+  ) {
+    return this.exams.unlockResults(user, id, dto);
+  }
+
+  /** Legacy v3 STUDENT/PARENT registration (guard 7.3); issues EXAM_FEE invoice. */
   @Post('belt-exams/:id/register')
   @Roles('STUDENT', 'PARENT')
   register(
@@ -64,11 +172,7 @@ export class ExamsController {
     return this.exams.register(user, id, dto);
   }
 
-  /**
-   * Belt history of one student (matrix row 17): any role may read it, the
-   * ownership guard 7.3 scopes the answer (student self, parent child,
-   * instructor own class, admin all) with the uniform 404 posture.
-   */
+  /** Legacy v3 student exam registration history (guard 7.3). */
   @Get('exam-registrations')
   listStudentRegistrations(
     @CurrentUser() user: AuthenticatedUser,
@@ -77,7 +181,7 @@ export class ExamsController {
     return this.exams.listStudentRegistrations(user, query.studentId, query);
   }
 
-  /** ADMIN/INSTRUCTOR record the outcome; PASS promotes the student's rank (plan 8). */
+  /** Legacy v3 registration result entry (ADMIN/INSTRUCTOR). */
   @Post('exam-registrations/:id/result')
   @Roles('ADMIN', 'INSTRUCTOR')
   @HttpCode(200)

@@ -32,6 +32,7 @@ export interface OpContract {
   auth: AuthKind;
   roles?: readonly string[];
   status?: number;
+  rawContentType?: string;
   data?: JsonSchema;
   dataDescription?: string;
   errors?: readonly ErrorSpec[];
@@ -178,6 +179,9 @@ const AttendanceWorkflowSession = ref('AttendanceWorkflowSessionResponse');
 const AttendanceWorkflowRoster = ref('AttendanceWorkflowRosterResponse');
 const BeltRank = ref('BeltRankResponse');
 const BeltExam = ref('BeltExamResponse');
+const ExamCandidate = ref('ExamCandidateResponse');
+const ExamResult = ref('ExamResultResponse');
+const BeltHistory = ref('BeltHistoryResponse');
 const Invoice = ref('InvoiceResponse');
 const Payment = ref('PaymentResponse');
 const DiscountCode = ref('DiscountCodeResponse');
@@ -471,7 +475,11 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   'Attendance Workflow':
     'Schedule-keyed attendance roll call, undo, close, correction, and R6 unlock workflow.',
   Belts: 'Belt rank catalog and distribution report.',
-  Exams: 'Belt exams: lifecycle, registration with automatic fee invoice, results and promotion.',
+  Exams:
+    'Belt exams: approval workflow, candidate roster, fee invoicing, completion, and result locking.',
+  'Exam Results':
+    'Four-score exam result sheets, CSV import/template, and ADMIN pass/fail/reject approval.',
+  'Belt History': 'Append-only belt promotion history.',
   Billing: 'Invoices, monthly tuition close, revenue/tuition reports, settings and discount codes.',
   Payments: 'QR payment initiation, the gateway webhook and admin cash/refund operations.',
   Notifications: 'In-app notification feed and outbox diagnostics.',
@@ -2230,59 +2238,84 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/belt-ranks': {
     summary: 'List belt ranks',
     description:
-      'The rank catalog ordered by orderIndex (the promotion ladder). Readable by every authenticated role.',
+      'The rank catalog ordered by orderIndex (the promotion ladder), with optional search, status, and rankGroup filters. Readable by any role with ranks:V.',
     auth: 'bearer',
     data: { type: 'array', items: BeltRank },
-    errors: [E401],
+    query: [
+      {
+        name: 'search',
+        description: 'Search by code, name, or description.',
+        schema: s('Search term.', 'Vang'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by activity state.',
+        schema: en('Activity state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+      {
+        name: 'rankGroup',
+        description: 'Filter by rank group.',
+        schema: en('Rank group.', ['LAM', 'VANG', 'DO', 'HUYEN'], 'VANG'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'GET /api/v1/belt-ranks/{id}': {
+    summary: 'Belt rank detail',
+    description: 'Returns a single belt rank by integer id.',
+    auth: 'bearer',
+    data: BeltRank,
+    errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/belt-ranks': {
-    summary: 'Create a belt rank (ADMIN)',
+    summary: 'Create a belt rank',
     description:
-      'Adds a rung to the ladder. code and orderIndex are unique (distinct 409 messages tell which one collided).',
+      'Adds a rung to the ladder (ranks:C). code and orderIndex/level are unique (distinct 409 messages tell which one collided).',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    roles: ['ADMIN', 'MASTER'],
     status: 201,
-    data: {
-      type: 'object',
-      required: ['id', 'code', 'name'],
-      properties: {
-        id: i('New BeltRank id.', 9),
-        code: s('Rank code.', 'VANG_3'),
-        name: s('Rank name.', 'Vai đai vàng đệ tam'),
-      },
-    },
+    data: BeltRank,
     errors: [E400, E401, E403, E409],
     requestExample: {
       code: 'VANG_3',
       name: 'Vai đai vàng đệ tam',
       rankGroup: 'VANG',
       orderIndex: 6,
+      color: '#FFD700',
     },
   },
   'PATCH /api/v1/belt-ranks/{id}': {
-    summary: 'Update a belt rank (ADMIN)',
+    summary: 'Update a belt rank',
     description:
-      'Renames/reorders/deactivates a rank. Deactivated ranks can no longer be exam or proposal targets. id is the integer BeltRank id.',
+      'Renames, updates color/description, reorders, or pauses/activates a rank (ranks:E). Changing orderIndex/level while referenced by students, exams, proposals, or history returns 409.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltRank,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { description: 'Vai đai vàng đệ tam (hiệu chỉnh)' },
+  },
+  'DELETE /api/v1/belt-ranks/{id}': {
+    summary: 'Delete an unused belt rank (ADMIN)',
+    description:
+      'Deletes a belt rank (ranks:D) only when unreferenced by students, exams, proposals, candidates, or belt history (409 otherwise).',
     auth: 'bearer',
     roles: ['ADMIN'],
     data: {
       type: 'object',
-      required: ['id', 'code', 'name'],
+      required: ['id', 'deleted'],
       properties: {
-        id: i('BeltRank id.', 9),
-        code: s('Rank code.', 'VANG_3'),
-        name: s('Rank name.', 'Vai đai vàng đệ tam'),
+        id: i('Deleted BeltRank id.', 9),
+        deleted: b('Deletion confirmation.', true),
       },
     },
     errors: [E400, E401, E403, E404, E409],
-    requestExample: { name: 'Vai đai vàng đệ tam (hiệu chỉnh)' },
   },
   'GET /api/v1/admin/reports/belts': {
     summary: 'Belt distribution report',
     description:
-      'Active students grouped by current rank plus the unranked count. ADMIN sees the club; INSTRUCTOR only students currently enrolled in classes they teach.',
+      'Active students grouped by current rank plus the unranked count, scoped via ScopeService (ADMIN: province, MASTER: assigned wards, INSTRUCTOR: own classes).',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     data: beltDistribution,
     errors: [E401, E403],
   },
@@ -2291,7 +2324,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/belt-exams': {
     summary: 'List belt exams',
     description:
-      'Paginated exam catalog (soonest first) with target rank and fee — students browse it to register. Filter by lifecycle status.',
+      'Paginated scope-filtered exam catalog (soonest first) with target rank, organizing unit, approval state, completion, and lock metadata.',
     auth: 'bearer',
     data: page(BeltExam),
     query: [
@@ -2299,42 +2332,63 @@ export const CONTRACT: Record<string, OpContract> = {
       pageParam('limit'),
       {
         name: 'status',
-        description: 'Filter by lifecycle status.',
-        schema: en('Exam status.', ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'], 'OPEN'),
+        description: 'Filter by lifecycle or approval status.',
+        schema: en(
+          'Exam status.',
+          ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED', 'PENDING', 'APPROVED', 'REJECTED'],
+          'OPEN',
+        ),
+      },
+      {
+        name: 'approvalStatus',
+        description: 'Filter by v20 approval status.',
+        schema: en('Approval status.', ['PENDING', 'APPROVED', 'REJECTED'], 'APPROVED'),
+      },
+      {
+        name: 'provinceId',
+        description: 'Filter by Province UUID.',
+        schema: uuid('Province UUID.'),
+      },
+      { name: 'wardId', description: 'Filter by Ward UUID.', schema: uuid('Ward UUID.') },
+      {
+        name: 'hostClubId',
+        description: 'Filter by host Club UUID.',
+        schema: uuid('Host Club UUID.'),
+      },
+      {
+        name: 'examScope',
+        description: 'Filter by exam scope.',
+        schema: en('Exam scope.', ['PROVINCE', 'WARD', 'CLUB'], 'WARD'),
+      },
+      {
+        name: 'search',
+        description: 'Search by code, title, or location.',
+        schema: s('Search term.', 'vang'),
       },
     ],
-    errors: [E401],
+    errors: [E400, E401, E403],
   },
   'GET /api/v1/belt-exams/{id}': {
     summary: 'Belt exam detail',
     description:
-      'One exam with its target rank, fee and the current number of active registrations.',
+      'One scope-checked exam with its target rank, organizing unit, approval trail, lock metadata, registeredCount, and candidateCount.',
     auth: 'bearer',
     data: BeltExam,
-    dataDescription: 'Exam with `registeredCount` present.',
-    errors: [E400, E401, E404],
+    errors: [E400, E401, E403, E404],
   },
   'POST /api/v1/belt-exams': {
-    summary: 'Create a belt exam (ADMIN)',
+    summary: 'Create a belt exam',
     description:
-      'Creates an exam in DRAFT. The target rank must exist and be active; the registration deadline must not be after the exam date. Exam code is generated as EXAM-<year>-NN when omitted.',
+      'Creates a belt exam in DRAFT / PENDING approval state (exams:C). Target rank must be active and organizing province/ward/hostClub must match caller scope.',
     auth: 'bearer',
-    roles: ['ADMIN'],
+    roles: ['ADMIN', 'MASTER'],
     status: 201,
-    data: {
-      type: 'object',
-      required: ['id', 'code', 'title', 'status'],
-      properties: {
-        id: s('Exam id (UUID).', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
-        code: s('Exam code.', 'EXAM-2026-03'),
-        title: s('Exam title.', 'Kỳ thi thăng đai vàng — tháng 3'),
-        status: en('Initial status.', ['DRAFT'], 'DRAFT'),
-      },
-    },
+    data: BeltExam,
     errors: [E400, E401, E403, E404, E409],
     requestExample: {
       title: 'Kỳ thi thăng đai vàng — tháng 3',
       examDate: '2026-03-28',
+      startTime: '08:00',
       targetRankId: 4,
       feeAmount: 150000,
       registrationDeadline: '2026-03-20',
@@ -2342,27 +2396,172 @@ export const CONTRACT: Record<string, OpContract> = {
     },
   },
   'PATCH /api/v1/belt-exams/{id}': {
-    summary: 'Update a belt exam (ADMIN)',
+    summary: 'Update a belt exam',
     description:
-      'Edits metadata or moves the lifecycle (typically DRAFT → OPEN → CLOSED → COMPLETED, or CANCELLED). Registration requires OPEN and an unpassed deadline; deadline must stay ordered against the exam date.',
+      'Edits exam metadata or lifecycle while not rejected, completed, or locked (exams:E). Increments version.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { location: 'Nhà thi đấu Q.1' },
+  },
+  'DELETE /api/v1/belt-exams/{id}': {
+    summary: 'Delete an unused belt exam',
+    description:
+      'Deletes a belt exam (exams:D) only when it has no registrations, candidates, or results and is not completed/locked (409 otherwise).',
     auth: 'bearer',
     roles: ['ADMIN'],
     data: {
       type: 'object',
-      required: ['id', 'code', 'status'],
+      required: ['id', 'deleted'],
       properties: {
-        id: s('Exam id.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
-        code: s('Exam code.', 'EXAM-2026-03'),
-        status: en('Exam status.', ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'], 'OPEN'),
+        id: s('Deleted BeltExam UUID.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Deletion confirmation.', true),
       },
     },
     errors: [E400, E401, E403, E404, E409],
-    requestExample: { status: 'OPEN' },
+  },
+  'POST /api/v1/belt-exams/{id}/actions/approve': {
+    summary: 'Approve a belt exam',
+    description:
+      'Approves a PENDING belt exam with optimistic locking (`expectedVersion`), moving DRAFT to OPEN so candidates can be added.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Đủ điều kiện tổ chức' },
+  },
+  'POST /api/v1/belt-exams/{id}/actions/reject': {
+    summary: 'Reject a belt exam',
+    description:
+      'Rejects a PENDING belt exam with mandatory reason and optimistic locking (`expectedVersion`), moving it to CANCELLED.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Chưa đủ hội đồng giám khảo' },
+  },
+  'GET /api/v1/belt-exams/{id}/candidates': {
+    summary: 'List belt exam candidates',
+    description:
+      'Paginated, role-scoped list of exam candidates with club, source ward, guest flag, fee, invoice link, and approval status.',
+    auth: 'bearer',
+    data: page(ExamCandidate),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'approvalStatus',
+        description: 'Filter by candidate approval state.',
+        schema: en('Candidate approval state.', ['PENDING', 'APPROVED', 'REJECTED'], 'APPROVED'),
+      },
+      { name: 'clubId', description: 'Filter by Club UUID.', schema: uuid('Club UUID.') },
+      {
+        name: 'sourceWardId',
+        description: 'Filter by source Ward UUID.',
+        schema: uuid('Source Ward UUID.'),
+      },
+      {
+        name: 'search',
+        description: 'Search by student name or studentCode.',
+        schema: s('Search term.', 'Thao'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/belt-exams/{id}/candidates': {
+    summary: 'Add belt exam candidates',
+    description:
+      'Adds students to exam_candidates for an APPROVED, uncompleted exam. Same-ward/internal candidates auto-approve (APPROVED); guest candidates from other wards enter PENDING awaiting organizer review.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    status: 201,
+    data: {
+      type: 'object',
+      required: ['examId', 'addedCount', 'items'],
+      properties: {
+        examId: s('BeltExam UUID.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
+        addedCount: i('Number of candidates added.', 1),
+        items: { type: 'array', items: ExamCandidate },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { studentIds: ['c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'] },
+  },
+  'POST /api/v1/belt-exams/{id}/candidates/review': {
+    summary: 'Review guest belt exam candidates',
+    description:
+      'Organizing unit approves or rejects PENDING guest candidates (reason required on REJECTED). Enforces exam capacity on approval.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['examId', 'decision', 'updatedCount', 'items'],
+      properties: {
+        examId: s('BeltExam UUID.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
+        decision: en('Review decision.', ['APPROVED', 'REJECTED'], 'APPROVED'),
+        updatedCount: i('Number of candidates updated.', 1),
+        items: { type: 'array', items: ExamCandidate },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      candidateIds: ['e1b2c3d4-5555-4bad-9bdd-2b0d7b3dcb6d'],
+      decision: 'APPROVED',
+      reason: 'Đủ điều kiện tham dự',
+    },
+  },
+  'POST /api/v1/belt-exams/{id}/send-fees': {
+    summary: 'Send exam fee invoices',
+    description:
+      'Idempotently generates EXAM_FEE invoices for all APPROVED candidates with fee > 0 and no invoice yet, stamping invoiceId and feeSentAt atomically.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['examId', 'createdCount', 'skippedAlreadySent', 'skippedZeroFee', 'invoiceIds'],
+      properties: {
+        examId: s('BeltExam UUID.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
+        createdCount: i('Invoices created in this run.', 5),
+        skippedAlreadySent: i('Candidates skipped because invoiceId is already set.', 0),
+        skippedZeroFee: i('Candidates skipped because exam fee is 0.', 0),
+        invoiceIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/belt-exams/{id}/complete': {
+    summary: 'Complete a belt exam',
+    description:
+      'Marks an APPROVED exam completed (completedAt/completedBy, status=COMPLETED), unlocking score entry and import.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/belt-exams/{id}/lock-results': {
+    summary: 'Lock exam results',
+    description:
+      'Locks exam results (resultsLocked=true) once the exam is completed, blocking further score entry, edits, imports, or approvals.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/belt-exams/{id}/unlock-results': {
+    summary: 'Unlock exam results (ADMIN)',
+    description:
+      'ADMIN-only action to reopen locked exam results with a mandatory reason, recording resultsUnlockedAt/resultsUnlockedBy.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: BeltExam,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { reason: 'Phúc khảo và cập nhật lại điểm đối kháng' },
   },
   'POST /api/v1/belt-exams/{id}/register': {
-    summary: 'Register a student for an exam',
+    summary: 'Register a student for an exam (legacy v3 compatibility)',
     description:
-      'STUDENT registers themselves; PARENT a verified-linked child (ownership guard). Atomically (transaction + exam row lock) it checks: exam OPEN, deadline unpassed, student ACTIVE, target rank strictly above the student’s current rank, capacity, and no duplicate registration — then creates the registration AND its EXAM_FEE invoice together. Distinct 409 messages name the violated rule.',
+      'STUDENT registers themselves; PARENT a verified-linked child (ownership guard). Atomically checks exam OPEN, deadline, active profile, rank order, capacity, and uniqueness — then creates the registration AND its EXAM_FEE invoice together.',
     auth: 'bearer',
     roles: ['STUDENT', 'PARENT'],
     status: 201,
@@ -2371,9 +2570,9 @@ export const CONTRACT: Record<string, OpContract> = {
     requestExample: { studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01' },
   },
   'GET /api/v1/exam-registrations': {
-    summary: 'Exam history of a student',
+    summary: 'Exam registration history of a student (legacy v3 compatibility)',
     description:
-      'Paginated belt history (matrix row 17): every exam registration of one student with ranks and results, newest exam first. The RESULT_PASS rows in order ARE the promotion timeline. Ownership-guard scoped for every role; `studentId` is required.',
+      'Paginated legacy exam registrations of one student with ranks and results, newest exam first. Ownership-guard scoped; `studentId` is required.',
     auth: 'bearer',
     data: page(examHistoryItem),
     query: [
@@ -2389,9 +2588,9 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E400, E401, E404],
   },
   'POST /api/v1/exam-registrations/{id}/result': {
-    summary: 'Record an exam result',
+    summary: 'Record a legacy exam registration result',
     description:
-      'ADMIN/INSTRUCTOR record the outcome. RESULT_PASS promotes the student to the exam’s target rank (re-validated at result time so a pass can never move a belt down); RESULT_FAIL leaves the belt untouched. Results are final: a second result answers 409. ADMIN may attribute another examiner; instructors may only record results of students currently enrolled in their own classes (foreign ids → 404).',
+      'ADMIN/INSTRUCTOR record the outcome for a legacy registration. RESULT_PASS promotes the student to the exam target rank; RESULT_FAIL leaves the belt untouched.',
     auth: 'bearer',
     roles: ['ADMIN', 'INSTRUCTOR'],
     data: {
@@ -2408,6 +2607,201 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E403, E404, E409],
     requestExample: { status: 'RESULT_PASS', resultNote: 'Good spirit; polish đòn thế 5' },
+  },
+
+  // ── Exam Results ──────────────────────────────────────────────────────────
+  'GET /api/v1/exam-results/template': {
+    summary: 'Download exam result CSV template',
+    description:
+      'Downloads the UTF-8 BOM CSV template (mau_ket_qua_thi_vovinam.csv) with studentCode, 4 score columns, and note.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    rawContentType: 'text/csv; charset=utf-8',
+    dataDescription: 'UTF-8 BOM CSV template file.',
+    errors: [E401, E403],
+  },
+  'POST /api/v1/exam-results/import': {
+    summary: 'Bulk import exam results',
+    description:
+      'Validates unlocked completed exam, candidate eligibility, enrollment on examDate, and finite non-negative scores; creates PENDING ExamResult rows and reports per-row validation errors.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['examId', 'totalRows', 'createdCount', 'failedCount', 'createdIds', 'errors'],
+      properties: {
+        examId: s('BeltExam UUID.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
+        totalRows: i('Total rows processed.', 2),
+        createdCount: i('Rows imported successfully.', 1),
+        failedCount: i('Rows rejected with per-row errors.', 1),
+        createdIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+        errors: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['rowNumber', 'studentCode', 'message'],
+            properties: {
+              rowNumber: i('1-based row index.', 2),
+              studentCode: s('Student code on the row.', 'VS-MISSING'),
+              message: s('Validation error message.', 'Student not found'),
+            },
+          },
+        },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      examId: 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d',
+      rows: [
+        {
+          studentCode: 'VS-A7K2M9Q4',
+          quyenScore: 8.5,
+          theoryFitnessScore: 8.0,
+          basicScore: 8.5,
+          sparringScore: 8.0,
+          note: 'Đạt yêu cầu',
+        },
+      ],
+    },
+  },
+  'GET /api/v1/exam-results': {
+    summary: 'List exam results',
+    description:
+      'Paginated, role-scoped exam results with optional examId, studentId, classId, status, and search filters.',
+    auth: 'bearer',
+    data: page(ExamResult),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      { name: 'examId', description: 'Filter by BeltExam UUID.', schema: uuid('BeltExam UUID.') },
+      {
+        name: 'studentId',
+        description: 'Filter by StudentProfile UUID.',
+        schema: uuid('StudentProfile UUID.'),
+      },
+      { name: 'classId', description: 'Filter by Class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'status',
+        description: 'Filter by decision status.',
+        schema: en('Result status.', ['PENDING', 'PASS', 'FAIL', 'REJECTED'], 'PENDING'),
+      },
+      {
+        name: 'search',
+        description: 'Search by student, class, exam, or note.',
+        schema: s('Search term.', 'Thao'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/exam-results/{id}': {
+    summary: 'Exam result detail',
+    description: 'Returns a single scope-checked ExamResult by UUID.',
+    auth: 'bearer',
+    data: ExamResult,
+    errors: [E400, E401, E403, E404],
+  },
+  'POST /api/v1/exam-results': {
+    summary: 'Create an exam result',
+    description:
+      'Enters 4 finite non-negative scores for an APPROVED, completed, unlocked exam. Verifies active enrollment on examDate and optional APPROVED proposal matching (student, class, rank).',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    status: 201,
+    data: ExamResult,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      examId: 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d',
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      quyenScore: 8.5,
+      theoryFitnessScore: 8.0,
+      basicScore: 8.5,
+      sparringScore: 7.5,
+      note: 'Good technique',
+    },
+  },
+  'PATCH /api/v1/exam-results/{id}': {
+    summary: 'Update a pending exam result',
+    description:
+      'Updates scores, class, proposal, or note while the result is PENDING and the exam results are unlocked.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: ExamResult,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { sparringScore: 8.0, note: 'Adjusted sparring score' },
+  },
+  'DELETE /api/v1/exam-results/{id}': {
+    summary: 'Delete a pending exam result',
+    description:
+      'Deletes a PENDING exam result while exam results are unlocked. Decided (PASS/FAIL/REJECTED) results cannot be deleted.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted ExamResult UUID.', 'f1b2c3d4-6666-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Deletion confirmation.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/exam-results/{id}/actions/approve': {
+    summary: 'Approve exam result as PASS or FAIL (ADMIN)',
+    description:
+      'ADMIN-only official decision with optimistic locking (`expectedVersion`). FAIL requires reason and awards no rank. PASS appends 1 BeltHistory row and promotes students.currentBeltRankId only if the awarded rank is higher and no newer BeltHistory exists after examDate.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: ExamResult,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { outcome: 'PASS', expectedVersion: 1 },
+  },
+  'POST /api/v1/exam-results/{id}/actions/reject': {
+    summary: 'Reject an exam result (ADMIN)',
+    description:
+      'ADMIN-only final rejection with mandatory reason and optimistic locking (`expectedVersion`). REJECTED is permanent and prevents re-entry for the same (examId, studentId).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: ExamResult,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Sai đối tượng dự thi' },
+  },
+
+  // ── Belt History ──────────────────────────────────────────────────────────
+  'GET /api/v1/belt-history': {
+    summary: 'List belt promotion history',
+    description:
+      'Paginated, role-scoped read of append-only belt promotions ordered newest awardedOn first.',
+    auth: 'bearer',
+    data: page(BeltHistory),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'studentId',
+        description: 'Filter by StudentProfile UUID.',
+        schema: uuid('StudentProfile UUID.'),
+      },
+      { name: 'classId', description: 'Filter by Class UUID.', schema: uuid('Class UUID.') },
+      {
+        name: 'rankId',
+        description: 'Filter by BeltRank integer id.',
+        schema: { type: 'integer', minimum: 1 },
+      },
+      {
+        name: 'search',
+        description: 'Search by student, rank, or note.',
+        schema: s('Search term.', 'Vang'),
+      },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/belt-history/{id}': {
+    summary: 'Belt history entry detail',
+    description: 'Returns a single scope-checked BeltHistory entry by UUID.',
+    auth: 'bearer',
+    data: BeltHistory,
+    errors: [E400, E401, E403, E404],
   },
 
   // ── Billing ───────────────────────────────────────────────────────────────
@@ -2950,27 +3344,12 @@ export const CONTRACT: Record<string, OpContract> = {
   },
 
   // ── Promotions ────────────────────────────────────────────────────────────
-  'POST /api/v1/promotion-proposals': {
-    summary: 'Propose a promotion',
-    description:
-      'INSTRUCTOR (own-class students) or ADMIN proposes a student for a higher rank. The proposed rank must be active and strictly above the current one (409), and the student may not already have an open proposal (409). Advisory only: approval never changes the belt — only an exam RESULT_PASS does.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
-    status: 201,
-    data: Proposal,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: {
-      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
-      proposedRankId: 5,
-      note: 'Consistent training, ready for the exam',
-    },
-  },
-  'GET /api/v1/promotion-proposals': {
+  'GET /api/v1/promotions': {
     summary: 'List promotion proposals',
     description:
-      'Role-scoped: ADMIN all, INSTRUCTOR own-class students, STUDENT/PARENT their own. Filter by status/student; newest first.',
+      'Role-scoped and class-scoped promotion proposals with optional status, studentId, classId, and search filters.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR', 'STUDENT', 'PARENT'],
     data: page(Proposal),
     query: [
       pageParam('page'),
@@ -2981,28 +3360,107 @@ export const CONTRACT: Record<string, OpContract> = {
         schema: en('Workflow status.', ['PENDING', 'APPROVED', 'REJECTED'], 'PENDING'),
       },
       { name: 'studentId', description: 'Filter by student.', schema: uuid('StudentProfile id.') },
+      { name: 'classId', description: 'Filter by class.', schema: uuid('Class id.') },
+      {
+        name: 'search',
+        description: 'Search by student, class, rank, or note.',
+        schema: s('Search term.', 'Thao'),
+      },
     ],
-    errors: [E401, E403],
+    errors: [E400, E401, E403, E404],
   },
-  'PATCH /api/v1/promotion-proposals/{id}': {
-    summary: 'Edit a proposal note',
+  'POST /api/v1/promotions': {
+    summary: 'Propose a promotion',
     description:
-      'The author (or an ADMIN) edits the note while the proposal is still PENDING; final proposals are immutable (409), foreign ones 404.',
+      'INSTRUCTOR, MASTER, or ADMIN proposes an actively enrolled student for a higher active belt rank within the specified classId. At most 1 PENDING proposal per student (409). Advisory only: approval never changes students.currentBeltRankId.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    status: 201,
     data: Proposal,
     errors: [E400, E401, E403, E404, E409],
-    requestExample: { note: 'Also passed the grading test' },
+    requestExample: {
+      studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01',
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      proposedRankId: 5,
+      note: 'Consistent training, ready for the exam',
+    },
   },
-  'POST /api/v1/promotion-proposals/{id}/review': {
-    summary: 'Review a promotion proposal (ADMIN)',
+  'POST /api/v1/promotions/bulk-review': {
+    summary: 'Bulk review promotion proposals in a class',
     description:
-      'The master (ADMIN persona) approves or rejects a PENDING proposal. Approval is bookkeeping only — it NEVER moves the belt; scheduling the exam is the next organizational step. Instructors cannot review (uniform 404), only PENDING can be reviewed (409).',
+      'Atomically approves or rejects a batch of PENDING proposals within the same classId in one transaction, checking optimistic-lock expectedVersion for every id (409 rolls back the entire batch).',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: {
+      type: 'object',
+      required: ['classId', 'action', 'updatedCount', 'items'],
+      properties: {
+        classId: s('Class UUID.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
+        action: en('Applied decision.', ['APPROVED', 'REJECTED'], 'APPROVED'),
+        updatedCount: i('Number of proposals updated.', 2),
+        items: { type: 'array', items: Proposal },
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      ids: ['a3b4c5d6-dddd-4bad-9bdd-2b0d7b3dcb6d'],
+      action: 'approve',
+      versions: { 'a3b4c5d6-dddd-4bad-9bdd-2b0d7b3dcb6d': 1 },
+    },
+  },
+  'GET /api/v1/promotions/{id}': {
+    summary: 'Promotion proposal detail',
+    description: 'Returns a single scope-checked promotion proposal by UUID.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR', 'STUDENT', 'PARENT'],
+    data: Proposal,
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/promotions/{id}': {
+    summary: 'Update a pending promotion proposal',
+    description:
+      'Updates classId, proposedRankId, or note while the proposal is PENDING (409 otherwise). Re-validates active enrollment and rank order, incrementing version.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: Proposal,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { note: 'Also passed the pre-exam test' },
+  },
+  'DELETE /api/v1/promotions/{id}': {
+    summary: 'Delete a pending promotion proposal (ADMIN)',
+    description: 'Deletes a PENDING proposal not referenced by exam results (409 otherwise).',
     auth: 'bearer',
     roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['id', 'deleted'],
+      properties: {
+        id: s('Deleted Proposal UUID.', 'a3b4c5d6-dddd-4bad-9bdd-2b0d7b3dcb6d'),
+        deleted: b('Deletion confirmation.', true),
+      },
+    },
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/promotions/{id}/actions/approve': {
+    summary: 'Approve a promotion proposal',
+    description:
+      'Approves a PENDING proposal with optimistic locking (`expectedVersion`), re-verifying active enrollment and higher active target rank. Advisory only: never changes students.currentBeltRankId.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
     data: Proposal,
     errors: [E400, E401, E403, E404, E409],
-    requestExample: { status: 'APPROVED', note: 'Approved — schedule the exam' },
+    requestExample: { expectedVersion: 1, note: 'Approved — schedule the exam' },
+  },
+  'POST /api/v1/promotions/{id}/actions/reject': {
+    summary: 'Reject a promotion proposal',
+    description:
+      'Rejects a PENDING proposal with mandatory reason and optimistic locking (`expectedVersion`).',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: Proposal,
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1, reason: 'Hồ sơ chưa đủ điều kiện' },
   },
 
   // ── Evaluations ───────────────────────────────────────────────────────────

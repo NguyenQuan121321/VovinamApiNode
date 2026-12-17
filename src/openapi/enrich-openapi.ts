@@ -147,6 +147,13 @@ function applyContract(
         'text/plain; version=0.0.4; charset=utf-8': { schema: { type: 'string' } },
       },
     };
+  } else if (meta.rawContentType !== undefined) {
+    responses[status] = {
+      description: meta.dataDescription ?? 'Raw file download response.',
+      content: {
+        [meta.rawContentType]: { schema: { type: 'string', format: 'binary' } },
+      },
+    };
   } else if (meta.data !== undefined) {
     responses[status] = {
       description:

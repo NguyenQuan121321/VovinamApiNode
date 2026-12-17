@@ -316,6 +316,8 @@ model User {
   resultsLockedBeltExams     BeltExam[]                @relation("BeltExamResultsLocker")
   resultsUnlockedBeltExams   BeltExam[]                @relation("BeltExamResultsUnlocker")
   completedBeltExams         BeltExam[]                @relation("BeltExamCompleter")
+  createdBeltExams           BeltExam[]                @relation("BeltExamCreator")
+  reviewedBeltExams          BeltExam[]                @relation("BeltExamReviewer")
 
   @@map("users")
 }
@@ -1073,6 +1075,8 @@ model PromotionProposal {
   status           ProposalStatus @default(PENDING)
   reviewedByUserId String?        @map("reviewed_by_user_id") @db.Uuid
   reviewedBy       User?          @relation("ProposalReviewer", fields: [reviewedByUserId], references: [id])
+  reviewedName     String?        @map("reviewed_name") @db.VarChar(150)
+  reviewedRole     String?        @map("reviewed_role") @db.VarChar(50)
   reviewedAt       DateTime?
   reviewNote       String?        @db.VarChar(500)
   createdAt        DateTime       @default(now()) @map("created_at")
@@ -1088,6 +1092,7 @@ model PromotionProposal {
   examResults ExamResult[]
 
   @@index([studentId])
+  @@index([classId])
   @@index([status])
   @@map("promotion_proposals")
 }
@@ -1129,6 +1134,17 @@ model BeltExam {
   examinerIds String? @map("examiner_ids")
   startTime   String? @map("start_time") @db.VarChar(10)
 
+  /// v20: exam approval workflow (BA review_state: PENDING | APPROVED | REJECTED).
+  approvalStatus ReviewState @default(PENDING) @map("approval_status")
+  createdBy      String?     @map("created_by") @db.Uuid
+  createdByUser  User?       @relation("BeltExamCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  reviewedBy     String?     @map("reviewed_by") @db.Uuid
+  reviewedByUser User?       @relation("BeltExamReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  reviewedName   String?     @map("reviewed_name") @db.VarChar(150)
+  reviewedRole   String?     @map("reviewed_role") @db.VarChar(50)
+  reviewedAt     DateTime?   @map("reviewed_at")
+  reviewReason   String?     @map("review_reason") @db.VarChar(500)
+
   /// v20: result lock/unlock trail (UC-22.17/18) and completion gate (UC-22.16).
   resultsLocked       Boolean   @default(false) @map("results_locked")
   resultsLockedAt     DateTime? @map("results_locked_at")
@@ -1151,6 +1167,9 @@ model BeltExam {
   results       ExamResult[]
 
   @@index([examDate])
+  @@index([provinceId])
+  @@index([wardId])
+  @@index([approvalStatus])
   @@map("belt_exams")
 }
 

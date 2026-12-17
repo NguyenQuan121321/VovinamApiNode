@@ -101,7 +101,7 @@ describe('Enriched contract quality', () => {
 
   it('wraps every JSON success response in the documented envelope', () => {
     const unenveloped = operations
-      .filter(({ key }) => key !== 'GET /metrics')
+      .filter(({ key }) => key !== 'GET /metrics' && key !== 'GET /api/v1/exam-results/template')
       .filter(
         ({ op }) => op.responses?.['200'] !== undefined || op.responses?.['201'] !== undefined,
       )
@@ -114,9 +114,14 @@ describe('Enriched contract quality', () => {
         return properties?.code === undefined || properties?.data === undefined;
       });
     expect(unenveloped.map(({ key }) => key)).toEqual([]);
-    // /metrics intentionally returns raw Prometheus text, not the envelope.
+    // /metrics and CSV template download intentionally return raw content, not the JSON envelope.
     expect(
       operations.find(({ key }) => key === 'GET /metrics')?.op.responses?.['200'],
+    ).toBeDefined();
+    expect(
+      operations.find(({ key }) => key === 'GET /api/v1/exam-results/template')?.op.responses?.[
+        '200'
+      ],
     ).toBeDefined();
   });
 
