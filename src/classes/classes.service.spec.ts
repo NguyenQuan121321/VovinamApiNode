@@ -255,56 +255,6 @@ describe('ClassesService', () => {
     );
   });
 
-  it('adds and removes legacy weekly schedules cleanly', async () => {
-    prisma.classSchedule.create.mockResolvedValue({ id: 'sched-1', classId: 'class-1' });
-    await expect(
-      service.addSchedule(admin, 'class-1', {
-        weekday: 1,
-        startTime: '18:00',
-        endTime: '20:00',
-        effectiveFrom: '2026-09-01',
-      }),
-    ).resolves.toMatchObject({ id: 'sched-1', classId: 'class-1' });
-
-    await expect(
-      service.addSchedule(admin, 'class-1', {
-        weekday: 1,
-        startTime: '20:00',
-        endTime: '18:00',
-        effectiveFrom: '2026-09-01',
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-
-    prisma.classSchedule.findFirst.mockResolvedValue({ id: 'sched-1' });
-    await expect(service.removeSchedule(admin, 'class-1', 'sched-1')).resolves.toEqual({
-      removed: true,
-    });
-
-    prisma.classSchedule.findFirst.mockResolvedValue(null);
-    await expect(service.removeSchedule(admin, 'class-1', 'other')).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
-  });
-
-  it('gates management: admins/masters via ScopeService, instructors only own classes', async () => {
-    prisma.class.findUnique.mockResolvedValue(cls);
-    await expect(service.assertManageable(admin, 'class-1')).resolves.toMatchObject({
-      id: 'class-1',
-    });
-    await expect(service.assertManageable(instructor, 'class-1')).resolves.toMatchObject({
-      id: 'class-1',
-    });
-    await expect(
-      service.assertManageable({ ...instructor, id: 'inst-2' }, 'class-1'),
-    ).rejects.toBeInstanceOf(NotFoundException);
-    await expect(
-      service.assertManageable(
-        { id: 'p-1', role: 'PARENT', sessionId: 's', jti: 'j' } as AuthenticatedUser,
-        'class-1',
-      ),
-    ).rejects.toBeInstanceOf(NotFoundException);
-  });
-
   it('lists classes across scopes and filters and reports activeEnrollmentCount on detail', async () => {
     const legacySchedule = {
       id: 'sched-1',
@@ -436,5 +386,45 @@ describe('ClassesService', () => {
       classIds: [],
     });
     await expect(service.remove(instructor, 'class-1')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('propagates instructor changes to future scheduled training schedules and blocks cross-province instructor', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 2 });
+    (prisma.trainingSchedule as { updateMany?: jest.Mock }).updateMany = updateMany;
+    prisma.class.findUnique.mockResolvedValueOnce(cls);
+    prisma.user.findFirst.mockResolvedValueOnce({
+      id: 'inst-2',
+      role: 'INSTRUCTOR',
+      isActive: true,
+      provinceId: 'prov-1',
+      roleRef: { code: 'INSTRUCTOR' },
+      person: {
+        instructorProfile: { id: 'ip-2', clubId: 'club-1', status: 'ACTIVE', clubInstructors: [] },
+      },
+    });
+    prisma.class.update.mockResolvedValueOnce({ ...cls, instructorId: 'inst-2' });
+
+    await service.update(admin, 'class-1', { instructorId: 'inst-2' });
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ classId: 'class-1', status: 'SCHEDULED' }),
+        data: { instructorId: 'inst-2' },
+      }),
+    );
+
+    prisma.class.findUnique.mockResolvedValueOnce(cls);
+    prisma.user.findFirst.mockResolvedValueOnce({
+      id: 'inst-foreign',
+      role: 'INSTRUCTOR',
+      isActive: true,
+      provinceId: 'prov-other',
+      roleRef: { code: 'INSTRUCTOR' },
+      person: {
+        instructorProfile: { id: 'ip-f', clubId: 'club-1', status: 'ACTIVE', clubInstructors: [] },
+      },
+    });
+    await expect(
+      service.update(admin, 'class-1', { instructorId: 'inst-foreign' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -24,6 +24,7 @@ import type {
   AssignClubInstructorDto,
   CreateClubDto,
   ListClubsQueryDto,
+  ReplaceClubDto,
   UpdateClubDto,
 } from './dto/organization.dto';
 
@@ -188,7 +189,9 @@ export class ClubsService {
             address: dto.address,
             monthlyTuition: dto.monthlyTuition ?? null,
             scheduleSlots:
-              slots === undefined ? Prisma.JsonNull : (slots as unknown as Prisma.InputJsonValue),
+              slots === undefined || slots === null
+                ? Prisma.JsonNull
+                : (slots as unknown as Prisma.InputJsonValue),
             status: dto.status ?? 'ACTIVE',
           },
           include: CLUB_INCLUDE,
@@ -273,6 +276,65 @@ export class ClubsService {
         event: 'club_updated',
         success: true,
         detail: `club:${clubId}`,
+      });
+      return serializeClub(updated);
+    } catch (error) {
+      if (isUniqueConstraintError(error) !== null) {
+        throw new ConflictException('Club constraint conflict');
+      }
+      throw error;
+    }
+  }
+
+  async replace(
+    caller: AuthenticatedUser,
+    clubId: string,
+    dto: ReplaceClubDto,
+  ): Promise<Record<string, unknown>> {
+    const scope = await this.scope.resolve(caller);
+    if (scope.level !== 'PROVINCE' && scope.level !== 'WARD') {
+      throw new ForbiddenException('Forbidden');
+    }
+    await this.scope.assertCanAccessClub(caller, clubId);
+
+    const existing = await this.prisma.club.findUniqueOrThrow({
+      where: { id: clubId },
+      select: { wardId: true, ward: { select: { provinceId: true } } },
+    });
+    if (dto.wardId !== existing.wardId) {
+      await this.scope.assertCanAccessWard(caller, dto.wardId);
+      const targetWard = await this.prisma.ward.findUniqueOrThrow({
+        where: { id: dto.wardId },
+        select: { provinceId: true },
+      });
+      if (targetWard.provinceId !== existing.ward.provinceId) {
+        throw new BadRequestException('Cannot move a club to a ward in another province');
+      }
+    }
+
+    const slots = validateScheduleSlots(dto.scheduleSlots);
+
+    try {
+      const updated = await this.prisma.club.update({
+        where: { id: clubId },
+        data: {
+          wardId: dto.wardId,
+          name: dto.name,
+          address: dto.address,
+          monthlyTuition: dto.monthlyTuition ?? null,
+          scheduleSlots:
+            slots === undefined || slots === null
+              ? Prisma.JsonNull
+              : (slots as unknown as Prisma.InputJsonValue),
+          status: dto.status ?? ActivityState.ACTIVE,
+        },
+        include: CLUB_INCLUDE,
+      });
+      this.audit.record({
+        userId: caller.id,
+        event: 'club_updated',
+        success: true,
+        detail: `club:${clubId} put`,
       });
       return serializeClub(updated);
     } catch (error) {

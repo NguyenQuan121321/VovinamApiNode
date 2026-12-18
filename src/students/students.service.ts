@@ -80,7 +80,10 @@ export class StudentsService {
     page: number;
     limit: number;
   }> {
-    const scopeWhere = await this.scope.studentScopeWhere(caller);
+    const callerScope = await this.scope.resolve(caller);
+    const scopeWhere = this.scope.buildStudentWhere
+      ? this.scope.buildStudentWhere(caller.id, callerScope)
+      : await this.scope.studentScopeWhere(caller);
     const filters: Prisma.StudentProfileWhereInput[] = [{ deletedAt: null }, scopeWhere];
 
     if (query.status !== undefined) {
@@ -153,7 +156,7 @@ export class StudentsService {
       this.prisma.studentProfile.count({ where }),
     ]);
     return {
-      items: profiles.map((p) => serializeStudent(p, caller.role)),
+      items: profiles.map((p) => serializeStudent(p, caller.role, callerScope.level)),
       total,
       page: query.page,
       limit: query.limit,
@@ -254,6 +257,7 @@ export class StudentsService {
   /** Any permitted role per ownership/scope guard; response fields depend on caller role. */
   async getById(caller: AuthenticatedUser, studentId: string): Promise<Record<string, unknown>> {
     await this.ownership.assertCanAccess(caller, studentId);
+    const callerScope = await this.scope.resolve(caller);
     const profile = await this.prisma.studentProfile.findFirst({
       where: { id: studentId, deletedAt: null },
       include: STUDENT_INCLUDE,
@@ -261,7 +265,7 @@ export class StudentsService {
     if (profile === null) {
       throw new NotFoundException('Not found');
     }
-    return serializeStudent(profile, caller.role);
+    return serializeStudent(profile, caller.role, callerScope.level);
   }
 
   /** STUDENT: own profile (plan 8, GET /students/me). */
@@ -477,7 +481,7 @@ export class StudentsService {
         success: true,
         detail: `student_profile:${studentId}`,
       });
-      return serializeStudent(updated, caller.role);
+      return serializeStudent(updated, caller.role, callerScope.level);
     } catch (error) {
       this.rethrowPrismaConflict(error);
     }
@@ -485,7 +489,16 @@ export class StudentsService {
 
   /** Soft delete only (plan 7.2) — invoices stay, linked user suspended & sessions revoked. */
   async softDelete(caller: AuthenticatedUser, studentId: string): Promise<{ deleted: boolean }> {
+    const callerScope = await this.scope.resolve(caller);
+    if (
+      callerScope.level !== 'PROVINCE' &&
+      callerScope.level !== 'WARD' &&
+      callerScope.level !== 'CLUB'
+    ) {
+      throw new ForbiddenException('Forbidden');
+    }
     await this.scope.assertCanAccessStudent(caller, studentId);
+    const todayUtc = parseIsoDateToUtcMidnight(getVietnamTodayDateString());
     const deleted = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.studentProfile.findFirst({
         where: { id: studentId, deletedAt: null },
@@ -500,6 +513,33 @@ export class StudentsService {
       });
       if (updated.count === 0) {
         return false;
+      }
+      const enrollRepo = tx.enrollment as unknown as {
+        updateMany?: (args: Prisma.EnrollmentUpdateManyArgs) => Promise<unknown>;
+      };
+      if (typeof enrollRepo?.updateMany === 'function') {
+        await enrollRepo.updateMany({
+          where: {
+            studentId,
+            leftAt: null,
+            cancelledAt: null,
+            enrolledAt: { lt: todayUtc },
+          },
+          data: { leftAt: todayUtc },
+        });
+        await enrollRepo.updateMany({
+          where: {
+            studentId,
+            leftAt: null,
+            cancelledAt: null,
+            enrolledAt: { gte: todayUtc },
+          },
+          data: {
+            cancelledAt: new Date(),
+            cancelledBy: caller.id,
+            cancellationReason: 'Student profile deleted',
+          },
+        });
       }
       if (existing.userId !== null) {
         await suspendLinkedUserTx(tx, existing.userId);

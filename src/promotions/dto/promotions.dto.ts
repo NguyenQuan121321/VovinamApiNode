@@ -10,10 +10,13 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
+
+const PG_INT4_MAX = 2_147_483_647;
 
 export class CreatePromotionProposalDto {
   @ApiProperty({
@@ -40,6 +43,7 @@ export class CreatePromotionProposalDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   proposedRankId?: number;
 
   @ApiPropertyOptional({
@@ -50,6 +54,7 @@ export class CreatePromotionProposalDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   rankId?: number;
 
   @ApiPropertyOptional({
@@ -88,6 +93,7 @@ export class UpdateProposalDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   proposedRankId?: number;
 
   @ApiPropertyOptional({
@@ -98,6 +104,7 @@ export class UpdateProposalDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   rankId?: number;
 
   @ApiPropertyOptional({

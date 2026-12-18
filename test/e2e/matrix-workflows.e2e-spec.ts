@@ -548,9 +548,9 @@ describe('Matrix workflows (e2e)', () => {
     ).expect(409);
   });
 
-  it('discount codes: CRUD, validation, and application on invoices (row 23)', async () => {
+  it('discount codes: retired /discounts route returns 404 while manual invoice discount codes work (row 23)', async () => {
     const discountCode = `E2E${String(stamp).slice(-6)}`;
-    const created = await send(
+    await send(
       'post',
       '/api/v1/discounts',
       {
@@ -561,27 +561,16 @@ describe('Matrix workflows (e2e)', () => {
         validUntil: '2030-01-01',
       },
       adminToken,
-    ).expect(201);
-    const discountId = created.body.data.id as string;
-
-    await send(
-      'post',
-      '/api/v1/discounts',
-      {
-        code: 'BOTH',
+    ).expect(404);
+    await prisma.discountCode.create({
+      data: {
+        code: discountCode,
+        description: '10% off',
         percentOff: 10,
-        amountOff: 50000,
-        validFrom: '2026-01-01',
-        validUntil: '2030-01-01',
+        validFrom: new Date('2026-01-01'),
+        validUntil: new Date('2030-01-01'),
       },
-      adminToken,
-    ).expect(400);
-    await send(
-      'post',
-      '/api/v1/discounts',
-      { code: discountCode, percentOff: 5, validFrom: '2026-01-01', validUntil: '2030-01-01' },
-      adminToken,
-    ).expect(409);
+    });
 
     const invoiced = await send(
       'post',
@@ -608,15 +597,9 @@ describe('Matrix workflows (e2e)', () => {
       },
       adminToken,
     ).expect(400);
-
-    await send('patch', `/api/v1/discounts/${discountId}`, { isActive: false }, adminToken).expect(
-      200,
-    );
-    await send('delete', `/api/v1/discounts/${discountId}`, {}, adminToken).expect(200);
-    await get('/api/v1/discounts', instructorToken).expect(403);
   });
 
-  it('reports: attendance, tuition, belts with role scoping (rows 26/27/28)', async () => {
+  it('reports: attendance, tuition, promotions with role scoping and retired admin/reports 404', async () => {
     await send(
       'post',
       `/api/v1/attendance-workflow/sessions/${reportScheduleId}/present`,
@@ -632,39 +615,31 @@ describe('Matrix workflows (e2e)', () => {
 
     const mm = String(month).padStart(2, '0');
     const attendance = await get(
-      `/api/v1/admin/reports/attendance?month=${year}-${mm}`,
+      `/api/v1/attendance-report?month=${year}-${mm}`,
       adminToken,
     ).expect(200);
-    const ownClassRow = (attendance.body.data as Array<Record<string, unknown>>).find(
+    const ownClassRow = (attendance.body.data.byClass as Array<Record<string, unknown>>).find(
       (row) => row.classId === classId,
     );
-    expect(ownClassRow).toMatchObject({ sessionsHeld: 1, PRESENT: 1, LATE: 1 });
+    expect(ownClassRow).toMatchObject({ presentCount: 1, lateCount: 1 });
 
     const instructorAttendance = await get(
-      `/api/v1/admin/reports/attendance?month=${year}-${mm}`,
+      `/api/v1/attendance-report?month=${year}-${mm}`,
       instructorToken,
     ).expect(200);
-    const instructorRows = instructorAttendance.body.data as Array<Record<string, unknown>>;
+    const instructorRows = instructorAttendance.body.data.byClass as Array<Record<string, unknown>>;
     expect(instructorRows.some((row) => row.classId === otherClassId)).toBe(false);
 
-    const tuition = await get(
-      `/api/v1/admin/reports/tuition?month=${month}&year=${year}`,
-      adminToken,
-    ).expect(200);
-    const unpaid = (tuition.body.data.byStatus as Array<{ status: string; invoices: number }>).find(
-      (row) => row.status === 'UNPAID',
-    );
-    expect(unpaid?.invoices).toBeGreaterThanOrEqual(1);
+    const tuition = await get(`/api/v1/tuition-report?month=${year}-${mm}`, adminToken).expect(200);
+    expect(tuition.body.data.summary.unpaidCount).toBeGreaterThanOrEqual(1);
 
-    const belts = await get('/api/v1/admin/reports/belts', adminToken).expect(200);
-    // The suite creates its own rank ladder on a CI-unseeded database.
-    expect(
-      (belts.body.data.distribution as Array<Record<string, unknown>>).length,
-    ).toBeGreaterThanOrEqual(3);
-    await get('/api/v1/admin/reports/belts', instructorToken).expect(200);
-    await get('/api/v1/admin/reports/belts', studentToken).expect(403);
-    await get(`/api/v1/admin/reports/tuition?month=${month}&year=${year}`, studentToken).expect(
-      403,
+    const promotions = await get(`/api/v1/promotion-report?month=${year}-${mm}`, adminToken).expect(
+      200,
     );
+    expect(promotions.body.data).toHaveProperty('summary');
+
+    await get(`/api/v1/admin/reports/attendance?month=${year}-${mm}`, adminToken).expect(404);
+    await get(`/api/v1/admin/reports/tuition?month=${month}&year=${year}`, adminToken).expect(404);
+    await get('/api/v1/admin/reports/belts', adminToken).expect(404);
   });
 });

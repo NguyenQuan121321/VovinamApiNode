@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/guards/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RequirePermission } from '../auth/guards/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { Roles } from '../auth/guards/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ReportFilterQueryDto } from './dto/reports.dto';
 import { ReportsService } from './reports.service';
@@ -52,6 +53,7 @@ export class ReportsController {
 
   @ApiTags('Reports')
   @Get('tuition-report')
+  @Roles('ADMIN', 'MASTER', 'STUDENT', 'PARENT')
   @RequirePermission('tuition-report', 'V')
   getTuitionReport(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportFilterQueryDto) {
     return this.reports.getTuitionReport(user, query);
@@ -86,6 +88,7 @@ export class ReportsController {
 
   @ApiTags('Reports')
   @Get('report-charts/tuition-report')
+  @Roles('ADMIN', 'MASTER', 'STUDENT', 'PARENT')
   @RequirePermission('tuition-report', 'V')
   getTuitionReportCharts(
     @CurrentUser() user: AuthenticatedUser,

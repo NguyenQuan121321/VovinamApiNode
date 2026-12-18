@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { AuditService } from '../auth/audit/audit.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import type { CallerScope, ScopeService } from '../auth/scope/scope.service';
@@ -357,6 +357,37 @@ describe('AnnouncementsService', () => {
       await expect(service.process(admin, 'a1', { expectedVersion: 1 })).rejects.toBeInstanceOf(
         ConflictException,
       );
+    });
+
+    it('chunks fan-out createMany into batches of 500 recipients and handles concurrent DRAFT race on update/delete', async () => {
+      prisma.announcement.findUnique.mockResolvedValue(draftRow);
+      prisma.announcement.updateMany.mockResolvedValue({ count: 1 });
+      prisma.announcement.findUniqueOrThrow.mockResolvedValue({
+        ...draftRow,
+        status: 'PUBLISHED',
+        version: 2,
+      });
+      prisma.notification.create.mockResolvedValue({ id: 'notif-big' });
+      const users = Array.from({ length: 1005 }, (_, i) => ({ id: `u-${i}` }));
+      prisma.user.findMany.mockResolvedValue(users);
+      prisma.notificationRecipient.createMany.mockResolvedValue({ count: 500 });
+
+      const result = await service.process(admin, 'a1', { expectedVersion: 1 });
+      expect(result.recipientCount).toBe(1005);
+      expect(prisma.notificationRecipient.createMany).toHaveBeenCalledTimes(3);
+
+      const p2025 = new Prisma.PrismaClientKnownRequestError('Record not found', {
+        code: 'P2025',
+        clientVersion: '6.12.0',
+      });
+      prisma.announcement.findUnique.mockResolvedValue(draftRow);
+      prisma.announcement.update.mockRejectedValueOnce(p2025);
+      await expect(service.update(admin, 'a1', { title: 'Race' })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+
+      prisma.announcement.delete.mockRejectedValueOnce(p2025);
+      await expect(service.remove(admin, 'a1')).rejects.toBeInstanceOf(ConflictException);
     });
   });
 

@@ -4,7 +4,9 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
 import { Prisma } from '@prisma/client';
+import { CreateEvaluationDto, UpdateEvaluationDto } from './dto/evaluations.dto';
 import type { AuditService } from '../auth/audit/audit.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import type { ScopeService } from '../auth/scope/scope.service';
@@ -347,5 +349,30 @@ describe('EvaluationsService', () => {
 
     prisma.studentEvaluation.findUnique.mockResolvedValueOnce(null);
     await expect(service.getById(admin, 'missing')).rejects.toBeInstanceOf(NotFoundException);
+
+    // ASSIGNED caller cannot update another author's evaluation even for the same class; response omits authorEmail
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      personId: null,
+      studentIds: [],
+    });
+    prisma.studentEvaluation.findUnique.mockResolvedValueOnce({
+      ...sampleEval,
+      authorUserId: 'other-author',
+    });
+    await expect(service.update(instructor, 'ev-1', { rating: 9 })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(detail.authorEmail).toBeUndefined();
+  });
+
+  it('parses strict numeric rating inputs and rejects booleans, empty strings, and nulls', () => {
+    expect(plainToInstance(CreateEvaluationDto, { rating: '8.5' }).rating).toBe(8.5);
+    expect(plainToInstance(CreateEvaluationDto, { rating: 9 }).rating).toBe(9);
+    expect(Number.isNaN(plainToInstance(CreateEvaluationDto, { rating: true }).rating)).toBe(true);
+    expect(Number.isNaN(plainToInstance(CreateEvaluationDto, { rating: '' }).rating)).toBe(true);
+    expect(Number.isNaN(plainToInstance(UpdateEvaluationDto, { rating: null }).rating)).toBe(true);
+    expect(plainToInstance(UpdateEvaluationDto, {}).rating).toBeUndefined();
   });
 });

@@ -57,6 +57,9 @@ export function validateRoleScopeInvariant(
   if (effective === 'WARD' && hasClub) {
     throw new BadRequestException('WARD scope cannot specify a club assignment');
   }
+  if (effective === 'CLUB' && hasWards) {
+    throw new BadRequestException('CLUB scope cannot specify ward assignments');
+  }
   return effective;
 }
 
@@ -303,6 +306,10 @@ export class ScopeService {
         instructorId: true,
         clubId: true,
         club: { select: { wardId: true, ward: { select: { provinceId: true } } } },
+        enrollments: {
+          where: { leftAt: null, cancelledAt: null },
+          select: { studentId: true },
+        },
       },
     });
     if (cls === null) {
@@ -336,10 +343,14 @@ export class ScopeService {
       return;
     }
     if (scope.level === 'ASSIGNED') {
-      if (
-        cls.instructorId !== caller.id &&
-        (cls.clubId === null || !scope.clubIds.includes(cls.clubId))
-      ) {
+      if (cls.instructorId !== caller.id) {
+        throw new NotFoundException('Not found');
+      }
+      return;
+    }
+    if (scope.level === 'SELF') {
+      const enrolled = (cls.enrollments ?? []).some((e) => scope.studentIds.includes(e.studentId));
+      if (!enrolled) {
         throw new NotFoundException('Not found');
       }
       return;
@@ -368,9 +379,10 @@ export class ScopeService {
               {
                 clubId: null,
                 enrollments: {
-                  none: {
+                  some: {
+                    leftAt: null,
                     cancelledAt: null,
-                    class: { club: { ward: { provinceId: { not: scope.provinceId } } } },
+                    class: { club: { ward: { provinceId: scope.provinceId } } },
                   },
                 },
               },
@@ -476,7 +488,7 @@ export class ScopeService {
         const clubs = student.enrollments
           .map((e) => e.class.club)
           .filter((c): c is NonNullable<typeof c> => c !== null);
-        if (clubs.length > 0 && !clubs.some((c) => c.ward.provinceId === scope.provinceId)) {
+        if (!clubs.some((c) => c.ward.provinceId === scope.provinceId)) {
           throw new NotFoundException('Not found');
         }
       }

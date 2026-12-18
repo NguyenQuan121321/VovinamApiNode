@@ -1,21 +1,10 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Param,
-  Patch,
-  Post,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { CurrentUser } from '../auth/guards/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../auth/guards/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import { ListNotificationsQueryDto, MarkNotificationReadDto } from './dto/notifications.dto';
 import { NotificationOutboxService } from './notification-outbox.service';
 import { NotificationsService } from './notifications.service';
@@ -33,13 +22,6 @@ export class NotificationsController {
   @Get('notifications')
   @HttpCode(200)
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListNotificationsQueryDto) {
-    return this.notifications.listMine(user, query);
-  }
-
-  /** Legacy alias for own feed (plan 8). */
-  @Get('notifications/me')
-  @HttpCode(200)
-  feed(@CurrentUser() user: AuthenticatedUser, @Query() query: ListNotificationsQueryDto) {
     return this.notifications.listMine(user, query);
   }
 
@@ -64,12 +46,5 @@ export class NotificationsController {
   async flush() {
     await this.outbox.runOnce();
     return { flushed: true };
-  }
-
-  /** Mark one own notification read (legacy route); foreign ids answer the uniform 404. */
-  @Patch('notifications/:id/read')
-  @HttpCode(200)
-  markRead(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
-    return this.notifications.markRead(user, id);
   }
 }

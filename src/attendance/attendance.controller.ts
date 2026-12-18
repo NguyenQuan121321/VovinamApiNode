@@ -5,20 +5,17 @@ import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RequirePermission } from '../auth/guards/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { Roles } from '../auth/guards/roles.decorator';
-import { RolesGuard } from '../auth/guards/roles.guard';
 import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import { AttendanceService } from './attendance.service';
 import {
   AttendanceHistoryQueryDto,
-  AttendanceReportQueryDto,
   AttendanceSummaryQueryDto,
   ListAttendanceQueryDto,
 } from './dto/attendance.dto';
 
 @ApiTags('Attendance')
 @Controller()
-@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AttendanceController {
   constructor(private readonly attendance: AttendanceService) {}
 
@@ -50,16 +47,5 @@ export class AttendanceController {
     @Query() query: AttendanceHistoryQueryDto,
   ) {
     return this.attendance.history(user, id, query);
-  }
-
-  /** Club/class attendance report for one month (matrix row 26). */
-  @Get('admin/reports/attendance')
-  @Roles('ADMIN', 'MASTER', 'INSTRUCTOR')
-  @RequirePermission('attendance-report', 'V')
-  monthlyReport(@CurrentUser() user: AuthenticatedUser, @Query() query: AttendanceReportQueryDto) {
-    const parts = query.month.split('-');
-    const year = Number.parseInt(parts[0] ?? '', 10);
-    const month = Number.parseInt(parts[1] ?? '', 10);
-    return this.attendance.monthlyReport(user, month, year);
   }
 }

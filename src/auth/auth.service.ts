@@ -132,23 +132,19 @@ export class AuthService {
       }
       await this.assertPhoneCap(phone);
     }
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existing !== null) {
       // Anti-enumeration: identical response either way; the existing account is notified.
       this.audit.record({ event: 'register_duplicate', success: true, ip });
       await this.notify(
-        dto.email,
+        normalizedEmail,
         'REGISTER_DUPLICATE',
         'Registration attempt for an existing account',
         'Someone tried to register with this email. If this was you, use password recovery instead.',
       );
-      return { email: dto.email, requiresVerification: true };
+      return { email: normalizedEmail, requiresVerification: true };
     }
-    const person = await this.createPersonSafely({
-      fullName: dto.fullName,
-      email: dto.email.toLowerCase(),
-      phone,
-    });
     const role = await this.prisma.role.findUnique({
       where: { code: dto.role },
       select: { id: true },
@@ -160,17 +156,34 @@ export class AuthService {
         orderBy: [{ code: 'asc' }],
         select: { id: true },
       }));
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        passwordHash: await bcrypt.hash(dto.password, BCRYPT_COST),
-        role: dto.role,
-        personId: person.id,
-        roleId: role?.id,
-        provinceId: defaultProvince?.id ?? null,
-        scopeLevel: 'SELF',
-      },
-    });
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST);
+    let user: User;
+    try {
+      user = await this.prisma.$transaction(async (tx) => {
+        const person = await this.createPersonSafely(tx, {
+          fullName: dto.fullName,
+          email: normalizedEmail,
+          phone,
+        });
+        return tx.user.create({
+          data: {
+            email: normalizedEmail,
+            passwordHash,
+            role: dto.role,
+            personId: person.id,
+            roleId: role?.id,
+            provinceId: defaultProvince?.id ?? null,
+            scopeLevel: 'SELF',
+          },
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        this.audit.record({ event: 'register_duplicate', success: true, ip });
+        return { email: normalizedEmail, requiresVerification: true };
+      }
+      throw error;
+    }
     const token = this.tokens.signActionToken(user.id, 'VERIFY_EMAIL', VERIFY_EMAIL_TTL_SECONDS);
     await this.notify(
       user.email,
@@ -189,22 +202,25 @@ export class AuthService {
    * and nothing else is claimed (same posture as the migration's case-twin
    * resolution).
    */
-  private async createPersonSafely(data: {
-    fullName: string;
-    email: string;
-    phone: string | null;
-  }): Promise<{ id: string }> {
-    try {
-      return await this.prisma.person.create({ data, select: { id: true } });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return this.prisma.person.create({
-          data: { ...data, email: null },
-          select: { id: true },
-        });
-      }
-      throw error;
-    }
+  private async createPersonSafely(
+    tx: Prisma.TransactionClient,
+    data: {
+      fullName: string;
+      email: string;
+      phone: string | null;
+    },
+  ): Promise<{ id: string }> {
+    const existingPerson = await tx.person.findUnique({
+      where: { email: data.email },
+      select: { id: true },
+    });
+    return tx.person.create({
+      data: {
+        ...data,
+        email: existingPerson === null || existingPerson === undefined ? data.email : null,
+      },
+      select: { id: true },
+    });
   }
 
   /** R8: refuses to attach a phone when the active-account cap is already reached. */
@@ -248,7 +264,12 @@ export class AuthService {
 
   /** Uniform response regardless of account existence (anti-enumeration). */
   async resendVerification(dto: EmailOnlyDto, ip?: string): Promise<{ sent: boolean }> {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const trimmed = dto.email.trim();
+    const user =
+      (await this.prisma.user.findUnique({ where: { email: trimmed } })) ??
+      (trimmed.toLowerCase() !== trimmed
+        ? await this.prisma.user.findUnique({ where: { email: trimmed.toLowerCase() } })
+        : null);
     if (
       user !== null &&
       user.deletedAt === null &&
@@ -272,7 +293,12 @@ export class AuthService {
   }
 
   async forgotPassword(dto: EmailOnlyDto, ip?: string): Promise<{ sent: boolean }> {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const trimmed = dto.email.trim();
+    const user =
+      (await this.prisma.user.findUnique({ where: { email: trimmed } })) ??
+      (trimmed.toLowerCase() !== trimmed
+        ? await this.prisma.user.findUnique({ where: { email: trimmed.toLowerCase() } })
+        : null);
     if (user !== null && user.deletedAt === null && user.isActive) {
       const token = this.tokens.signActionToken(
         user.id,
@@ -392,8 +418,9 @@ export class AuthService {
     }
 
     if (matches.length > 1) {
-      // UC-01.01 A1: several active accounts match — no session, no failure count
+      // UC-01.01 A1: several active accounts match — no session, reset failure counter
       // (the password was correct). The list is capped by the R8 limit.
+      await this.throttle.clearFailures(identifier.value);
       this.audit.record({ event: 'login_account_selection', success: true, ip });
       const persons = await this.prisma.person.findMany({
         where: {
@@ -470,8 +497,14 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
 
-    // Success (UC-01.01 postcondition): clear the failure counter, then issue.
+    // Success (UC-01.01 postcondition): clear both Redis counter and DB lockout state, then issue.
     await this.throttle.clearFailures(identifier.value);
+    if (user.failedLoginAttempts > 0 || user.lockedUntil !== null) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+    }
     const tokens = await this.issueSession(user.id, ip, userAgent);
     await this.alertOnNewIp(user, ip);
     this.audit.record({ userId: user.id, event: 'login', success: true, ip });
@@ -646,13 +679,10 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
     const session = await this.prisma.session.findUniqueOrThrow({ where: { id: row.sessionId } });
-    if (session.revoked) {
+    if (session.revoked || session.expiresAt <= new Date()) {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
-    const nextExpiresAt =
-      session.expiresAt <= new Date()
-        ? session.expiresAt
-        : new Date(Date.now() + this.refreshTtlSeconds * 1000);
+    const nextExpiresAt = new Date(Date.now() + this.refreshTtlSeconds * 1000);
     const nextRefresh = this.refreshTokens.generate();
     await this.prisma.$transaction([
       this.prisma.refreshToken.create({
@@ -665,7 +695,7 @@ export class AuthService {
       }),
       this.prisma.session.update({
         where: { id: row.sessionId },
-        data: { lastActiveAt: new Date() },
+        data: { lastActiveAt: new Date(), expiresAt: nextExpiresAt },
       }),
     ]);
     const roleCode = user.roleRef?.code ?? user.role;
@@ -830,9 +860,10 @@ export class AuthService {
     dto: ChangeEmailRequestDto,
     ip?: string,
   ): Promise<{ sent: boolean }> {
+    const normalizedNewEmail = dto.newEmail.trim().toLowerCase();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     await this.verifySensitiveCredentials(user, dto.currentPassword);
-    const taken = await this.prisma.user.findUnique({ where: { email: dto.newEmail } });
+    const taken = await this.prisma.user.findUnique({ where: { email: normalizedNewEmail } });
     if (taken !== null) {
       throw new ConflictException('Email already in use');
     }
@@ -840,10 +871,10 @@ export class AuthService {
       userId,
       'CHANGE_EMAIL',
       VERIFY_EMAIL_TTL_SECONDS,
-      dto.newEmail,
+      normalizedNewEmail,
     );
     await this.notify(
-      dto.newEmail,
+      normalizedNewEmail,
       'CHANGE_EMAIL',
       'Confirm your new email address',
       `Use this token to confirm the email change (valid 24 hours): ${token}`,

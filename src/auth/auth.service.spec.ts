@@ -874,4 +874,39 @@ describe('AuthService — account lifecycle', () => {
       INVALID_CREDENTIALS_MESSAGE,
     );
   });
+
+  it('normalizes registration emails to lowercase and clears DB lockout on successful login', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce(null);
+    prisma.person.findUnique.mockResolvedValueOnce(null);
+    prisma.user.create.mockResolvedValueOnce(verifiedUser({ email: 'parent@example.com' }));
+    const reg = await service.register({ ...registerDto, email: ' Parent@Example.COM ' });
+    expect(reg.email).toBe('parent@example.com');
+
+    const lockUser = verifiedUser({ failedLoginAttempts: 3, lockedUntil: null });
+    prisma.user.findUnique.mockResolvedValueOnce(lockUser);
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(lockUser);
+    prisma.auditLog.count.mockResolvedValueOnce(1);
+    await service.login({ email: 'parent@example.com', password: 'Correct1' });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'u-1' },
+      data: { failedLoginAttempts: 0, lockedUntil: null },
+    });
+  });
+
+  it('rejects refresh on an expired session and slides session expiresAt on valid refresh', async () => {
+    prisma.refreshToken.findUnique.mockResolvedValueOnce({
+      id: 'rt-exp',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      sessionId: 's-exp',
+      user: verifiedUser(),
+    });
+    prisma.refreshToken.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.session.findUniqueOrThrow.mockResolvedValueOnce({
+      id: 's-exp',
+      expiresAt: new Date(Date.now() - 1000),
+      revoked: false,
+    });
+    await expect(service.refresh('Z'.repeat(43))).rejects.toThrow(INVALID_CREDENTIALS_MESSAGE);
+  });
 });

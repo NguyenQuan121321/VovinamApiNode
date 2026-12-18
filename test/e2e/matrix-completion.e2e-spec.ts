@@ -165,39 +165,35 @@ describe('Admin backoffice completion (e2e)', () => {
     expect(after.deletedAt).not.toBeNull();
   });
 
-  it('reads and updates system settings (row 29)', async () => {
-    const initial = await get('/api/v1/admin/billing/settings', adminToken).expect(200);
-    expect(initial.body.data).toHaveProperty('tuitionRates');
-    expect(initial.body.data).toHaveProperty('bankAccount');
-
+  it('reads and updates v20 settings and tuition rates; retired legacy settings routes return 404', async () => {
+    const prov =
+      (await prisma.province.findFirst({ orderBy: { createdAt: 'asc' } })) ??
+      (await prisma.province.create({
+        data: { code: `MC${String(stamp).slice(-6)}`, name: 'Matrix Prov' },
+      }));
+    const keyName = `mc_setting_${stamp}`;
+    const createdSetting = await send(
+      'post',
+      `/api/v1/settings?provinceId=${prov.id}`,
+      { name: keyName, value: null, description: 'Matrix D4 test' },
+      adminToken,
+    ).expect(201);
+    expect(createdSetting.body.data.value).toBeNull();
     await send(
-      'put',
-      '/api/v1/admin/billing/settings/tuition-rates',
-      { rates: [{ classId, monthlyAmount: 450000 }] },
+      'patch',
+      `/api/v1/settings/${createdSetting.body.data.id}`,
+      { value: 6 },
       adminToken,
     ).expect(200);
-    const rates = await get('/api/v1/admin/billing/settings', adminToken).expect(200);
-    expect(rates.body.data.tuitionRates[classId]).toBe(450000);
-    await send(
-      'put',
-      '/api/v1/admin/billing/settings/tuition-rates',
-      { rates: [{ classId: '00000000-0000-4000-8000-000000000000', monthlyAmount: 1 }] },
-      adminToken,
-    ).expect(400);
 
     await send(
-      'put',
-      '/api/v1/admin/billing/settings/bank-account',
-      {
-        bankAccount: {
-          bin: '970422',
-          number: '0071000123456',
-          name: 'CLB VOVINAM',
-          ownerType: 'BUSINESS',
-        },
-      },
+      'post',
+      '/api/v1/tuition',
+      { classId, period: '2026-11-01', amount: 450000, name: 'Nov tuition' },
       adminToken,
-    ).expect(200);
+    ).expect(201);
+    await get('/api/v1/tuition', adminToken).expect(200);
+    await get('/api/v1/admin/billing/settings', adminToken).expect(404);
   });
 
   it('students may edit their own contact fields but not their identity (row 4, E*)', async () => {
@@ -215,15 +211,16 @@ describe('Admin backoffice completion (e2e)', () => {
     expect(me.body.data.fullName).toBe('Le Van Tuan');
   });
 
-  it('exposes the belt history of a student through guard 7.3 (row 17)', async () => {
+  it('exposes the belt history of a student through scope guard and retires legacy exam-registrations', async () => {
     const history = await get(
-      `/api/v1/exam-registrations?studentId=${studentProfileId}`,
+      `/api/v1/belt-history?studentId=${studentProfileId}`,
       studentToken,
     ).expect(200);
     expect(history.body.data).toMatchObject({ page: 1, limit: 20 });
     expect(Array.isArray(history.body.data.items)).toBe(true);
 
-    await get(`/api/v1/exam-registrations?studentId=${studentProfileId}`).expect(401);
+    await get(`/api/v1/belt-history?studentId=${studentProfileId}`).expect(401);
+    await get(`/api/v1/exam-registrations?studentId=${studentProfileId}`, studentToken).expect(404);
   });
 
   it('lets an instructor post a CLASS announcement but never a club-wide one (row 24)', async () => {
@@ -265,10 +262,11 @@ describe('Admin backoffice completion (e2e)', () => {
     ).expect(403);
   });
 
-  it('exposes the system-wide audit log to admins (row 30)', async () => {
+  it('exposes the scoped audit log to admins and retires legacy admin/audit-log', async () => {
     await app.get(AuditService).flush();
-    const res = await get('/api/v1/admin/audit-log?event=login', adminToken).expect(200);
+    const res = await get('/api/v1/audit?event=login', adminToken).expect(200);
     expect(res.body.data.total).toBeGreaterThanOrEqual(1);
-    await get('/api/v1/admin/audit-log', studentToken).expect(403);
+    await get('/api/v1/audit', studentToken).expect(403);
+    await get('/api/v1/admin/audit-log', adminToken).expect(404);
   });
 });

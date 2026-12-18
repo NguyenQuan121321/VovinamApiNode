@@ -187,8 +187,6 @@ const TuitionRate = ref('TuitionRateResponse');
 const TuitionRelief = ref('TuitionReliefResponse');
 const InvoiceBatchResult = ref('InvoiceBatchResultResponse');
 const OtherFeesResult = ref('OtherFeesResultResponse');
-const Payment = ref('PaymentResponse');
-const DiscountCode = ref('DiscountCodeResponse');
 const Notification = ref('NotificationResponse');
 const Consent = ref('ConsentResponse');
 const Announcement = ref('AnnouncementResponse');
@@ -196,135 +194,6 @@ const LeaveRequest = ref('LeaveRequestResponse');
 const Proposal = ref('PromotionProposalResponse');
 const Evaluation = ref('EvaluationResponse');
 const UserAccount = ref('UserAccountResponse');
-
-const beltDistribution: JsonSchema = {
-  type: 'object',
-  required: ['distribution', 'unrankedStudents'],
-  properties: {
-    distribution: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['rankId', 'code', 'name', 'orderIndex', 'students'],
-        properties: {
-          rankId: i('BeltRank id.', 2),
-          code: s('Rank code.', 'VANG_1'),
-          name: s('Rank name.', 'Vai đai vàng đệ nhất'),
-          orderIndex: i('Rank order index.', 4),
-          students: i('Active students currently holding the rank.', 12),
-        },
-      },
-    },
-    unrankedStudents: i('Active students without a belt rank yet.', 3),
-  },
-};
-
-const settingsData: JsonSchema = {
-  type: 'object',
-  required: ['tuitionRates', 'bankAccount'],
-  properties: {
-    tuitionRates: {
-      type: 'object',
-      description: 'Map of classId → monthly tuition in VND (drives the monthly tuition close).',
-      additionalProperties: { type: 'integer' },
-      example: { '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d': 400000 },
-    },
-    bankAccount: {
-      type: 'object',
-      nullable: true,
-      description: 'Receiving account for QR payments (null until configured).',
-      required: ['bin', 'number', 'name', 'owner_type'],
-      properties: {
-        bin: s('Bank BIN.', '970422'),
-        number: s('Account number.', '9012345678901'),
-        name: s('Account holder name.', 'CONG TY TNHH VOVINAM ANH QUAN'),
-        owner_type: en(
-          'Account owner type; only BUSINESS may collect fees.',
-          ['BUSINESS'],
-          'BUSINESS',
-        ),
-      },
-    },
-  },
-};
-
-const revenueData: JsonSchema = {
-  type: 'object',
-  required: ['from', 'to', 'rows', 'grandTotal'],
-  properties: {
-    from: dt('Window start.', '2026-09-01T00:00:00.000Z'),
-    to: dt('Window end (inclusive).', '2026-09-30T00:00:00.000Z'),
-    rows: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['month', 'gateway', 'total', 'count'],
-        properties: {
-          month: s('Month bucket YYYY-MM (UTC).', '2026-09'),
-          gateway: en('Settlement channel.', ['BANK_TRANSFER', 'PAYOS', 'SEPAY', 'CASH'], 'CASH'),
-          total: i('Revenue total in VND.', 1200000),
-          count: i('Successful payments in the bucket.', 3),
-        },
-      },
-    },
-    grandTotal: i('Revenue across all rows and gateways (VND).', 1200000),
-  },
-};
-
-const tuitionReportData: JsonSchema = {
-  type: 'object',
-  required: ['month', 'year', 'byStatus', 'collectedVnd'],
-  properties: {
-    month: i('Reported period month.', 9),
-    year: i('Reported period year.', 2026),
-    byStatus: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['status', 'invoices', 'totalVnd'],
-        properties: {
-          status: en(
-            'Invoice status.',
-            ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED'],
-            'PAID',
-          ),
-          invoices: i('TUITION invoices in the status.', 24),
-          totalVnd: i('Sum of invoice totals in the status (VND).', 9600000),
-        },
-      },
-    },
-    collectedVnd: i('Actually settled (SUCCESS payments) for the period (VND).', 9600000),
-  },
-};
-
-const generateMonthlyData: JsonSchema = {
-  type: 'object',
-  required: ['month', 'year', 'created', 'skippedExisting', 'classesSkipped'],
-  properties: {
-    month: i('Closed period month.', 9),
-    year: i('Closed period year.', 2026),
-    created: i('Invoices created in this run.', 24),
-    skippedExisting: i(
-      'Student/period pairs skipped because the period invoice already exists (idempotent rerun).',
-      0,
-    ),
-    classesSkipped: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['classId', 'reason'],
-        properties: {
-          classId: s('Class without a configured rate.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
-          reason: s('Why the class was skipped.', 'no tuition rate configured'),
-        },
-      },
-    },
-    dueDate: dt(
-      'Due date stamped on the created invoices (10th of the period).',
-      '2026-09-10T00:00:00.000Z',
-    ),
-  },
-};
 
 const attendanceSummaryData: JsonSchema = {
   type: 'object',
@@ -337,27 +206,6 @@ const attendanceSummaryData: JsonSchema = {
     ABSENT: i('Unexcused absence count.', 1),
     EXCUSED: i('Excused absence count.', 2),
     total: i('All records in the month.', 11),
-  },
-};
-
-const attendanceReportRow: JsonSchema = {
-  type: 'object',
-  required: ['classId', 'className', 'sessionsHeld', 'markedRecords'],
-  properties: {
-    classId: s('Class id.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
-    className: s('Class name.', 'Cơ bản A1 — Thứ 3/5'),
-    sessionsHeld: i('Sessions held in the month.', 8),
-    PRESENT: i('Present records.', 160),
-    LATE: i('Late records.', 12),
-    ABSENT: i('Unexcused absences.', 20),
-    EXCUSED: i('Excused absences.', 8),
-    markedRecords: i('Total marked records.', 200),
-    attendanceRate: {
-      type: 'number',
-      nullable: true,
-      description: '(present + late) / marked × 100, rounded to 0.1; null when nothing was marked.',
-      example: 86.0,
-    },
   },
 };
 
@@ -374,91 +222,10 @@ const attendanceHistoryItem: JsonSchema = {
   },
 };
 
-const examRegistrationData: JsonSchema = {
-  type: 'object',
-  required: ['id', 'examId', 'studentId', 'status', 'invoice'],
-  properties: {
-    id: s('ExamRegistration id (UUID).', 'a7b8c9d0-7777-4bad-9bdd-2b0d7b3dcb6d'),
-    examId: s('Exam id.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
-    studentId: s('StudentProfile id.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
-    status: en(
-      'Registration status; PENDING until a result is recorded.',
-      ['PENDING', 'RESULT_PASS', 'RESULT_FAIL', 'CANCELLED'],
-      'PENDING',
-    ),
-    currentRankId: i('Rank the student held at registration time.', 1),
-    targetRankId: i('Rank the exam promotes to.', 2),
-    invoice: {
-      type: 'object',
-      description: 'The EXAM_FEE invoice issued atomically with the registration.',
-      required: ['id', 'invoiceNo', 'total', 'status'],
-      properties: {
-        id: s('Invoice id.', 'f47ac10b-58cc-4372-a567-0e02b2c3d479'),
-        invoiceNo: s('Invoice number.', 'INV-2026-0007'),
-        total: i('Fee amount (VND).', 150000),
-        status: en(
-          'Invoice status.',
-          ['UNPAID', 'PAID', 'OVERDUE', 'CANCELLED', 'REFUNDED'],
-          'UNPAID',
-        ),
-      },
-    },
-  },
-};
-
-const examHistoryItem: JsonSchema = {
-  type: 'object',
-  required: ['id', 'exam', 'status', 'targetRank'],
-  properties: {
-    id: s('ExamRegistration id.', 'a7b8c9d0-7777-4bad-9bdd-2b0d7b3dcb6d'),
-    exam: {
-      type: 'object',
-      required: ['id', 'code', 'title', 'examDate'],
-      properties: {
-        id: s('Exam id.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
-        code: s('Exam code.', 'EXAM-2026-03'),
-        title: s('Exam title.', 'Kỳ thi thăng đai vàng — tháng 3'),
-        examDate: d('Exam date.', '2026-03-28'),
-      },
-    },
-    status: en(
-      'Registration status.',
-      ['PENDING', 'RESULT_PASS', 'RESULT_FAIL', 'CANCELLED'],
-      'RESULT_PASS',
-    ),
-    rankAtRegistration: {
-      type: 'object',
-      nullable: true,
-      description: 'Rank held at registration.',
-      required: ['code', 'name', 'orderIndex'],
-      properties: {
-        code: s('Rank code.', 'LAM_3'),
-        name: s('Rank name.', 'Vai đai lam đệ tam'),
-        orderIndex: i('Order index.', 3),
-      },
-    },
-    targetRank: {
-      type: 'object',
-      description: 'Rank the exam targeted.',
-      required: ['code', 'name', 'orderIndex'],
-      properties: {
-        code: s('Rank code.', 'VANG_1'),
-        name: s('Rank name.', 'Vai đai vàng đệ nhất'),
-        orderIndex: i('Order index.', 4),
-      },
-    },
-    resultNote: ns('Examiner note.', 'Good spirit'),
-    resultRecordedAt: dt(
-      'When the result was recorded (registration row update time).',
-      '2026-03-28T02:00:00.000Z',
-    ),
-  },
-};
-
 /** Tag descriptions surfaced in Swagger UI. */
 export const TAG_DESCRIPTIONS: Record<string, string> = {
   Auth: 'Registration, login, CAPTCHA, profile, sessions and account lifecycle.',
-  AdminUsers: 'Scoped user account directory/management and the system-wide audit log.',
+  AdminUsers: 'Scoped user account directory/management.',
   Roles: 'Dynamic role catalog (system and custom roles with server-generated codes).',
   Permissions: 'Runtime module x role permission matrix (VCEDAP).',
   Wards: 'Province-scoped administrative wards with server-generated codes.',
@@ -471,14 +238,14 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Instructors: 'Instructor (Huấn luyện viên) profiles and session revocation on pause.',
   Students: 'Student profiles: directory, self-service, invite codes and soft deletion.',
   Parents: 'Parent linking via single-use invite codes and child visibility.',
-  Classes: 'Classes, capacity invariants, club/venue/instructor links, and weekly slot metadata.',
+  Classes: 'Classes, capacity invariants, and club/venue/instructor links.',
   Enrollments:
     'Class enrollment management (interval capacity, GiST overlap, cutoff, cancel, and batch transfer).',
   Schedules: 'Concrete training sessions (training_schedules) and club schedule sync.',
-  Attendance: 'Attendance entry list, detail, history, summaries, and monthly reports.',
+  Attendance: 'Attendance entry list, detail, history, and student summaries.',
   'Attendance Workflow':
     'Schedule-keyed attendance roll call, undo, close, correction, and R6 unlock workflow.',
-  Belts: 'Belt rank catalog and distribution report.',
+  Belts: 'Belt rank catalog.',
   Exams:
     'Belt exams: approval workflow, candidate roster, fee invoicing, completion, and result locking.',
   'Exam Results':
@@ -488,9 +255,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     'Per-class monthly tuition rates (tuition_rates) with one ACTIVE rate per class and month.',
   'Tuition Relief':
     'Tuition relief proposals (REDUCTION/EXEMPTION) with hierarchical approval and optimistic locking.',
-  Billing:
-    'Invoices, batch tuition issuance, other fees, revenue/tuition reports, settings and discount codes.',
-  Payments: 'QR payment initiation, the gateway webhook and admin cash/refund operations.',
+  Billing: 'Invoices, batch tuition issuance, and other-fee invoicing (non-payment scope).',
   Notifications: 'In-app notification feed, read-one/read-all actions, and outbox diagnostics.',
   Consent: 'Purpose-specific consent records with parent proxy for minors.',
   Announcements: 'Club/class announcements with DRAFT -> PUBLISHED lifecycle and fan-out.',
@@ -976,29 +741,6 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E400, E401, E403],
     requestExample: { matrix: { evaluations: { INSTRUCTOR: 'VCE' } } },
   },
-  'GET /api/v1/admin/audit-log': {
-    summary: 'System-wide audit log (ADMIN)',
-    description:
-      'Paginated audit trail of every recorded event (auth, billing, admin actions, ...), filterable by acting user and event name, newest first.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: auditPage,
-    query: [
-      pageParam('page'),
-      pageParam('limit'),
-      {
-        name: 'userId',
-        description: 'Filter by acting user id (UUID).',
-        schema: uuid('Acting user id.'),
-      },
-      {
-        name: 'event',
-        description: 'Filter by event name, e.g. login, user_updated.',
-        schema: s('Event name.', 'login'),
-      },
-    ],
-    errors: [E401, E403],
-  },
 
   // ── Wards ─────────────────────────────────────────────────────────────────
   'GET /api/v1/wards': {
@@ -1139,6 +881,23 @@ export const CONTRACT: Record<string, OpContract> = {
     data: ref('ClubResponse'),
     errors: [E400, E401, E403, E404, E409],
     requestExample: { name: 'CLB Vovinam Tao Đàn 2', monthlyTuition: 350000 },
+  },
+  'PUT /api/v1/clubs/{id}': {
+    summary: 'Replace club attributes and weekly schedule slots',
+    description:
+      'Full replacement update of mutable club metadata (name required; wardId, address, monthlyTuition, scheduleSlots, status reset when omitted). Code remains read-only.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER'],
+    data: ref('ClubResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: {
+      name: 'CLB Vovinam Tao Đàn 2',
+      wardId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a08',
+      address: '12 Đường Võ Đạo, Q.1',
+      monthlyTuition: 350000,
+      status: 'ACTIVE',
+      scheduleSlots: [{ weekday: 2, startTime: '18:00', endTime: '19:30' }],
+    },
   },
   'DELETE /api/v1/clubs/{id}': {
     summary: 'Delete a club',
@@ -1710,40 +1469,6 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E403, E404, E409],
   },
-  'POST /api/v1/classes/{id}/schedules': {
-    summary: 'Add a weekly schedule slot',
-    description:
-      'Adds a recurring slot (weekday + HH:MM window + validity range) within caller scope. Start must be before end; the effective range must be ordered.',
-    auth: 'bearer',
-    status: 201,
-    data: {
-      type: 'object',
-      required: ['id', 'classId'],
-      properties: {
-        id: s('Schedule id (UUID).', 'd1b2c3d4-1111-4bad-9bdd-2b0d7b3dcb6d'),
-        classId: s('Class id.', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'),
-      },
-    },
-    errors: [E400, E401, E403, E404],
-    requestExample: {
-      weekday: 2,
-      startTime: '18:00',
-      endTime: '19:30',
-      effectiveFrom: '2026-09-01',
-    },
-  },
-  'DELETE /api/v1/classes/{id}/schedules/{scheduleId}': {
-    summary: 'Remove a schedule slot',
-    description:
-      'Deletes one schedule slot of the class within caller scope. Foreign/unknown slot ids answer the uniform 404.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['removed'],
-      properties: { removed: b('Constant true.', true) },
-    },
-    errors: [E400, E401, E403, E404],
-  },
 
   // ── Enrollments ───────────────────────────────────────────────────────────
   'POST /api/v1/enrollments': {
@@ -2230,23 +1955,6 @@ export const CONTRACT: Record<string, OpContract> = {
     ],
     errors: [E400, E401, E404],
   },
-  'GET /api/v1/admin/reports/attendance': {
-    summary: 'Monthly attendance report',
-    description:
-      'Per-class session counts and status totals for one month scoped via ScopeService (PROVINCE, WARD, CLUB, or own-class INSTRUCTOR; archived classes excluded for instructors). Empty result when nothing was held.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
-    data: { type: 'array', items: attendanceReportRow },
-    query: [
-      {
-        name: 'month',
-        description: 'Month bucket YYYY-MM.',
-        required: true,
-        schema: s('Month bucket.', '2026-09'),
-      },
-    ],
-    errors: [E400, E401, E403],
-  },
 
   // ── Belts ─────────────────────────────────────────────────────────────────
   'GET /api/v1/belt-ranks': {
@@ -2323,15 +2031,6 @@ export const CONTRACT: Record<string, OpContract> = {
       },
     },
     errors: [E400, E401, E403, E404, E409],
-  },
-  'GET /api/v1/admin/reports/belts': {
-    summary: 'Belt distribution report',
-    description:
-      'Active students grouped by current rank plus the unranked count, scoped via ScopeService (ADMIN: province, MASTER: assigned wards, INSTRUCTOR: own classes).',
-    auth: 'bearer',
-    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
-    data: beltDistribution,
-    errors: [E401, E403],
   },
 
   // ── Exams ─────────────────────────────────────────────────────────────────
@@ -2571,56 +2270,6 @@ export const CONTRACT: Record<string, OpContract> = {
     data: BeltExam,
     errors: [E400, E401, E403, E404, E409],
     requestExample: { reason: 'Phúc khảo và cập nhật lại điểm đối kháng' },
-  },
-  'POST /api/v1/belt-exams/{id}/register': {
-    summary: 'Register a student for an exam (legacy v3 compatibility)',
-    description:
-      'STUDENT registers themselves; PARENT a verified-linked child (ownership guard). Atomically checks exam OPEN, deadline, active profile, rank order, capacity, and uniqueness — then creates the registration AND its EXAM_FEE invoice together.',
-    auth: 'bearer',
-    roles: ['STUDENT', 'PARENT'],
-    status: 201,
-    data: examRegistrationData,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: { studentId: 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01' },
-  },
-  'GET /api/v1/exam-registrations': {
-    summary: 'Exam registration history of a student (legacy v3 compatibility)',
-    description:
-      'Paginated legacy exam registrations of one student with ranks and results, newest exam first. Ownership-guard scoped; `studentId` is required.',
-    auth: 'bearer',
-    data: page(examHistoryItem),
-    query: [
-      {
-        name: 'studentId',
-        description: 'StudentProfile whose history to list.',
-        required: true,
-        schema: uuid('StudentProfile id.'),
-      },
-      pageParam('page'),
-      pageParam('limit'),
-    ],
-    errors: [E400, E401, E404],
-  },
-  'POST /api/v1/exam-registrations/{id}/result': {
-    summary: 'Record a legacy exam registration result',
-    description:
-      'ADMIN/INSTRUCTOR record the outcome for a legacy registration. RESULT_PASS promotes the student to the exam target rank; RESULT_FAIL leaves the belt untouched.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
-    data: {
-      type: 'object',
-      required: ['id', 'examId', 'studentId', 'status', 'examinerId'],
-      properties: {
-        id: s('ExamRegistration id.', 'a7b8c9d0-7777-4bad-9bdd-2b0d7b3dcb6d'),
-        examId: s('Exam id.', 'd4e5f6a7-5555-4bad-9bdd-2b0d7b3dcb6d'),
-        studentId: s('StudentProfile id.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
-        status: en('Recorded outcome.', ['RESULT_PASS', 'RESULT_FAIL'], 'RESULT_PASS'),
-        resultNote: ns('Examiner note.', 'Good spirit'),
-        examinerId: s('User id of the examiner of record.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
-      },
-    },
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: { status: 'RESULT_PASS', resultNote: 'Good spirit; polish đòn thế 5' },
   },
 
   // ── Exam Results ──────────────────────────────────────────────────────────
@@ -3125,249 +2774,6 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E403, E404, E409],
   },
-  'POST /api/v1/admin/billing/generate-monthly': {
-    summary: 'Monthly tuition close (ADMIN)',
-    description:
-      'Generates one TUITION invoice per ACTIVE student per period from the configured tuition rates — a student enrolled in two selected classes gets one invoice with two line items. Idempotent per (student, period): rerunning skips existing invoices. Classes without a configured rate are reported in classesSkipped. Due date: 10th of the period.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: generateMonthlyData,
-    errors: [E400, E401, E403],
-    requestExample: { month: 9, year: 2026, classIds: ['9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d'] },
-  },
-  'GET /api/v1/admin/reports/revenue': {
-    summary: 'Revenue report (ADMIN)',
-    description:
-      'Revenue by month and settlement channel over SUCCESS payments inside the window, plus the grand total. Refunded/disputed money is excluded; refunding moves it out of the window sum on the next call.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: revenueData,
-    query: [
-      {
-        name: 'from',
-        description: 'Window start (ISO date, inclusive).',
-        required: true,
-        schema: d('From date.', '2026-09-01'),
-      },
-      {
-        name: 'to',
-        description: 'Window end (ISO date, inclusive).',
-        required: true,
-        schema: d('To date.', '2026-09-30'),
-      },
-    ],
-    errors: [E400, E401, E403],
-  },
-  'GET /api/v1/admin/reports/tuition': {
-    summary: 'Tuition close report (ADMIN)',
-    description:
-      'For one period: invoice counts and sums per status, plus the actually settled (SUCCESS payments) amount — the receivables picture of the monthly close.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: tuitionReportData,
-    query: [
-      {
-        name: 'month',
-        description: 'Period month (1..12).',
-        required: true,
-        schema: i('Month.', 9),
-      },
-      { name: 'year', description: 'Period year.', required: true, schema: i('Year.', 2026) },
-    ],
-    errors: [E400, E401, E403],
-  },
-  'GET /api/v1/admin/billing/settings': {
-    summary: 'Read billing settings (ADMIN)',
-    description:
-      'The two billing configuration keys: the tuition_rates map (classId → VND/month) and the receiving bank account (null until configured).',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: settingsData,
-    errors: [E401, E403],
-  },
-  'PUT /api/v1/admin/billing/settings/tuition-rates': {
-    summary: 'Replace tuition rates (ADMIN)',
-    description:
-      'Replaces the whole tuition_rates map. Unknown class ids and duplicate entries in the payload are rejected. Only future invoice runs use the new rates — existing invoices keep their stored amounts.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: settingsData,
-    errors: [E400, E401, E403],
-    requestExample: {
-      rates: [{ classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d', monthlyAmount: 400000 }],
-    },
-  },
-  'PUT /api/v1/admin/billing/settings/bank-account': {
-    summary: 'Set the receiving bank account (ADMIN)',
-    description:
-      'Configures the account QR payments settle into. Only BUSINESS owner type is accepted (fee collection rule). QR creation fails with 409 until this is set.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: settingsData,
-    errors: [E400, E401, E403],
-    requestExample: {
-      bankAccount: {
-        bin: '970422',
-        number: '9012345678901',
-        name: 'CONG TY TNHH VOVINAM ANH QUAN',
-        ownerType: 'BUSINESS',
-      },
-    },
-  },
-  'GET /api/v1/discounts': {
-    summary: 'List discount codes (ADMIN)',
-    description: 'Paginated discount code catalog, newest first.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: page(DiscountCode),
-    query: [pageParam('page'), pageParam('limit')],
-    errors: [E401, E403],
-  },
-  'POST /api/v1/discounts': {
-    summary: 'Create a discount code (ADMIN)',
-    description:
-      'Creates a code. Exactly ONE of percentOff/amountOff must be set (XOR, validated); validUntil must be after validFrom. Codes are unique case-insensitively (stored uppercase); duplicates answer 409.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    status: 201,
-    data: DiscountCode,
-    errors: [E400, E401, E403, E409],
-    requestExample: {
-      code: 'TET2026',
-      percentOff: 10,
-      validFrom: '2026-01-01T00:00:00.000Z',
-      validUntil: '2026-02-28T23:59:59.000Z',
-      description: 'Tết promotion',
-    },
-  },
-  'PATCH /api/v1/discounts/{id}': {
-    summary: 'Update a discount code (ADMIN)',
-    description:
-      'Edits description, expiry or active flag. The percent/amount type is immutable — retire the code and create a new one instead.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: DiscountCode,
-    errors: [E400, E401, E403, E404],
-    requestExample: { validUntil: '2026-03-15T23:59:59.000Z' },
-  },
-  'DELETE /api/v1/discounts/{id}': {
-    summary: 'Delete a discount code (ADMIN)',
-    description:
-      'Hard-deletes the code (configuration, not a financial record). Invoices already issued keep their burned-in discount amount.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: {
-      type: 'object',
-      required: ['id', 'deleted'],
-      properties: {
-        id: s('Deleted code id.', 'b8c9d0e1-8888-4bad-9bdd-2b0d7b3dcb6d'),
-        deleted: b('Constant true.', true),
-      },
-    },
-    errors: [E400, E401, E403, E404],
-  },
-
-  // ── Payments ──────────────────────────────────────────────────────────────
-  'POST /api/v1/payments/qr/{invoiceId}': {
-    summary: 'Start a QR payment for an invoice',
-    description:
-      'Creates a PENDING payment transaction with a unique order reference and gateway checkout/QR payload (30-minute QR expiry). Replacement requests are serialized per invoice; each supersedes older pending attempts. Ownership guard: ADMIN/STUDENT own, PARENT linked children. Only UNPAID/OVERDUE invoices are payable (409); the receiving bank account must be configured (409). Instructors have no money surface.',
-    auth: 'bearer',
-    roles: ['ADMIN', 'STUDENT', 'PARENT'],
-    status: 201,
-    data: {
-      type: 'object',
-      required: ['paymentId', 'orderRef', 'amount', 'status', 'expiresAt', 'checkoutUrl'],
-      properties: {
-        paymentId: s('PaymentTransaction id.', 'a7b8c9d0-7777-4bad-9bdd-2b0d7b3dcb6d'),
-        orderRef: s('Transfer-content reference the gateway reports back.', 'VVAB23CDE4'),
-        amount: i('Amount to pay (VND) — equals the invoice total.', 400000),
-        status: en('Initial status.', ['PENDING'], 'PENDING'),
-        expiresAt: dt('QR expiry (30 minutes).', '2026-09-25T01:30:00.000Z'),
-        checkoutUrl: s(
-          'Gateway-hosted payment page (null for the simulated gateway).',
-          'https://pay.payos.vn/...',
-        ),
-        qrCodeDataUrl: s(
-          'PNG data URL of the QR when the gateway provides one.',
-          'data:image/png;base64,...',
-        ),
-      },
-    },
-    errors: [E400, E401, E403, E404, E409],
-  },
-  'POST /api/v1/payments/webhook/{provider}': {
-    summary: 'Payment gateway webhook (public, HMAC-signed)',
-    description:
-      'PUBLIC webhook authenticated by HMAC over the RAW body. Invalid signatures return 401. Unknown orders and signed malformed events are 200 no-ops. Database/transaction failures return 5xx so the provider can retry; claims and settlement roll back together. All receipt transitions serialize per invoice. Duplicate transaction IDs are idempotent. Amount mismatches, expired QR receipts and receipts for cancelled/refunded invoices become DISPUTED for manual reconciliation. Excess settlement is flagged; it never silently increases accepted SUCCESS totals beyond the invoice total.',
-    auth: 'webhook',
-    data: {
-      type: 'object',
-      required: ['processed'],
-      properties: {
-        processed: b('Whether the event changed state.', true),
-        outcome: en('Settlement outcome when processed.', ['SUCCESS', 'FAILED'], 'SUCCESS'),
-        flagged: b(
-          'True when a received transfer requires reconciliation and is marked DISPUTED.',
-          false,
-        ),
-        overpaid: b('True when accepted settlements would exceed the invoice total.', false),
-        totalSettled: i(
-          'Attempted aggregate settled amount when overpayment is detected (VND).',
-          800000,
-        ),
-      },
-    },
-    errors: [
-      E404,
-      { status: 401, description: 'HMAC signature verification failed.' },
-      { status: 500, description: 'Transactional processing failed; retry the same signed event.' },
-    ],
-  },
-  'POST /api/v1/payments/{invoiceId}/confirm-cash': {
-    summary: 'Confirm a cash payment (ADMIN)',
-    description:
-      'Marks the invoice PAID and records a CASH settlement in one transaction; the invoice-status claim makes double confirmation impossible (second call → 409). Only UNPAID/OVERDUE invoices qualify.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: Payment,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: { note: 'Cash at dojo, receipt #014' },
-  },
-  'PATCH /api/v1/payments/{id}': {
-    summary: 'Refund or dispute a payment (ADMIN)',
-    description:
-      'Records an externally completed refund or flags a successful receipt for review. This API does not initiate a bank transfer. SUCCESS receipts may be marked REFUNDED or DISPUTED; DISPUTED receipts may be marked REFUNDED. Other transitions return 409. Invoice status is recomputed under the same invoice lock; history is retained and webhook replay cannot change a REFUNDED receipt.',
-    auth: 'bearer',
-    roles: ['ADMIN'],
-    data: Payment,
-    errors: [E400, E401, E403, E404, E409],
-    requestExample: { status: 'REFUNDED', note: 'Wrong transfer, refunded in person' },
-  },
-  'GET /api/v1/payments': {
-    summary: 'Payment history of an invoice',
-    description:
-      'All settlement attempts of one invoice, newest first, ownership-guard scoped (ADMIN/STUDENT own, PARENT linked).',
-    auth: 'bearer',
-    roles: ['ADMIN', 'STUDENT', 'PARENT'],
-    data: {
-      type: 'object',
-      required: ['items', 'total'],
-      properties: {
-        items: { type: 'array', items: Payment },
-        total: { type: 'integer', description: 'Number of payments.', example: 1 },
-      },
-    },
-    query: [
-      {
-        name: 'invoiceId',
-        description: 'Invoice whose payments to list.',
-        required: true,
-        schema: uuid('Invoice id.'),
-      },
-    ],
-    errors: [E400, E401, E403, E404],
-  },
 
   // ── Notifications ─────────────────────────────────────────────────────────
   'GET /api/v1/notifications': {
@@ -3397,37 +2803,10 @@ export const CONTRACT: Record<string, OpContract> = {
     ],
     errors: [E401],
   },
-  'GET /api/v1/notifications/me': {
-    summary: 'Own notification feed (alias)',
-    description:
-      'Alias of GET /api/v1/notifications. Returns the caller’s direct and fanned-out notifications, newest first.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['items', 'total', 'page', 'limit', 'unreadCount'],
-      properties: {
-        items: { type: 'array', items: Notification },
-        total: i('Total rows matching the query.', 12),
-        page: i('Current 1-based page.', 1),
-        limit: i('Page size applied.', 20),
-        unreadCount: i('Unread notification count for the caller.', 3),
-      },
-    },
-    query: [
-      pageParam('page'),
-      pageParam('limit'),
-      {
-        name: 'unreadOnly',
-        description: 'When true, returns only unread notifications.',
-        schema: { type: 'boolean' },
-      },
-    ],
-    errors: [E401],
-  },
   'POST /api/v1/notifications/read-one': {
     summary: 'Mark a notification read',
     description:
-      'Marks one direct or fanned-out notification read for the caller. Foreign/unknown ids answer uniform 404.',
+      'Marks one direct or fanned-out INAPP notification read for the caller. Foreign/unknown ids answer uniform 404.',
     auth: 'bearer',
     data: {
       type: 'object',
@@ -3443,7 +2822,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'POST /api/v1/notifications/read-all': {
     summary: 'Mark all notifications read',
     description:
-      'Marks all unread direct and fanned-out notifications read for the caller in one transaction.',
+      'Marks all unread direct and fanned-out INAPP notifications read for the caller in one transaction.',
     auth: 'bearer',
     data: {
       type: 'object',
@@ -3467,21 +2846,6 @@ export const CONTRACT: Record<string, OpContract> = {
       properties: { flushed: b('Constant true.', true) },
     },
     errors: [E401, E403],
-  },
-  'PATCH /api/v1/notifications/{id}/read': {
-    summary: 'Mark a notification read (legacy route)',
-    description:
-      'Marks one of the caller’s notifications read. Idempotent: re-reading returns the row with its readAt unchanged; foreign/unknown ids answer the uniform 404.',
-    auth: 'bearer',
-    data: {
-      type: 'object',
-      required: ['id', 'readAt'],
-      properties: {
-        id: s('Notification id.', 'c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d'),
-        readAt: dt('Read timestamp.', '2026-09-25T02:00:00.000Z'),
-      },
-    },
-    errors: [E400, E401, E404],
   },
 
   // ── Consent ───────────────────────────────────────────────────────────────

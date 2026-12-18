@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -16,6 +16,17 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
+
+function parseStrictNumber(value: unknown): unknown {
+  if (typeof value === 'boolean' || value === null || value === undefined) {
+    return value === undefined ? undefined : NaN;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? NaN : Number(trimmed);
+  }
+  return value;
+}
 
 export class ListExamResultsQueryDto extends PageDto {
   @ApiPropertyOptional({ description: 'Filter by BeltExam UUID.' })
@@ -75,28 +86,28 @@ export class CreateExamResultDto {
   proposalId?: string;
 
   @ApiProperty({ description: 'Quyen score (finite, >= 0).', example: 8.5 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   quyenScore!: number;
 
   @ApiProperty({ description: 'Theory & fitness score (finite, >= 0).', example: 8.0 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   theoryFitnessScore!: number;
 
   @ApiProperty({ description: 'Basic technique score (finite, >= 0).', example: 8.5 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   basicScore!: number;
 
   @ApiProperty({ description: 'Sparring score (finite, >= 0).', example: 7.5 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
@@ -122,7 +133,7 @@ export class UpdateExamResultDto {
 
   @ApiPropertyOptional({ description: 'Quyen score (finite, >= 0).' })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
@@ -130,7 +141,7 @@ export class UpdateExamResultDto {
 
   @ApiPropertyOptional({ description: 'Theory & fitness score (finite, >= 0).' })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
@@ -138,7 +149,7 @@ export class UpdateExamResultDto {
 
   @ApiPropertyOptional({ description: 'Basic technique score (finite, >= 0).' })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
@@ -146,7 +157,7 @@ export class UpdateExamResultDto {
 
   @ApiPropertyOptional({ description: 'Sparring score (finite, >= 0).' })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
@@ -206,28 +217,28 @@ export class ImportExamResultRowDto {
   studentCode!: string;
 
   @ApiProperty({ description: 'Quyen score (finite, >= 0).', example: 8.5 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   quyenScore!: number;
 
   @ApiProperty({ description: 'Theory & fitness score (finite, >= 0).', example: 8.0 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   theoryFitnessScore!: number;
 
   @ApiProperty({ description: 'Basic technique score (finite, >= 0).', example: 8.5 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)
   basicScore!: number;
 
   @ApiProperty({ description: 'Sparring score (finite, >= 0).', example: 8.0 })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber()
   @Min(0)
   @Max(1_000_000)

@@ -334,20 +334,11 @@ describe('AdminUsersService', () => {
     );
   });
 
-  it('rejects empty update and lists scoped users and audit log', async () => {
+  it('rejects empty update and lists scoped users', async () => {
     await expect(service.update(caller, 'u-1', {})).rejects.toBeInstanceOf(BadRequestException);
 
     await service.list(caller, { page: 1, limit: 20, role: 'MASTER', status: 'ACTIVE' as never });
     expect(scope.userScopeWhere).toHaveBeenCalledWith(caller);
-
-    prisma.auditLog.findMany.mockResolvedValue([{ id: 2, event: 'login' }]);
-    const result = await service.listAuditLog({
-      page: 1,
-      limit: 20,
-      userId: 'u-9',
-      event: 'login',
-    });
-    expect(result).toMatchObject({ total: 0, page: 1, limit: 20 });
   });
 
   it('enforces managesGlobalRoles, ADMIN-creation, and cross-scope assignment boundaries', async () => {
@@ -548,7 +539,8 @@ describe('AdminUsersService', () => {
       data: { userId: 'u-st', personId: 'p-st' },
     });
 
-    // Cross-province Instructor and inactive Master rejected.
+    // Cross-province Instructor answers uniform 404 for province-scoped caller, or 400 when
+    // an unscoped global caller targets a mismatching explicit provinceId; inactive Master rejected.
     prisma.instructor.findUnique.mockResolvedValueOnce({
       id: 'inst-1',
       status: 'ACTIVE',
@@ -560,6 +552,23 @@ describe('AdminUsersService', () => {
         email: 'inst@example.com',
         password: 'Str0ngPass',
         role: 'INSTRUCTOR',
+        profileId: 'inst-1',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    scope.resolve.mockResolvedValueOnce({ level: 'PROVINCE', provinceId: null });
+    prisma.instructor.findUnique.mockResolvedValueOnce({
+      id: 'inst-1',
+      status: 'ACTIVE',
+      personId: 'p-i',
+      club: { ward: { provinceId: 'prov-other' } },
+    });
+    await expect(
+      service.create(caller, {
+        email: 'inst@example.com',
+        password: 'Str0ngPass',
+        role: 'INSTRUCTOR',
+        provinceId: 'prov-1',
         profileId: 'inst-1',
       }),
     ).rejects.toThrow(/different province/);
@@ -885,4 +894,64 @@ describe('AdminUsersService', () => {
       service.create(caller, { email: 'fk2@example.com', password: 'Str0ngPass', role: 'STUDENT' }),
     ).rejects.toBeInstanceOf(ConflictException);
   }, 15_000);
+
+  it('blocks cross-province profileId hijacking and non-admin permission superset escalation', async () => {
+    prisma.studentProfile.findFirst.mockResolvedValueOnce({
+      id: 'st-foreign',
+      userId: null,
+      personId: 'p-f',
+      provinceId: 'prov-other',
+      clubId: null,
+      club: null,
+    });
+    await expect(
+      service.create(caller, {
+        email: 'hijack-st@example.com',
+        password: 'Str0ngPass',
+        role: 'STUDENT',
+        profileId: 'st-foreign',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    prisma.master.findUnique.mockResolvedValueOnce({
+      id: 'm-foreign',
+      status: 'ACTIVE',
+      personId: 'p-mf',
+      provinceId: 'prov-other',
+      masterWards: [{ wardId: 'w-foreign' }],
+    });
+    await expect(
+      service.create(caller, {
+        email: 'hijack-m@example.com',
+        password: 'Str0ngPass',
+        roleCode: 'MASTER',
+        profileId: 'm-foreign',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    const wardCaller = {
+      id: 'u-ward',
+      role: 'MASTER',
+      roleId: 'r-master',
+      managesGlobalRoles: false,
+      sessionId: 's',
+      jti: 'j',
+    } as AuthenticatedUser;
+    (prisma as unknown as { rolePermission?: { findMany: jest.Mock } }).rolePermission = {
+      findMany: jest
+        .fn()
+        .mockResolvedValueOnce([{ moduleCode: 'users', action: 'C' }])
+        .mockResolvedValueOnce([
+          { moduleCode: 'users', action: 'C' },
+          { moduleCode: 'invoices', action: 'A' },
+        ]),
+    };
+    await expect(
+      service.create(wardCaller, {
+        email: 'esc@example.com',
+        password: 'Str0ngPass',
+        roleId: 'r-custom',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
 });

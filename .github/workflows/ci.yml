@@ -53,7 +53,7 @@ jobs:
           # - detected-bcrypt-hash: the timing-equalization dummy hash in
           #   src/auth/auth.service.ts hashes a throwaway string and unlocks nothing.
           # - gcm-no-tag-length: the GCM auth tag length IS pinned to 16 in
-          #   src/auth/mfa/seal.service.ts; @types/node does not model the length arg.
+          #   src/common/crypto/seal.service.ts; @types/node does not model the length arg.
           docker run --rm -v "$PWD:/src" --workdir /src \
             semgrep/semgrep:1.178.0 semgrep scan \
             --config p/owasp-top-ten --config p/typescript --config p/secrets \

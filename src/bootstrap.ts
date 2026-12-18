@@ -20,9 +20,9 @@ export function buildOpenApiDocumentConfig() {
     .build();
 }
 
-// Swagger UI inlines scripts/styles and may load assets from a CDN; production keeps
-// SWAGGER_ENABLED=false so this relaxed CSP only ever applies in dev/staging.
-function swaggerCsp() {
+// Swagger UI inlines scripts/styles and may load assets from a CDN; this relaxed
+// CSP is scoped strictly to /docs and /docs-json when SWAGGER_ENABLED=true.
+export function swaggerCsp() {
   return {
     defaultSrc: ["'self'"],
     scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://unpkg.com'],
@@ -56,11 +56,7 @@ export async function createApp() {
     }),
   );
   app.use(urlencoded({ extended: true, limit: '1mb' }));
-  app.use(
-    helmet({
-      contentSecurityPolicy: env.swaggerEnabled ? { directives: swaggerCsp() } : undefined,
-    }),
-  );
+  app.use(helmet());
   // Keep the API out of search indexes and casual crawlers: nothing here is meant for
   // public discovery, and Swagger (dev/staging only) must never be indexed either.
   app.use((_req: unknown, res: Response, next: NextFunction) => {
@@ -84,6 +80,10 @@ export async function createApp() {
   app.enableShutdownHooks();
 
   if (env.swaggerEnabled) {
+    app.use(
+      ['/docs', '/docs-json'],
+      helmet({ contentSecurityPolicy: { directives: swaggerCsp() } }),
+    );
     SwaggerModule.setup(
       'docs',
       app,

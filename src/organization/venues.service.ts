@@ -76,6 +76,9 @@ export class VenuesService {
         filters.push({ provinceId: effectiveProvinceId });
       }
     } else {
+      if (scope.level === 'WARD' && scope.wardIds.length === 0) {
+        return { items: [], total: 0, page, limit };
+      }
       if (scope.provinceId === null) {
         return { items: [], total: 0, page, limit };
       }
@@ -122,6 +125,9 @@ export class VenuesService {
     const scope = await this.scope.resolve(caller);
     if (scope.level !== 'PROVINCE' && scope.level !== 'WARD') {
       throw new ForbiddenException('Forbidden');
+    }
+    if (scope.level === 'WARD' && scope.wardIds.length === 0) {
+      throw new NotFoundException('Not found');
     }
     const provinceId = dto.provinceId ?? scope.provinceId;
     if (provinceId === null || provinceId === undefined) {
@@ -188,6 +194,9 @@ export class VenuesService {
     const scope = await this.scope.resolve(caller);
     if (scope.level !== 'PROVINCE' && scope.level !== 'WARD') {
       throw new ForbiddenException('Forbidden');
+    }
+    if (scope.level === 'WARD' && scope.wardIds.length === 0) {
+      throw new NotFoundException('Not found');
     }
     await this.assertAccessibleVenue(caller, venueId, scope);
 
@@ -276,6 +285,9 @@ export class VenuesService {
       throw new NotFoundException('Not found');
     }
     const scope = resolvedScope ?? (await this.scope.resolve(caller));
+    if (scope.level === 'WARD' && scope.wardIds.length === 0) {
+      throw new NotFoundException('Not found');
+    }
     if (scope.level !== 'PROVINCE' && scope.provinceId === null) {
       throw new NotFoundException('Not found');
     }

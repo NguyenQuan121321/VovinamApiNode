@@ -7,7 +7,6 @@ describe('AdminUsersController', () => {
     create: jest.fn().mockResolvedValue({ id: 'u-1' }),
     update: jest.fn().mockResolvedValue({ id: 'u-1' }),
     deactivate: jest.fn().mockResolvedValue({ deactivated: true }),
-    listAuditLog: jest.fn().mockResolvedValue({ items: [], total: 0 }),
   };
   const controller = new AdminUsersController(service as never);
   const admin = {
@@ -43,10 +42,5 @@ describe('AdminUsersController', () => {
 
     await controller.deactivate(admin, 'u-1');
     expect(service.deactivate).toHaveBeenCalledWith(admin, 'u-1');
-  });
-
-  it('delegates the system-wide audit log query', async () => {
-    await controller.auditLog({ page: 2, limit: 50, event: 'login' });
-    expect(service.listAuditLog).toHaveBeenCalledWith({ page: 2, limit: 50, event: 'login' });
   });
 });

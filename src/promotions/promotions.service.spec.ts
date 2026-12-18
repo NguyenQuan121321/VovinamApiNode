@@ -442,4 +442,20 @@ describe('PromotionsService', () => {
       expect.objectContaining({ event: 'proposal_bulk_reviewed' }),
     );
   });
+
+  it('blocks SELF scope on create and pushes scope filter into bulkReview query', async () => {
+    scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'p-1',
+      personId: null,
+      studentIds: ['sp1'],
+    });
+    await expect(
+      service.create({ id: 'stu-1', role: 'STUDENT', sessionId: 's', jti: 'j' } as never, {
+        studentId: 'sp1',
+        classId: 'cls1',
+        proposedRankId: 4,
+      }),
+    ).rejects.toThrow(/Forbidden/);
+  });
 });

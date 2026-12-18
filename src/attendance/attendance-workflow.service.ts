@@ -328,16 +328,9 @@ export class AttendanceWorkflowService {
     const customReason = dto.reason?.trim() ?? '';
 
     const result = await this.prisma.$transaction(async (tx) => {
-      let session = await tx.attendanceSession.findUnique({ where: { scheduleId } });
-      if (session === null) {
-        session = await tx.attendanceSession.create({
-          data: {
-            scheduleId,
-            classId: schedule.classId,
-            status: SessionState.OPEN,
-          },
-        });
-      } else if (session.status === SessionState.CLOSED) {
+      await this.lockScheduleTx(tx, scheduleId);
+      const session = await this.findOrCreateOpenSessionTx(tx, scheduleId, schedule.classId);
+      if (session.status === SessionState.CLOSED) {
         throw new ConflictException('Attendance session is closed');
       }
 
@@ -443,11 +436,15 @@ export class AttendanceWorkflowService {
       };
     });
 
+    const trimmedNote = dto.note?.trim() ?? '';
     this.audit.record({
       userId: caller.id,
       event: 'attendance_marked_present',
       success: true,
       detail: `schedule:${scheduleId} count:${dto.studentIds.length} status:${targetStatus}`,
+      ...(customReason !== '' || trimmedNote !== ''
+        ? { reason: customReason !== '' ? customReason : trimmedNote }
+        : {}),
     });
 
     return result;
@@ -472,6 +469,7 @@ export class AttendanceWorkflowService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await this.lockScheduleTx(tx, scheduleId);
       const session = await tx.attendanceSession.findUnique({ where: { scheduleId } });
       if (session === null || session.status !== SessionState.OPEN) {
         throw new ConflictException('Only OPEN attendance sessions can be undone');
@@ -552,12 +550,9 @@ export class AttendanceWorkflowService {
     const sessionDateYmd = formatUtcDate(schedule.sessionDate);
 
     const summary = await this.prisma.$transaction(async (tx) => {
-      let session = await tx.attendanceSession.findUnique({ where: { scheduleId } });
-      if (session === null) {
-        session = await tx.attendanceSession.create({
-          data: { scheduleId, classId: schedule.classId, status: SessionState.OPEN },
-        });
-      } else if (session.status === SessionState.CLOSED) {
+      await this.lockScheduleTx(tx, scheduleId);
+      const session = await this.findOrCreateOpenSessionTx(tx, scheduleId, schedule.classId);
+      if (session.status === SessionState.CLOSED) {
         throw new ConflictException('Attendance session is already closed');
       }
 
@@ -691,6 +686,7 @@ export class AttendanceWorkflowService {
 
     const now = new Date();
     const result = await this.prisma.$transaction(async (tx) => {
+      await this.lockScheduleTx(tx, scheduleId);
       const session = await tx.attendanceSession.findUnique({ where: { scheduleId } });
       if (session === null || session.status !== SessionState.CLOSED) {
         throw new ConflictException('Only CLOSED attendance sessions can be corrected');
@@ -824,6 +820,9 @@ export class AttendanceWorkflowService {
     }
 
     const schedule = await this.loadScopedSchedule(caller, scheduleId);
+    if (schedule.status === ScheduleState.CANCELLED) {
+      throw new ConflictException('Cancelled training schedule cannot be unlocked');
+    }
     const session = schedule.sessions[0] ?? null;
     if (session === null || session.status !== SessionState.CLOSED) {
       throw new ConflictException('Attendance session is not CLOSED');
@@ -831,6 +830,11 @@ export class AttendanceWorkflowService {
 
     const now = new Date();
     const outcome = await this.prisma.$transaction(async (tx) => {
+      await this.lockScheduleTx(tx, scheduleId);
+      const freshSession = await tx.attendanceSession.findUnique({ where: { scheduleId } });
+      if (freshSession != null && freshSession.status !== SessionState.CLOSED) {
+        throw new ConflictException('Attendance session is not CLOSED');
+      }
       const unlockRequest =
         dto.unlockRequestId !== undefined
           ? await tx.attendanceUnlockRequest.findFirst({
@@ -958,6 +962,36 @@ export class AttendanceWorkflowService {
     });
 
     return outcome;
+  }
+
+  private async lockScheduleTx(tx: Prisma.TransactionClient, scheduleId: string): Promise<void> {
+    if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM "training_schedules" WHERE id = ${scheduleId}::uuid FOR UPDATE`;
+    }
+  }
+
+  private async findOrCreateOpenSessionTx(
+    tx: Prisma.TransactionClient,
+    scheduleId: string,
+    classId: string,
+  ) {
+    const existing = await tx.attendanceSession.findUnique({ where: { scheduleId } });
+    if (existing !== null) {
+      return existing;
+    }
+    try {
+      return await tx.attendanceSession.create({
+        data: { scheduleId, classId, status: SessionState.OPEN },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const raced = await tx.attendanceSession.findUnique({ where: { scheduleId } });
+        if (raced !== null) {
+          return raced;
+        }
+      }
+      throw error;
+    }
   }
 
   private async loadScopedSchedule(

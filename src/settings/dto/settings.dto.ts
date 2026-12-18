@@ -7,6 +7,7 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
 
@@ -53,6 +54,7 @@ export class CreateSystemSettingDto {
     ],
     example: 10,
   })
+  @ValidateIf((_, value) => value !== null)
   @IsDefined()
   value!: unknown;
 
@@ -77,7 +79,7 @@ export class CreateSystemSettingDto {
 
 export class UpdateSystemSettingDto {
   @ApiPropertyOptional({
-    description: 'Updated JSON value for the setting.',
+    description: 'Updated JSON value for the setting (primitives, objects, arrays, or null).',
     oneOf: [
       { type: 'number' },
       { type: 'string' },

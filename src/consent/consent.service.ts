@@ -36,26 +36,43 @@ export class ConsentService {
       caller,
       dto,
     );
-    const existing = await this.prisma.consentLog.findFirst({
-      where: { userId: subjectUserId, ...isActive(dto.purpose) },
+    const { row, alreadyActive } = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.consentLog.findFirst({
+        where: { userId: subjectUserId, ...isActive(dto.purpose) },
+      });
+      if (existing !== null) {
+        return { row: existing, alreadyActive: true };
+      }
+      try {
+        const created = await tx.consentLog.create({
+          data: {
+            userId: subjectUserId,
+            purpose: dto.purpose,
+            consentedByUserId,
+          },
+        });
+        return { row: created, alreadyActive: false };
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          const raced = await tx.consentLog.findFirst({
+            where: { userId: subjectUserId, ...isActive(dto.purpose) },
+          });
+          if (raced !== null) {
+            return { row: raced, alreadyActive: true };
+          }
+        }
+        throw error;
+      }
     });
-    if (existing !== null) {
-      return this.serialize(existing, true);
+    if (!alreadyActive) {
+      this.audit.record({
+        userId: caller.id,
+        event: 'consent_granted',
+        success: true,
+        detail: `purpose:${dto.purpose} subject_user:${subjectUserId}${subjectLabel}`,
+      });
     }
-    const row = await this.prisma.consentLog.create({
-      data: {
-        userId: subjectUserId,
-        purpose: dto.purpose,
-        consentedByUserId,
-      },
-    });
-    this.audit.record({
-      userId: caller.id,
-      event: 'consent_granted',
-      success: true,
-      detail: `purpose:${dto.purpose} subject_user:${subjectUserId}${subjectLabel}`,
-    });
-    return this.serialize(row, false);
+    return this.serialize(row, alreadyActive);
   }
 
   async revoke(caller: AuthenticatedUser, dto: RevokeConsentDto): Promise<Record<string, unknown>> {
@@ -120,6 +137,18 @@ export class ConsentService {
     }
     if (profile.userId === caller.id) {
       return { subjectUserId: caller.id, consentedByUserId: null, subjectLabel: '' };
+    }
+    // Proxy consent is strictly reserved for verified parents of minor students;
+    // admins, masters, and instructors cannot grant or revoke consent for others.
+    if (caller.role !== 'PARENT') {
+      throw new NotFoundException('Not found');
+    }
+    const verifiedLink = await this.prisma.parentStudentLink.findFirst({
+      where: { parentUserId: caller.id, studentId: dto.studentId, verified: true },
+      select: { id: true },
+    });
+    if (verifiedLink === null) {
+      throw new NotFoundException('Not found');
     }
     const adultAt = new Date();
     adultAt.setUTCFullYear(adultAt.getUTCFullYear() - MINOR_CUTOFF_YEARS);

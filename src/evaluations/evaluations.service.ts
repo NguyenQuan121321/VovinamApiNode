@@ -298,6 +298,9 @@ export class EvaluationsService {
     }
 
     const existing = await this.loadAccessibleEvaluation(caller, id);
+    if (scope.level === 'ASSIGNED' && existing.authorUserId !== caller.id) {
+      throw new NotFoundException('Not found');
+    }
     const nextClassId = dto.classId ?? existing.classId;
     if (nextClassId === null) {
       throw new BadRequestException('classId is required');
@@ -468,8 +471,7 @@ export class EvaluationsService {
       className: evaluation.class?.name ?? null,
       evaluatorId: evaluation.authorUserId,
       authorUserId: evaluation.authorUserId,
-      evaluatorName: evaluation.author.person?.fullName ?? evaluation.author.email,
-      authorEmail: evaluation.author.email,
+      evaluatorName: evaluation.author.person?.fullName ?? null,
       period: periodYmd,
       periodMonth: evaluation.periodMonth,
       periodYear: evaluation.periodYear,

@@ -17,6 +17,7 @@ function makePrismaMock() {
     user: { findUnique: jest.fn() },
     leaveRequest: {
       updateMany: jest.fn(),
+      deleteMany: jest.fn(),
       findUniqueOrThrow: jest.fn(),
     },
   };
@@ -288,7 +289,8 @@ describe('LeavesService', () => {
     prisma.enrollment.findMany.mockResolvedValue([
       { enrolledAt: new Date('2026-09-01T00:00:00Z'), leftAt: null, cancelledAt: null },
     ]);
-    prisma.leaveRequest.update.mockResolvedValueOnce({
+    tx.leaveRequest.updateMany.mockResolvedValueOnce({ count: 1 });
+    tx.leaveRequest.findUniqueOrThrow.mockResolvedValueOnce({
       ...sampleRequest,
       reason: 'Updated reason',
       version: 2,
@@ -296,7 +298,8 @@ describe('LeavesService', () => {
     const updated = await service.update(adminCaller, 'lr-1', { reason: 'Updated reason' });
     expect(updated).toMatchObject({ reason: 'Updated reason', version: 2 });
 
-    prisma.leaveRequest.update.mockResolvedValueOnce({
+    tx.leaveRequest.updateMany.mockResolvedValueOnce({ count: 1 });
+    tx.leaveRequest.findUniqueOrThrow.mockResolvedValueOnce({
       ...sampleRequest,
       status: 'CANCELLED',
       version: 2,
@@ -345,13 +348,18 @@ describe('LeavesService', () => {
       service.update(adminCaller, 'lr-1', { reason: 'Late edit' }),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    // Delete allowed when session is OPEN
+    // Delete allowed when session is OPEN and request is PENDING
     prisma.leaveRequest.findUnique.mockResolvedValueOnce(sampleRequest);
-    prisma.leaveRequest.delete.mockResolvedValueOnce({ id: 'lr-1' });
+    tx.leaveRequest.deleteMany.mockResolvedValueOnce({ count: 1 });
     await expect(service.delete(adminCaller, 'lr-1')).resolves.toEqual({
       id: 'lr-1',
       deleted: true,
     });
+
+    // Race-guard: concurrent non-PENDING update/cancel/delete rejects with 409
+    prisma.leaveRequest.findUnique.mockResolvedValueOnce(sampleRequest);
+    tx.leaveRequest.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(service.cancel(adminCaller, 'lr-1')).rejects.toBeInstanceOf(ConflictException);
 
     // List filters across WARD/CLUB/ASSIGNED/SELF
     for (const resolved of [
@@ -375,5 +383,15 @@ describe('LeavesService', () => {
         search: 'exam',
       });
     }
+
+    // Concurrent race guards on update/delete + fresh schedule CLOSED inside decide
+    prisma.leaveRequest.findUnique.mockResolvedValue(sampleRequest);
+    tx.leaveRequest.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      service.update(adminCaller, 'lr-1', { reason: 'Updated race' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    tx.leaveRequest.deleteMany.mockResolvedValueOnce({ count: 0 });
+    await expect(service.delete(adminCaller, 'lr-1')).rejects.toBeInstanceOf(ConflictException);
   });
 });

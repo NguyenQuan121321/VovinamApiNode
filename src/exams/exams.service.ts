@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { AuditService } from '../auth/audit/audit.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { ScopeService } from '../auth/scope/scope.service';
 import { BillingService } from '../billing/billing.service';
+import { INVOICE_NO_ADVISORY_LOCK_KEY } from '../billing/billing.helpers';
 import { nextSequentialCode } from '../billing/sequential-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { StudentOwnershipService } from '../students/student-ownership.service';
@@ -17,11 +19,8 @@ import type {
   AddExamCandidatesDto,
   ApproveBeltExamDto,
   CreateBeltExamDto,
-  ExamResultDto,
   ListExamCandidatesQueryDto,
-  ListExamRegistrationsQueryDto,
   ListExamsQueryDto,
-  RegisterExamDto,
   RejectBeltExamDto,
   ReviewExamCandidatesDto,
   UnlockBeltExamResultsDto,
@@ -69,19 +68,12 @@ const CANDIDATE_INCLUDE = {
 
 type ExamWithDetails = Prisma.BeltExamGetPayload<{ include: typeof EXAM_INCLUDE }>;
 type CandidateWithDetails = Prisma.ExamCandidateGetPayload<{ include: typeof CANDIDATE_INCLUDE }>;
-type ExamRegistrationWithExam = Prisma.ExamRegistrationGetPayload<{
-  include: {
-    exam: { select: { code: true; title: true; feeAmount: true; examDate: true } };
-    student: true;
-  };
-}> & { exam: { code: string; title: string; feeAmount: number; examDate: Date } };
 
 /**
  * Belt exams & candidates (UC-22.01..UC-22.18):
- * - Multi-unit scoping (province / ward / host club), approval workflow (expectedVersion)
+ * - Multi-unit scoping (province / ward / host club), ADMIN approval workflow (expectedVersion)
  * - Candidate roster with cross-ward guest review, idempotent EXAM_FEE invoicing (send-fees)
- * - Completion gate (`complete`) and result lock/unlock (`lock-results` / `unlock-results`)
- * - Preserves v3 registration endpoints for backward compatibility.
+ * - Completion gate (`complete`) and result lock/unlock (`lock-results` / `unlock-results`).
  */
 @Injectable()
 export class ExamsService {
@@ -244,6 +236,19 @@ export class ExamsService {
 
     const nextRankId = this.resolveTargetRankId(dto.targetRankId, dto.rankId, false);
     const nextFee = this.resolveFeeAmount(dto.feeAmount, dto.fee);
+    if (
+      existing.approvalStatus === ReviewState.APPROVED &&
+      (dto.examDate !== undefined ||
+        nextRankId !== undefined ||
+        nextFee !== undefined ||
+        dto.provinceId !== undefined ||
+        dto.wardId !== undefined ||
+        dto.hostClubId !== undefined ||
+        dto.examScope !== undefined ||
+        dto.rankRange !== undefined)
+    ) {
+      throw new ConflictException('Cannot modify structural or fee fields after exam approval');
+    }
     if (nextRankId !== undefined) {
       await this.assertTargetRank(nextRankId);
     }
@@ -279,7 +284,6 @@ export class ExamsService {
       ...(dto.registrationDeadline !== undefined
         ? { registrationDeadline: new Date(dto.registrationDeadline) }
         : {}),
-      ...(dto.status !== undefined ? { status: dto.status } : {}),
       ...(dto.examScope !== undefined ? { examScope: dto.examScope } : {}),
       ...(dto.rankRange !== undefined ? { rankRange: dto.rankRange.trim() } : {}),
       ...(serializedExaminers !== undefined ? { examinerIds: serializedExaminers } : {}),
@@ -585,7 +589,7 @@ export class ExamsService {
         const clubId = profile.clubId ?? profile.enrollments[0]?.class.clubId ?? null;
         const sourceWardId =
           profile.club?.wardId ?? profile.enrollments[0]?.class.club?.wardId ?? null;
-        const isGuest = examWardId !== null && sourceWardId !== null && sourceWardId !== examWardId;
+        const isGuest = examWardId !== null && sourceWardId !== examWardId;
 
         const row = await tx.examCandidate.create({
           data: {
@@ -594,7 +598,7 @@ export class ExamsService {
             clubId,
             sourceWardId,
             targetRankId,
-            fee: dto.fee ?? lockedExam.feeAmount,
+            fee: lockedExam.feeAmount,
             approvalStatus: isGuest ? ReviewState.PENDING : ReviewState.APPROVED,
             approvedBy: isGuest ? null : caller.id,
             approvedAt: isGuest ? null : now,
@@ -710,7 +714,7 @@ export class ExamsService {
 
     const summary = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "belt_exams" WHERE id = ${examId}::uuid FOR UPDATE`;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7062026)`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_NO_ADVISORY_LOCK_KEY})`;
 
       const exam = await tx.beltExam.findUnique({ where: { id: examId } });
       if (exam === null) {
@@ -744,31 +748,45 @@ export class ExamsService {
           continue;
         }
 
-        let invoiceNo: string;
-        if (nextSeq === null) {
-          invoiceNo = await this.billing.nextInvoiceNo(tx, year);
-          const suffix = Number.parseInt(invoiceNo.slice(prefix.length), 10);
-          nextSeq = Number.isFinite(suffix) ? suffix : 1;
-        } else {
-          nextSeq += 1;
-          invoiceNo = `${prefix}${String(nextSeq).padStart(4, '0')}`;
+        let invoice: { id: string } | null = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          let invoiceNo: string;
+          if (nextSeq === null || attempt > 0) {
+            invoiceNo = await this.billing.nextInvoiceNo(tx, year);
+            const suffix = Number.parseInt(invoiceNo.slice(prefix.length), 10);
+            nextSeq = Number.isFinite(suffix) ? suffix : 1;
+          } else {
+            nextSeq += 1;
+            invoiceNo = `${prefix}${String(nextSeq).padStart(4, '0')}`;
+          }
+          try {
+            invoice = await tx.invoice.create({
+              data: {
+                invoiceNo,
+                studentId: candidate.studentId,
+                type: 'EXAM_FEE',
+                subtotal: amount,
+                discount: 0,
+                total: amount,
+                baseAmount: amount,
+                status: 'UNPAID',
+                dueDate: exam.examDate,
+                note: `Belt exam ${exam.code} (${exam.title})`,
+                createdBy: caller.id,
+              },
+            });
+            break;
+          } catch (error) {
+            const isUniqueInvoiceNo =
+              error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+            if (!isUniqueInvoiceNo || attempt === 2) {
+              throw error;
+            }
+          }
         }
-
-        const invoice = await tx.invoice.create({
-          data: {
-            invoiceNo,
-            studentId: candidate.studentId,
-            type: 'EXAM_FEE',
-            subtotal: amount,
-            discount: 0,
-            total: amount,
-            baseAmount: amount,
-            status: 'UNPAID',
-            dueDate: exam.examDate,
-            note: `Belt exam ${exam.code} (${exam.title})`,
-            createdBy: caller.id,
-          },
-        });
+        if (invoice === null) {
+          throw new ConflictException('Could not allocate unique invoice number');
+        }
         await tx.invoiceItem.create({
           data: {
             invoiceId: invoice.id,
@@ -888,228 +906,6 @@ export class ExamsService {
     return this.serializeExam(updated);
   }
 
-  /**
-   * Legacy v3 registration (retained for compatibility with v3 E2E tests):
-   * STUDENT self / PARENT verified-link registration through the ownership
-   * guard. Creates the registration and its EXAM_FEE invoice atomically.
-   */
-  async register(
-    caller: AuthenticatedUser,
-    examId: string,
-    dto: RegisterExamDto,
-  ): Promise<Record<string, unknown>> {
-    await this.ownership.assertCanAccess(caller, dto.studentId);
-    const registration = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "belt_exams" WHERE id = ${examId}::uuid FOR UPDATE`;
-      const exam = await tx.beltExam.findUnique({ where: { id: examId } });
-      if (exam === null) {
-        throw new NotFoundException('Not found');
-      }
-      if (exam.status !== 'OPEN') {
-        throw new ConflictException('Exam is not open for registration');
-      }
-      if (new Date() > exam.registrationDeadline) {
-        throw new ConflictException('Registration deadline has passed');
-      }
-      const profile = await tx.studentProfile.findFirst({
-        where: { id: dto.studentId, deletedAt: null },
-      });
-      if (profile === null) {
-        throw new NotFoundException('Not found');
-      }
-      if (profile.status !== 'ACTIVE') {
-        throw new ConflictException('Student profile is not active');
-      }
-      if (profile.currentBeltRankId !== null) {
-        const ranks = await tx.beltRank.findMany({
-          where: { id: { in: [profile.currentBeltRankId, exam.targetRankId] } },
-          select: { id: true, orderIndex: true },
-        });
-        const current = ranks.find((r) => r.id === profile.currentBeltRankId);
-        const target = ranks.find((r) => r.id === exam.targetRankId);
-        if (
-          current !== undefined &&
-          target !== undefined &&
-          current.orderIndex >= target.orderIndex
-        ) {
-          throw new ConflictException('Student already holds this rank or higher');
-        }
-      }
-      if (exam.capacity !== null) {
-        const registered = await tx.examRegistration.count({
-          where: { examId, status: { not: 'CANCELLED' } },
-        });
-        if (registered >= exam.capacity) {
-          throw new ConflictException('Exam is full');
-        }
-      }
-      const duplicate = await tx.examRegistration.findUnique({
-        where: { examId_studentId: { examId, studentId: dto.studentId } },
-        select: { id: true },
-      });
-      if (duplicate !== null) {
-        throw new ConflictException('Student is already registered for this exam');
-      }
-      const created = await tx.examRegistration.create({
-        data: {
-          examId,
-          studentId: dto.studentId,
-          currentRankId: profile.currentBeltRankId,
-          targetRankId: exam.targetRankId,
-        },
-        include: {
-          exam: { select: { code: true, title: true, feeAmount: true, examDate: true } },
-          student: true,
-        },
-      });
-      const invoice = await this.billing.createExamFeeInvoice(tx, {
-        studentId: dto.studentId,
-        exam: created.exam,
-        examRegistrationId: created.id,
-        createdBy: caller.id,
-      });
-      return { registration: created, invoice };
-    });
-    this.audit.record({
-      event: 'exam_registration_created',
-      success: true,
-      detail: `exam_registration:${registration.registration.id} student:${dto.studentId} exam:${examId}`,
-    });
-    return this.serializeRegistration(registration.registration, registration.invoice);
-  }
-
-  /** Legacy v3 result entry (retained for compatibility with v3 E2E tests). */
-  async recordResult(
-    caller: AuthenticatedUser,
-    registrationId: string,
-    dto: ExamResultDto,
-  ): Promise<Record<string, unknown>> {
-    let examinerId = caller.id;
-    if (dto.examinerId !== undefined) {
-      if (caller.role !== 'ADMIN') {
-        throw new BadRequestException('Only an admin can attribute a different examiner');
-      }
-      const examiner = await this.prisma.user.findFirst({
-        where: {
-          id: dto.examinerId,
-          deletedAt: null,
-          isActive: true,
-          role: { in: ['INSTRUCTOR', 'ADMIN'] },
-        },
-        select: { id: true },
-      });
-      if (examiner === null) {
-        throw new NotFoundException('Not found');
-      }
-      examinerId = examiner.id;
-    }
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const registration = await tx.examRegistration.findUnique({
-        where: { id: registrationId },
-        include: { exam: { select: { targetRankId: true } } },
-      });
-      if (registration === null) {
-        throw new NotFoundException('Not found');
-      }
-      if (caller.role !== 'ADMIN') {
-        await this.ownership.assertCanAccess(caller, registration.studentId);
-      }
-      if (registration.status === 'RESULT_PASS' || registration.status === 'RESULT_FAIL') {
-        throw new ConflictException('Result already recorded');
-      }
-      if (registration.status === 'CANCELLED') {
-        throw new ConflictException('Registration is cancelled');
-      }
-      const result = await tx.examRegistration.update({
-        where: { id: registrationId },
-        data: {
-          status: dto.status,
-          resultNote: dto.resultNote,
-          examinerId,
-        },
-      });
-      if (dto.status === 'RESULT_PASS') {
-        const profile = await tx.studentProfile.findUnique({
-          where: { id: registration.studentId },
-          select: { currentBeltRankId: true },
-        });
-        if (profile?.currentBeltRankId != null) {
-          const ranks = await tx.beltRank.findMany({
-            where: { id: { in: [profile.currentBeltRankId, registration.exam.targetRankId] } },
-            select: { id: true, orderIndex: true },
-          });
-          const current = ranks.find((r) => r.id === profile.currentBeltRankId);
-          const target = ranks.find((r) => r.id === registration.exam.targetRankId);
-          if (
-            current !== undefined &&
-            target !== undefined &&
-            current.orderIndex >= target.orderIndex
-          ) {
-            throw new ConflictException('Student already holds this rank or higher');
-          }
-        }
-        await tx.studentProfile.update({
-          where: { id: registration.studentId },
-          data: { currentBeltRankId: registration.exam.targetRankId },
-        });
-      }
-      return result;
-    });
-    this.audit.record({
-      event: 'exam_result_recorded',
-      success: true,
-      detail: `exam_registration:${registrationId} outcome:${dto.status} examiner:${examinerId}`,
-    });
-    return {
-      id: updated.id,
-      examId: updated.examId,
-      studentId: updated.studentId,
-      status: updated.status,
-      resultNote: updated.resultNote,
-      examinerId: updated.examinerId,
-    };
-  }
-
-  /** Legacy v3 registration history (retained for compatibility with v3 E2E tests). */
-  async listStudentRegistrations(
-    caller: AuthenticatedUser,
-    studentId: string,
-    query: ListExamRegistrationsQueryDto,
-  ): Promise<Record<string, unknown>> {
-    await this.ownership.assertCanAccess(caller, studentId);
-    const page = query.page ?? 1;
-    const limit = Math.min(query.limit ?? 20, 100);
-    const where = { studentId };
-    const [total, rows] = await this.prisma.$transaction([
-      this.prisma.examRegistration.count({ where }),
-      this.prisma.examRegistration.findMany({
-        where,
-        include: {
-          exam: { select: { id: true, code: true, title: true, examDate: true } },
-          targetRank: { select: { code: true, name: true, orderIndex: true } },
-          currentRank: { select: { code: true, name: true, orderIndex: true } },
-        },
-        orderBy: { exam: { examDate: 'desc' } },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-    ]);
-    return {
-      items: rows.map((row) => ({
-        id: row.id,
-        exam: row.exam,
-        status: row.status,
-        rankAtRegistration: row.currentRank,
-        targetRank: row.targetRank,
-        resultNote: row.resultNote,
-        resultRecordedAt: row.updatedAt,
-      })),
-      total,
-      page,
-      limit,
-    };
-  }
-
   private async decideExamApproval(
     caller: AuthenticatedUser,
     examId: string,
@@ -1117,6 +913,9 @@ export class ExamsService {
     expectedVersion: number,
     reviewReason: string | null,
   ): Promise<Record<string, unknown>> {
+    if (caller.role !== 'ADMIN') {
+      throw new ForbiddenException('Only ADMIN can approve or reject belt exams');
+    }
     await this.loadManageableExam(caller, examId);
     const updated = await this.prisma.$transaction(async (tx) => {
       const exam = await tx.beltExam.findUnique({ where: { id: examId } });
@@ -1403,10 +1202,7 @@ export class ExamsService {
     candidate: CandidateWithDetails,
     examWardId: string | null,
   ): Record<string, unknown> {
-    const isGuest =
-      examWardId !== null &&
-      candidate.sourceWardId !== null &&
-      candidate.sourceWardId !== examWardId;
+    const isGuest = examWardId !== null && candidate.sourceWardId !== examWardId;
     return {
       id: candidate.id,
       examId: candidate.examId,
@@ -1431,26 +1227,6 @@ export class ExamsService {
       rejectReason: candidate.rejectReason,
       createdBy: candidate.createdBy,
       createdAt: candidate.createdAt,
-    };
-  }
-
-  private serializeRegistration(
-    registration: ExamRegistrationWithExam,
-    invoice: { id: string; invoiceNo: string; total: number; status: string },
-  ): Record<string, unknown> {
-    return {
-      id: registration.id,
-      examId: registration.examId,
-      studentId: registration.studentId,
-      status: registration.status,
-      currentRankId: registration.currentRankId,
-      targetRankId: registration.targetRankId,
-      invoice: {
-        id: invoice.id,
-        invoiceNo: invoice.invoiceNo,
-        total: invoice.total,
-        status: invoice.status,
-      },
     };
   }
 }

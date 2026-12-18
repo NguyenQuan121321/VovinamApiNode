@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   IsNotEmpty,
   IsNumber,
@@ -11,6 +11,17 @@ import {
   Min,
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
+
+function parseStrictNumber(value: unknown): unknown {
+  if (typeof value === 'boolean' || value === null || value === undefined) {
+    return value === undefined ? undefined : NaN;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? NaN : Number(trimmed);
+  }
+  return value;
+}
 
 export class CreateEvaluationDto {
   @ApiProperty({
@@ -40,7 +51,7 @@ export class CreateEvaluationDto {
     description: 'Rating in 0..10 (up to 2 decimal places, numeric(4,2)).',
     example: 8.5,
   })
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(10)
@@ -80,7 +91,7 @@ export class UpdateEvaluationDto {
     example: 9.25,
   })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => parseStrictNumber(value))
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(10)

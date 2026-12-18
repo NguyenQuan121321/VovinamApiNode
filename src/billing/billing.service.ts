@@ -20,6 +20,7 @@ import { ScopeService, type CallerScope } from '../auth/scope/scope.service';
 import { formatUtcDate } from '../classes/vietnam-time';
 import { NotificationOutboxService } from '../notifications/notification-outbox.service';
 import {
+  INVOICE_NO_ADVISORY_LOCK_KEY,
   buildStaffClassScopeWhere,
   computeTuitionPricing,
   isEnrollmentCoveringMonth,
@@ -35,11 +36,9 @@ import type {
   BatchCreateInvoicesDto,
   CreateInvoiceDto,
   CreateOtherFeesDto,
-  GenerateMonthlyDto,
   ListInvoicesQueryDto,
   UpdateInvoiceDto,
 } from './dto/billing.dto';
-import type { CreateDiscountCodeDto, UpdateDiscountCodeDto } from './dto/settings.dto';
 
 /** Minimal transaction handle the invoice methods need (works with PrismaService or a tx client). */
 export type Tx = Pick<Prisma.TransactionClient, 'invoice' | 'invoiceItem'>;
@@ -336,21 +335,69 @@ export class BillingService {
 
     const requestedIds = dto.studentIds !== undefined ? [...new Set(dto.studentIds)] : undefined;
 
-    const enrollments = await this.prisma.enrollment.findMany({
-      where: {
-        classId: dto.classId,
-        cancelledAt: null,
-        enrolledAt: { lt: normalized.nextMonthDate },
-        ...(requestedIds !== undefined
-          ? { studentId: { in: requestedIds } }
-          : { student: { deletedAt: null, status: 'ACTIVE' } }),
-      },
-      select: {
-        studentId: true,
-        enrolledAt: true,
-        leftAt: true,
-        cancelledAt: true,
-        student: {
+    const batchSummary = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "classes" WHERE id = ${dto.classId}::uuid FOR UPDATE`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_NO_ADVISORY_LOCK_KEY})`;
+
+      const enrollments = await tx.enrollment.findMany({
+        where: {
+          classId: dto.classId,
+          cancelledAt: null,
+          enrolledAt: { lt: normalized.nextMonthDate },
+          ...(requestedIds !== undefined
+            ? { studentId: { in: requestedIds } }
+            : { student: { deletedAt: null, status: 'ACTIVE' } }),
+        },
+        select: {
+          studentId: true,
+          enrolledAt: true,
+          leftAt: true,
+          cancelledAt: true,
+          student: {
+            select: {
+              id: true,
+              status: true,
+              deletedAt: true,
+              currentBeltRank: { select: { orderIndex: true } },
+              user: { select: { id: true, email: true } },
+            },
+          },
+        },
+      });
+
+      const enrollmentsByStudent = new Map<string, typeof enrollments>();
+      for (const enrollment of enrollments) {
+        const list = enrollmentsByStudent.get(enrollment.studentId) ?? [];
+        list.push(enrollment);
+        enrollmentsByStudent.set(enrollment.studentId, list);
+      }
+
+      const targetIds =
+        requestedIds ??
+        enrollments
+          .filter((e) =>
+            isEnrollmentCoveringMonth(e, normalized.periodYmd, normalized.nextMonthYmd),
+          )
+          .map((e) => e.studentId)
+          .filter((value, index, self) => self.indexOf(value) === index);
+
+      const studentsMap = new Map<
+        string,
+        {
+          id: string;
+          status: string;
+          deletedAt: Date | null;
+          currentBeltRank: { orderIndex: number } | null;
+          user: { id: string; email: string } | null;
+        }
+      >();
+      if (requestedIds !== undefined && requestedIds.length > 0) {
+        const studentScopeWhere =
+          callerScope.level === 'SELF'
+            ? { id: { in: callerScope.studentIds } }
+            : this.scope.buildStudentWhere(caller.id, callerScope);
+        const studentRows = await tx.studentProfile.findMany({
+          where: { id: { in: requestedIds }, deletedAt: null, AND: [studentScopeWhere] },
           select: {
             id: true,
             status: true,
@@ -358,57 +405,15 @@ export class BillingService {
             currentBeltRank: { select: { orderIndex: true } },
             user: { select: { id: true, email: true } },
           },
-        },
-      },
-    });
-
-    const enrollmentsByStudent = new Map<string, typeof enrollments>();
-    for (const enrollment of enrollments) {
-      const list = enrollmentsByStudent.get(enrollment.studentId) ?? [];
-      list.push(enrollment);
-      enrollmentsByStudent.set(enrollment.studentId, list);
-    }
-
-    const targetIds =
-      requestedIds ??
-      enrollments
-        .filter((e) => isEnrollmentCoveringMonth(e, normalized.periodYmd, normalized.nextMonthYmd))
-        .map((e) => e.studentId)
-        .filter((value, index, self) => self.indexOf(value) === index);
-
-    const studentsMap = new Map<
-      string,
-      {
-        id: string;
-        status: string;
-        deletedAt: Date | null;
-        currentBeltRank: { orderIndex: number } | null;
-        user: { id: string; email: string } | null;
+        });
+        for (const s of studentRows) {
+          studentsMap.set(s.id, s);
+        }
+      } else {
+        for (const e of enrollments) {
+          studentsMap.set(e.studentId, e.student);
+        }
       }
-    >();
-    if (requestedIds !== undefined && requestedIds.length > 0) {
-      const studentRows = await this.prisma.studentProfile.findMany({
-        where: { id: { in: requestedIds }, deletedAt: null },
-        select: {
-          id: true,
-          status: true,
-          deletedAt: true,
-          currentBeltRank: { select: { orderIndex: true } },
-          user: { select: { id: true, email: true } },
-        },
-      });
-      for (const s of studentRows) {
-        studentsMap.set(s.id, s);
-      }
-    } else {
-      for (const e of enrollments) {
-        studentsMap.set(e.studentId, e.student);
-      }
-    }
-
-    const batchSummary = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "classes" WHERE id = ${dto.classId}::uuid FOR UPDATE`;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7072026)`;
 
       const existingInvoices = await tx.invoice.findMany({
         where: {
@@ -547,12 +552,16 @@ export class BillingService {
             userId: student.user.id,
             templateCode: 'invoice_issued',
             payload: { message: summary },
+            workflowModule: 'invoices',
+            workflowRecordId: createdInvoice.id,
           });
           await this.outbox.enqueue(tx, {
             userId: student.user.id,
             channel: 'EMAIL',
             templateCode: 'invoice_issued',
             payload: { message: summary, email: student.user.email },
+            workflowModule: 'invoices',
+            workflowRecordId: createdInvoice.id,
           });
         }
 
@@ -681,7 +690,7 @@ export class BillingService {
     const prefix = `INV-${year}-`;
 
     const createdInvoices = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7072026)`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_NO_ADVISORY_LOCK_KEY})`;
 
       let nextSeq: number | null = null;
       const allocateInvoiceNo = async (): Promise<string> => {
@@ -736,12 +745,16 @@ export class BillingService {
             userId: student.user.id,
             templateCode: 'invoice_issued',
             payload: { message: summary },
+            workflowModule: 'invoices',
+            workflowRecordId: invoice.id,
           });
           await this.outbox.enqueue(tx, {
             userId: student.user.id,
             channel: 'EMAIL',
             templateCode: 'invoice_issued',
             payload: { message: summary, email: student.user.email },
+            workflowModule: 'invoices',
+            workflowRecordId: invoice.id,
           });
         }
 
@@ -807,11 +820,11 @@ export class BillingService {
       }
 
       const blockingPayments = await tx.paymentTransaction.count({
-        where: { invoiceId: id, status: { in: ['PENDING', 'SUCCESS'] } },
+        where: { invoiceId: id, status: { in: ['PENDING', 'SUCCESS', 'DISPUTED'] } },
       });
       if (blockingPayments > 0) {
         throw new ConflictException(
-          'Cannot modify invoice because it has pending or completed payment transactions',
+          'Cannot modify invoice because it has pending, completed, or disputed payment transactions',
         );
       }
 
@@ -828,6 +841,20 @@ export class BillingService {
           throw new BadRequestException(
             'Price overrides and repricing are supported only on class-scoped TUITION invoices',
           );
+        }
+        return tx.invoice.update({
+          where: { id },
+          data: {
+            ...(dto.dueDate !== undefined ? { dueDate: nextDueDate } : {}),
+            ...(dto.note !== undefined ? { note: nextNote } : {}),
+          },
+          include: { ...INVOICE_INCLUDE, items: true },
+        });
+      }
+
+      if (dto.reprice === false) {
+        if (hasOverrideInput) {
+          throw new BadRequestException('Cannot combine price overrides with reprice=false');
         }
         return tx.invoice.update({
           where: { id },
@@ -1001,342 +1028,6 @@ export class BillingService {
     return { id, deleted: true };
   }
 
-  /**
-   * Monthly tuition close (plan 7.7): one TUITION invoice per (student, period),
-   * rate from app_settings.tuition_rates keyed by class id.
-   * Idempotent through the partial legacy TUITION unique index.
-   */
-  async generateMonthly(
-    caller: AuthenticatedUser,
-    dto: GenerateMonthlyDto,
-  ): Promise<Record<string, unknown>> {
-    const ratesSetting = await this.prisma.appSetting.findUnique({
-      where: { key: 'tuition_rates' },
-    });
-    const rates = (ratesSetting?.value ?? {}) as Record<string, unknown>;
-    const monthEnd = new Date(Date.UTC(dto.year, dto.month, 1));
-    const dueDate = new Date(Date.UTC(dto.year, dto.month - 1, 10));
-
-    const classesSkipped: Array<{ classId: string; reason: string }> = [];
-    const rateByClass = new Map<string, number>();
-    for (const classId of dto.classIds) {
-      const rate = rates[classId];
-      if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
-        classesSkipped.push({ classId, reason: 'no tuition rate configured' });
-        continue;
-      }
-      rateByClass.set(classId, rate);
-    }
-
-    const enrollments =
-      rateByClass.size === 0
-        ? []
-        : await this.prisma.enrollment.findMany({
-            where: {
-              classId: { in: [...rateByClass.keys()] },
-              leftAt: null,
-              enrolledAt: { lt: monthEnd },
-              student: { deletedAt: null, status: 'ACTIVE' },
-            },
-            select: { studentId: true, classId: true, class: { select: { name: true } } },
-          });
-    const byStudent = new Map<string, Array<{ classId: string; className: string }>>();
-    for (const enrollment of enrollments) {
-      const list = byStudent.get(enrollment.studentId) ?? [];
-      list.push({ classId: enrollment.classId, className: enrollment.class.name });
-      byStudent.set(enrollment.studentId, list);
-    }
-
-    let created = 0;
-    let skippedExisting = 0;
-    for (const [studentId, classes] of byStudent) {
-      const items = classes.map((entry) => {
-        const rate = rateByClass.get(entry.classId) ?? 0;
-        return {
-          description: `Tuition ${dto.month}/${dto.year} — ${entry.className}`,
-          quantity: 1,
-          unitAmount: rate,
-          amount: rate,
-        };
-      });
-      const total = items.reduce((sum, item) => sum + item.amount, 0);
-      try {
-        await this.prisma.$transaction(async (tx) => {
-          const invoice = await tx.invoice.create({
-            data: {
-              invoiceNo: await this.nextInvoiceNo(tx, dto.year),
-              studentId,
-              type: 'TUITION',
-              periodMonth: dto.month,
-              periodYear: dto.year,
-              subtotal: total,
-              discount: 0,
-              total,
-              status: 'UNPAID',
-              dueDate,
-              note: `Tuition ${dto.month}/${dto.year}`,
-              createdBy: caller.id,
-            },
-          });
-          await tx.invoiceItem.createMany({
-            data: items.map((item) => ({ invoiceId: invoice.id, ...item })),
-          });
-        });
-        created += 1;
-      } catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-          skippedExisting += 1;
-          continue;
-        }
-        throw error;
-      }
-    }
-    this.audit.record({
-      event: 'tuition_generated',
-      success: true,
-      detail: `period:${dto.month}/${dto.year} created:${created} skipped:${skippedExisting}`,
-    });
-    return {
-      month: dto.month,
-      year: dto.year,
-      created,
-      skippedExisting,
-      classesSkipped,
-      dueDate,
-    };
-  }
-
-  /** Revenue by month and channel over SUCCESS payments (plan 8). */
-  async revenue(caller: AuthenticatedUser, from: Date, to: Date): Promise<Record<string, unknown>> {
-    const windowEnd = new Date(to);
-    windowEnd.setUTCHours(23, 59, 59, 999);
-    const payments = await this.prisma.paymentTransaction.findMany({
-      where: { status: 'SUCCESS', paidAt: { gte: from, lte: windowEnd } },
-      select: { amount: true, gateway: true, paidAt: true },
-    });
-    const byBucket = new Map<
-      string,
-      { month: string; gateway: string; total: number; count: number }
-    >();
-    let grandTotal = 0;
-    for (const payment of payments) {
-      const paidAt = payment.paidAt ?? new Date(0);
-      const month = `${paidAt.getUTCFullYear()}-${String(paidAt.getUTCMonth() + 1).padStart(2, '0')}`;
-      const key = `${month}:${payment.gateway}`;
-      const bucket = byBucket.get(key) ?? { month, gateway: payment.gateway, total: 0, count: 0 };
-      bucket.total += payment.amount;
-      bucket.count += 1;
-      byBucket.set(key, bucket);
-      grandTotal += payment.amount;
-    }
-    return {
-      from,
-      to,
-      rows: [...byBucket.values()].sort((a, b) =>
-        a.month === b.month ? a.gateway.localeCompare(b.gateway) : a.month.localeCompare(b.month),
-      ),
-      grandTotal,
-    };
-  }
-
-  // ── Admin settings (matrix row 29): the two business keys the billing flows read ──
-
-  async getSettings(): Promise<Record<string, unknown>> {
-    const rows = await this.prisma.appSetting.findMany({
-      where: { key: { in: ['tuition_rates', 'bank_account'] } },
-    });
-    const byKey = new Map(rows.map((row) => [row.key, row.value]));
-    return {
-      tuitionRates: byKey.get('tuition_rates') ?? {},
-      bankAccount: byKey.get('bank_account') ?? null,
-    };
-  }
-
-  /** Replaces the whole tuition_rates map; unknown class ids are rejected. */
-  async updateTuitionRates(
-    caller: AuthenticatedUser,
-    rates: Array<{ classId: string; monthlyAmount: number }>,
-  ): Promise<Record<string, unknown>> {
-    const map: Record<string, number> = {};
-    for (const rate of rates) {
-      if (map[rate.classId] !== undefined) {
-        throw new BadRequestException('Duplicate class id in rates');
-      }
-      map[rate.classId] = rate.monthlyAmount;
-    }
-    const classIds = Object.keys(map);
-    if (classIds.length > 0) {
-      const found = await this.prisma.class.count({ where: { id: { in: classIds } } });
-      if (found !== classIds.length) {
-        throw new BadRequestException('Unknown class id in rates');
-      }
-    }
-    await this.prisma.appSetting.upsert({
-      where: { key: 'tuition_rates' },
-      update: { value: map, updatedBy: caller.id },
-      create: { key: 'tuition_rates', value: map, updatedBy: caller.id },
-    });
-    this.audit.record({
-      userId: caller.id,
-      event: 'settings_updated',
-      success: true,
-      detail: `tuition_rates classes:${classIds.length}`,
-    });
-    return this.getSettings();
-  }
-
-  async updateBankAccount(
-    caller: AuthenticatedUser,
-    account: { bin: string; number: string; name: string; ownerType: 'BUSINESS' },
-  ): Promise<Record<string, unknown>> {
-    const value = {
-      bin: account.bin,
-      number: account.number,
-      name: account.name,
-      owner_type: account.ownerType,
-    };
-    await this.prisma.appSetting.upsert({
-      where: { key: 'bank_account' },
-      update: { value, updatedBy: caller.id },
-      create: { key: 'bank_account', value, updatedBy: caller.id },
-    });
-    this.audit.record({
-      userId: caller.id,
-      event: 'settings_updated',
-      success: true,
-      detail: 'bank_account updated (owner_type BUSINESS)',
-    });
-    return this.getSettings();
-  }
-
-  /** Tuition close report for one period (matrix row 27): status totals + collected. */
-  async tuitionReport(month: number, year: number): Promise<Record<string, unknown>> {
-    const byStatus = await this.prisma.invoice.groupBy({
-      by: ['status'],
-      where: { type: 'TUITION', periodMonth: month, periodYear: year },
-      _count: { _all: true },
-      _sum: { total: true },
-    });
-    const collected = await this.prisma.paymentTransaction.aggregate({
-      where: {
-        status: 'SUCCESS',
-        invoice: { type: 'TUITION', periodMonth: month, periodYear: year },
-      },
-      _sum: { amount: true },
-    });
-    return {
-      month,
-      year,
-      byStatus: byStatus.map((row) => ({
-        status: row.status,
-        invoices: row._count._all,
-        totalVnd: row._sum.total ?? 0,
-      })),
-      collectedVnd: collected._sum.amount ?? 0,
-    };
-  }
-
-  // ── Discount codes ("khuyến mãi", matrix row 23) ─────────────────────────────
-
-  async createDiscountCode(
-    caller: AuthenticatedUser,
-    dto: CreateDiscountCodeDto,
-  ): Promise<Record<string, unknown>> {
-    if ((dto.percentOff === undefined) === (dto.amountOff === undefined)) {
-      throw new BadRequestException('Set exactly one of percentOff or amountOff');
-    }
-    if (dto.validUntil.getTime() <= dto.validFrom.getTime()) {
-      throw new BadRequestException('validUntil must be after validFrom');
-    }
-    try {
-      const row = await this.prisma.discountCode.create({
-        data: {
-          code: dto.code.toUpperCase(),
-          description: dto.description,
-          percentOff: dto.percentOff,
-          amountOff: dto.amountOff,
-          validFrom: dto.validFrom,
-          validUntil: dto.validUntil,
-        },
-      });
-      this.audit.record({
-        userId: caller.id,
-        event: 'discount_code_created',
-        success: true,
-        detail: `code:${row.code}`,
-      });
-      return this.serializeDiscountCode(row);
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('Discount code already exists');
-      }
-      throw error;
-    }
-  }
-
-  async listDiscountCodes(page: number, limit: number): Promise<Record<string, unknown>> {
-    const safeLimit = Math.min(limit, 100);
-    const [total, items] = await this.prisma.$transaction([
-      this.prisma.discountCode.count(),
-      this.prisma.discountCode.findMany({
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * safeLimit,
-        take: safeLimit,
-      }),
-    ]);
-    return {
-      items: items.map((row) => this.serializeDiscountCode(row)),
-      total,
-      page,
-      limit: safeLimit,
-    };
-  }
-
-  async updateDiscountCode(
-    caller: AuthenticatedUser,
-    id: string,
-    dto: UpdateDiscountCodeDto,
-  ): Promise<Record<string, unknown>> {
-    const existing = await this.prisma.discountCode.findUnique({ where: { id } });
-    if (existing === null) {
-      throw new NotFoundException('Not found');
-    }
-    const row = await this.prisma.discountCode.update({
-      where: { id },
-      data: {
-        ...(dto.description === undefined ? {} : { description: dto.description }),
-        ...(dto.validUntil === undefined ? {} : { validUntil: dto.validUntil }),
-        ...(dto.isActive === undefined ? {} : { isActive: dto.isActive }),
-      },
-    });
-    this.audit.record({
-      userId: caller.id,
-      event: 'discount_code_updated',
-      success: true,
-      detail: `code:${row.code} active:${row.isActive}`,
-    });
-    return this.serializeDiscountCode(row);
-  }
-
-  /** Codes are config, not financial records — the invoice keeps its discount amount. */
-  async deleteDiscountCode(
-    caller: AuthenticatedUser,
-    id: string,
-  ): Promise<Record<string, unknown>> {
-    const existing = await this.prisma.discountCode.findUnique({ where: { id } });
-    if (existing === null) {
-      throw new NotFoundException('Not found');
-    }
-    await this.prisma.discountCode.delete({ where: { id } });
-    this.audit.record({
-      userId: caller.id,
-      event: 'discount_code_deleted',
-      success: true,
-      detail: `code:${existing.code}`,
-    });
-    return { id, deleted: true };
-  }
-
   // ── Private helpers ────────────────────────────────────────────────────────
 
   private async createV20TuitionInvoice(
@@ -1439,6 +1130,9 @@ export class BillingService {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         created = await this.prisma.$transaction(async (tx) => {
+          if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_NO_ADVISORY_LOCK_KEY})`;
+          }
           const invoice = await tx.invoice.create({
             data: {
               invoiceNo: await this.nextInvoiceNo(tx, normalized.year),
@@ -1479,12 +1173,16 @@ export class BillingService {
               userId: profile.user.id,
               templateCode: 'invoice_issued',
               payload: { message: summary },
+              workflowModule: 'invoices',
+              workflowRecordId: invoice.id,
             });
             await this.outbox.enqueue(tx, {
               userId: profile.user.id,
               channel: 'EMAIL',
               templateCode: 'invoice_issued',
               payload: { message: summary, email: profile.user.email },
+              workflowModule: 'invoices',
+              workflowRecordId: invoice.id,
             });
           }
           return { ...invoice, items: [item] };
@@ -1530,6 +1228,8 @@ export class BillingService {
       );
     }
 
+    await this.scope.assertCanAccessStudent(caller, dto.studentId);
+
     const profile = await this.prisma.studentProfile.findFirst({
       where: { id: dto.studentId, deletedAt: null },
       select: { id: true, status: true, user: { select: { id: true, email: true } } },
@@ -1565,6 +1265,9 @@ export class BillingService {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         created = await this.prisma.$transaction(async (tx) => {
+          if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_NO_ADVISORY_LOCK_KEY})`;
+          }
           const invoice = await tx.invoice.create({
             data: {
               invoiceNo: await this.nextInvoiceNo(tx, new Date().getUTCFullYear()),
@@ -1596,12 +1299,16 @@ export class BillingService {
               userId: profile.user.id,
               templateCode: 'invoice_issued',
               payload: { message: summary },
+              workflowModule: 'invoices',
+              workflowRecordId: invoice.id,
             });
             await this.outbox.enqueue(tx, {
               userId: profile.user.id,
               channel: 'EMAIL',
               templateCode: 'invoice_issued',
               payload: { message: summary, email: profile.user.email },
+              workflowModule: 'invoices',
+              workflowRecordId: invoice.id,
             });
           }
           return invoice;
@@ -1882,27 +1589,5 @@ export class BillingService {
     return row.percentOff !== null && row.percentOff !== undefined
       ? Math.floor((subtotal * row.percentOff) / 100)
       : (row.amountOff ?? 0);
-  }
-
-  private serializeDiscountCode(row: {
-    id: string;
-    code: string;
-    description: string | null;
-    percentOff: number | null;
-    amountOff: number | null;
-    validFrom: Date;
-    validUntil: Date;
-    isActive: boolean;
-  }): Record<string, unknown> {
-    return {
-      id: row.id,
-      code: row.code,
-      description: row.description,
-      percentOff: row.percentOff,
-      amountOff: row.amountOff,
-      validFrom: row.validFrom,
-      validUntil: row.validUntil,
-      isActive: row.isActive,
-    };
   }
 }

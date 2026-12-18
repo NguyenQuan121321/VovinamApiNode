@@ -51,13 +51,15 @@ Create `/opt/vovinam-api/.env.production` from `.env.production.example` and loc
 
 ### Staging vs. Production Boot Rules
 
-`src/config/env.validation.ts` enforces strict release rules when `NODE_ENV=production`:
+`src/config/env.validation.ts` enforces strict release rules:
 
-- `PAYMENTS_GATEWAY=simulated` is **forbidden** in `production` (boot fails fast; requires `payos` with valid `PAYOS_*` credentials).
-- `APP_ENCRYPTION_KEY` (64 hex chars) and `METRICS_TOKEN` (>= 16 chars) are **required** in `production`.
-- `MAIL_LOG_FILE` is **forbidden** in `production`.
+- `APP_ENCRYPTION_KEY` (64 hex chars) is **required** in both `staging` and `production`.
+- `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, and `LOGIN_LOCKOUT_DURATION` must match `^\d+[smhd]$`.
+- `CORS_ALLOWED_ORIGINS` rejects wildcards (`*`) and URLs with paths/queries, requiring bare `http://` or `https://` origins.
+- In `production`: `PAYMENTS_GATEWAY=simulated` and `MAIL_LOG_FILE` are **forbidden** (`payos` + `PAYOS_*` required); `METRICS_TOKEN` (>= 16 chars) is **required**; `MAIL_DRIVER=smtp` enforces `requireTLS` on non-465 ports in both `staging` and `production`.
+- Global Helmet enforces strict CSP on all API routes even when `SWAGGER_ENABLED=true` (Swagger's relaxed `'unsafe-inline'` CSP is scoped strictly to `/docs` and `/docs-json`). Reverse proxies strip server banners (`header -Server` in `deploy/Caddyfile`, `server_tokens off;` in `deploy/nginx-vovinam-api.conf`).
 
-For initial testing before payOS merchant credentials and SMTP are configured, run with `NODE_ENV=staging`, `PAYMENTS_GATEWAY=simulated`, and `SWAGGER_ENABLED=true`. When promoting to `production`, switch `NODE_ENV=production`, `SWAGGER_ENABLED=false`, configure `MAIL_DRIVER=smtp`, and configure real `PAYOS_*` credentials.
+For initial testing before payOS merchant credentials and SMTP are configured, run with `NODE_ENV=staging`, `PAYMENTS_GATEWAY=simulated`, `APP_ENCRYPTION_KEY`, and `SWAGGER_ENABLED=true`. When promoting to `production`, switch `NODE_ENV=production`, `SWAGGER_ENABLED=false`, configure `MAIL_DRIVER=smtp`, and configure real `PAYOS_*` credentials.
 
 ## 3. Initial and Automated Deployment
 
@@ -93,7 +95,7 @@ bash scripts/vps-deploy.sh vovinam-api:<tag> /opt/vovinam-api --no-pull
 `scripts/vps-deploy.sh`:
 1. Records the previous `VOVINAM_IMAGE` in `.last-known-good-image`.
 2. Ensures `db` and `redis` are healthy.
-3. Dumps a compressed pre-migration PostgreSQL backup to `backups/` (retaining the 14 newest files).
+3. Dumps a compressed pre-migration PostgreSQL backup to `backups/` (`umask 077`, `chmod 750` on `backups/`, retaining the 14 newest files; reads `POSTGRES_USER`/`POSTGRES_DB` from `.env.production`).
 4. Runs `compose run --rm migrate` (`./node_modules/.bin/prisma migrate deploy`).
 5. Starts `api` (and `caddy` when `VPS_REVERSE_PROXY=caddy`; skips `caddy` when `VPS_REVERSE_PROXY=nginx`) and polls `http://127.0.0.1:3000/readyz` inside the container.
 6. Automatically rolls back `.env.production` and recreates `api` if readiness fails.

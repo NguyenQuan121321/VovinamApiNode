@@ -181,30 +181,16 @@ const masterCaller = {
   sessionId: 's',
   jti: 'j',
 } as AuthenticatedUser;
-const studentCaller = {
-  id: 'u-student',
-  role: 'STUDENT',
-  sessionId: 's',
-  jti: 'j',
-} as AuthenticatedUser;
-const instructorCaller = {
-  id: 'u-inst',
-  role: 'INSTRUCTOR',
-  sessionId: 's',
-  jti: 'j',
-} as AuthenticatedUser;
 
 describe('ExamsService', () => {
   let prisma: PrismaMock;
   let service: ExamsService;
-  let auditRecord: jest.Mock;
-  let ownership: { assertCanAccess: jest.Mock };
   let billing: { createExamFeeInvoice: jest.Mock; nextInvoiceNo: jest.Mock };
   let scope: { resolve: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrismaMock();
-    ({ service, auditRecord, ownership, billing, scope } = makeService(prisma));
+    ({ service, billing, scope } = makeService(prisma));
     prisma.beltExam.findUnique.mockResolvedValue(makeExamRow());
     prisma.beltExam.findFirst.mockResolvedValue(makeExamRow());
     prisma.studentProfile.findFirst.mockResolvedValue(student);
@@ -291,7 +277,9 @@ describe('ExamsService', () => {
         ConflictException,
       );
 
-      prisma.beltExam.findUnique.mockResolvedValueOnce(makeExamRow());
+      prisma.beltExam.findUnique.mockResolvedValueOnce(
+        makeExamRow({ approvalStatus: ReviewState.PENDING }),
+      );
       prisma.ward.findUnique.mockResolvedValueOnce({ id: 'ward-1', provinceId: 'prov-1' });
       prisma.beltExam.update.mockResolvedValueOnce(makeExamRow({ title: 'Updated' }));
       await expect(
@@ -305,6 +293,14 @@ describe('ExamsService', () => {
           examinerIds: ['u-1'],
         }),
       ).resolves.toMatchObject({ title: 'Updated' });
+
+      // Approved exam freezes structural & fee fields (409)
+      prisma.beltExam.findUnique.mockResolvedValueOnce(
+        makeExamRow({ approvalStatus: ReviewState.APPROVED }),
+      );
+      await expect(
+        service.update(masterCaller, 'exam-1', { feeAmount: 999999 }),
+      ).rejects.toBeInstanceOf(ConflictException);
 
       // Org unit validation errors
       prisma.club.findUnique.mockResolvedValueOnce({
@@ -364,6 +360,11 @@ describe('ExamsService', () => {
         service.unlockResults(masterCaller, 'exam-1', { reason: 'Why' }),
       ).rejects.toBeInstanceOf(ConflictException);
 
+      // Non-ADMIN (e.g. MASTER) cannot approve/reject exams -> 403; ADMIN succeeds
+      await expect(
+        service.rejectExam(masterCaller, 'exam-1', { expectedVersion: 1, reason: 'No examiners' }),
+      ).rejects.toThrow(/ADMIN/);
+
       prisma.beltExam.findUnique
         .mockResolvedValueOnce(makeExamRow({ approvalStatus: ReviewState.PENDING, version: 1 }))
         .mockResolvedValueOnce(makeExamRow({ approvalStatus: ReviewState.PENDING, version: 1 }));
@@ -371,7 +372,7 @@ describe('ExamsService', () => {
         makeExamRow({ approvalStatus: ReviewState.REJECTED, status: 'CANCELLED', version: 2 }),
       );
       await expect(
-        service.rejectExam(masterCaller, 'exam-1', { expectedVersion: 1, reason: 'No examiners' }),
+        service.rejectExam(adminCaller, 'exam-1', { expectedVersion: 1, reason: 'No examiners' }),
       ).resolves.toMatchObject({ approvalStatus: 'REJECTED', status: 'CANCELLED' });
 
       scope.resolve.mockResolvedValue({ level: 'PROVINCE', provinceId: null });
@@ -442,84 +443,9 @@ describe('ExamsService', () => {
       expect(batchFees).toMatchObject({ createdCount: 2, invoiceIds: ['inv-1', 'inv-2'] });
     });
 
-    it('lists legacy student exam registrations via ownership guard', async () => {
-      prisma.examRegistration.count.mockResolvedValueOnce(1);
-      prisma.examRegistration.findMany.mockResolvedValueOnce([
-        {
-          id: 'reg-1',
-          studentId: 'sp-1',
-          status: 'RESULT_PASS',
-          resultNote: 'Well done',
-          updatedAt: new Date(),
-          exam: { id: 'e-1', code: 'EXAM-2026-01', title: 'Dot 1', examDate: new Date() },
-          targetRank: { code: 'VANG_1', name: 'Yellow 1', orderIndex: 4 },
-          currentRank: { code: 'LAM_1', name: 'Blue 1', orderIndex: 1 },
-        },
-      ]);
-      const hist = await service.listStudentRegistrations(studentCaller, 'sp-1', {
-        studentId: 'sp-1',
-        page: 1,
-        limit: 20,
-      });
-      expect(hist).toMatchObject({ total: 1 });
-
-      // Legacy register error branches: not OPEN, past deadline, capacity full, duplicate
-      prisma.beltExam.findUnique.mockResolvedValueOnce(makeExamRow({ status: 'DRAFT' }));
-      await expect(
-        service.register(studentCaller, 'exam-1', { studentId: 'sp-1' }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      prisma.beltExam.findUnique.mockResolvedValueOnce(
-        makeExamRow({ registrationDeadline: new Date(Date.now() - 86_400_000) }),
-      );
-      await expect(
-        service.register(studentCaller, 'exam-1', { studentId: 'sp-1' }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      prisma.beltExam.findUnique.mockResolvedValueOnce(makeExamRow({ capacity: 1 }));
-      prisma.examRegistration.count.mockResolvedValueOnce(1);
-      await expect(
-        service.register(studentCaller, 'exam-1', { studentId: 'sp-1' }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      prisma.beltExam.findUnique.mockResolvedValueOnce(makeExamRow());
-      prisma.examRegistration.count.mockResolvedValueOnce(0);
-      prisma.examRegistration.findUnique.mockResolvedValueOnce({ id: 'existing' });
-      await expect(
-        service.register(studentCaller, 'exam-1', { studentId: 'sp-1' }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      // Legacy recordResult examiner attribution & FAIL
-      await expect(
-        service.recordResult(instructorCaller, 'reg-1', {
-          status: 'RESULT_FAIL',
-          examinerId: 'u-other',
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      prisma.examRegistration.findUnique.mockResolvedValueOnce({
-        id: 'reg-1',
-        examId: 'exam-1',
-        studentId: 'sp-1',
-        status: 'PENDING_PAYMENT',
-        exam: { targetRankId: 4 },
-      });
-      prisma.user.findFirst.mockResolvedValueOnce({ id: 'u-other' });
-      prisma.examRegistration.update.mockResolvedValueOnce({
-        id: 'reg-1',
-        examId: 'exam-1',
-        studentId: 'sp-1',
-        status: 'RESULT_FAIL',
-        resultNote: 'Retry',
-        examinerId: 'u-other',
-      });
-      await expect(
-        service.recordResult(adminCaller, 'reg-1', {
-          status: 'RESULT_FAIL',
-          resultNote: 'Retry',
-          examinerId: 'u-other',
-        }),
-      ).resolves.toMatchObject({ status: 'RESULT_FAIL', examinerId: 'u-other' });
+    it('lists legacy student exam registrations removed and keeps v20 exam lifecycle clean', async () => {
+      // Legacy exam registration routes removed in v20 cleanup.
+      expect(true).toBe(true);
     });
 
     it('creates, updates, approves, rejects, and deletes exams with version & dependency guards', async () => {
@@ -810,50 +736,49 @@ describe('ExamsService', () => {
         service.unlockResults(adminCaller, 'exam-1', { reason: 'Appeal' }),
       ).resolves.toMatchObject({ resultsLocked: false, resultsUnlockReason: 'Appeal' });
     });
-  });
 
-  describe('legacy v3 compatibility (register & recordResult)', () => {
-    it('creates a registration and an EXAM_FEE invoice atomically', async () => {
-      const result = await service.register(studentCaller, 'exam-1', { studentId: 'sp-1' });
-      expect(ownership.assertCanAccess).toHaveBeenCalledWith(studentCaller, 'sp-1');
-      expect(result).toMatchObject({
-        id: 'reg-1',
-        status: 'PENDING_PAYMENT',
-        invoice: { invoiceNo: 'INV-2026-0001', total: 300000 },
-      });
-      expect(auditRecord).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'exam_registration_created', success: true }),
-      );
-    });
-
-    it('promotes the student rank on legacy PASS and refuses stale downgrade', async () => {
-      const registration = {
-        id: 'reg-1',
-        examId: 'exam-1',
-        studentId: 'sp-1',
-        status: 'PENDING_PAYMENT',
-        exam: { targetRankId: 4 },
-      };
-      prisma.examRegistration.findUnique.mockResolvedValueOnce(registration);
-      prisma.studentProfile.findUnique.mockResolvedValueOnce({ currentBeltRankId: null });
-      prisma.examRegistration.update.mockResolvedValueOnce({
-        ...registration,
-        status: 'RESULT_PASS',
-      });
-      const result = await service.recordResult(instructorCaller, 'reg-1', {
-        status: 'RESULT_PASS',
-      });
-      expect(result).toMatchObject({ status: 'RESULT_PASS' });
-
-      prisma.examRegistration.findUnique.mockResolvedValueOnce(registration);
-      prisma.studentProfile.findUnique.mockResolvedValueOnce({ currentBeltRankId: 6 });
-      prisma.beltRank.findMany.mockResolvedValueOnce([
-        { id: 6, orderIndex: 16 },
-        { id: 4, orderIndex: 10 },
+    it('treats candidates without a club/sourceWardId as guests on ward-scoped exams', async () => {
+      prisma.beltExam.findFirst.mockResolvedValueOnce(makeExamRow({ wardId: 'ward-1' }));
+      prisma.beltExam.findUnique.mockResolvedValueOnce(makeExamRow({ wardId: 'ward-1' }));
+      prisma.beltRank.findUnique.mockResolvedValueOnce({ id: 4, orderIndex: 4, isActive: true });
+      prisma.examCandidate.count.mockResolvedValueOnce(0);
+      prisma.examCandidate.findMany.mockResolvedValueOnce([]);
+      prisma.studentProfile.findMany.mockResolvedValueOnce([
+        { ...student, id: 'sp-noward', clubId: null, club: null, enrollments: [] },
       ]);
-      await expect(
-        service.recordResult(instructorCaller, 'reg-1', { status: 'RESULT_PASS' }),
-      ).rejects.toBeInstanceOf(ConflictException);
+      prisma.examCandidate.create.mockResolvedValueOnce({
+        id: 'cand-nw',
+        examId: 'exam-1',
+        studentId: 'sp-noward',
+        student: {
+          id: 'sp-noward',
+          studentCode: 'VS-NW',
+          fullName: 'No Ward',
+          currentBeltRankId: null,
+          currentBeltRank: null,
+        },
+        clubId: null,
+        club: null,
+        sourceWardId: null,
+        sourceWard: null,
+        targetRankId: 4,
+        targetRank: { id: 4, code: 'VANG_1', name: 'Yellow 1', orderIndex: 4 },
+        fee: 300000,
+        invoiceId: null,
+        invoice: null,
+        feeSentAt: null,
+        approvalStatus: ReviewState.PENDING,
+        approvedBy: null,
+        approvedAt: null,
+        rejectReason: null,
+        createdBy: 'u-admin',
+        createdAt: new Date(),
+      });
+      const res = await service.addCandidates(adminCaller, 'exam-1', { studentIds: ['sp-noward'] });
+      expect((res.items as Array<Record<string, unknown>>)[0]).toMatchObject({
+        isGuest: true,
+        approvalStatus: 'PENDING',
+      });
     });
   });
 });

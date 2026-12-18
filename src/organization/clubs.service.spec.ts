@@ -195,6 +195,36 @@ describe('ClubsService', () => {
       BadRequestException,
     );
 
+    // Full replacement via PUT /clubs/:id (with scheduleSlots: null on create/replace)
+    await expect(
+      service.create(admin as never, {
+        wardId: 'w-1',
+        name: 'CLB Null Slots',
+        address: '15 Võ Đạo',
+        scheduleSlots: null as never,
+      }),
+    ).resolves.toMatchObject({ id: 'c-1' });
+
+    await expect(
+      service.replace(admin as never, 'c-1', {
+        wardId: 'w-1',
+        name: 'CLB Replaced',
+        address: '99 Võ Đạo',
+        monthlyTuition: 350000,
+        scheduleSlots: [{ weekday: 2, startTime: '18:00', endTime: '19:30' }],
+        status: 'ACTIVE',
+      }),
+    ).resolves.toMatchObject({ id: 'c-1' });
+
+    prisma.ward.findUniqueOrThrow.mockResolvedValueOnce({ provinceId: 'p-2' });
+    await expect(
+      service.replace(admin as never, 'c-1', {
+        wardId: 'w-foreign',
+        name: 'CLB X',
+        address: '99 Võ Đạo',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
     scope.resolve.mockResolvedValueOnce({
       level: 'SELF',
       provinceId: 'p-1',

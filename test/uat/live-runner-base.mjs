@@ -34,6 +34,9 @@ function createResourceRegistry() {
   return {
     users: new Set(),
     students: new Set(),
+    wards: new Set(),
+    clubs: new Set(),
+    venues: new Set(),
     classes: new Set(),
     schedules: new Set(),
     enrollments: new Set(),
@@ -41,7 +44,11 @@ function createResourceRegistry() {
     attendanceRecords: new Set(),
     beltRanks: new Set(),
     exams: new Set(),
+    examCandidates: new Set(),
+    examResults: new Set(),
     registrations: new Set(),
+    tuitionRates: new Set(),
+    tuitionReliefs: new Set(),
     invoices: new Set(),
     payments: new Set(),
     announcements: new Set(),
@@ -49,6 +56,7 @@ function createResourceRegistry() {
     evaluations: new Set(),
     proposals: new Set(),
     discounts: new Set(),
+    settings: new Set(),
   };
 }
 
@@ -105,6 +113,11 @@ const LEAK_PATTERNS = [
   /JWT_SECRET/i,
   /APP_ENCRYPTION_KEY/i,
   /passwordHash/i,
+  /password_hash/i,
+  /cccdCiphertext/i,
+  /authorEmail/i,
+  /REDIS_URL/i,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   /PrismaClientKnownRequestError/i,
   /PrismaClientUnknownRequestError/i,
   /at\s+.*\(.*:[0-9]+:[0-9]+\)/,

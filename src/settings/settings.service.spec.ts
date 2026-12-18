@@ -101,6 +101,16 @@ describe('SettingsService', () => {
     await expect(
       service.create(admin, { name: 'safe_key', value: 'Bearer eyJhbGciOiJIUzI1NiJ9.abcdef' }),
     ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.create(admin, { name: 'oversized', value: 'x'.repeat(8_200) }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 9; i += 1) {
+      deep = { nested: deep };
+    }
+    await expect(service.create(admin, { name: 'too_deep', value: deep })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it('validates tuition_exempt_min_level (D4) and handles null via Prisma.JsonNull', async () => {

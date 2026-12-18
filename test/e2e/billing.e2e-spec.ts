@@ -389,38 +389,53 @@ describe('Billing: invoices and payments (e2e)', () => {
     await prisma.$disconnect();
   });
 
-  it('generate-monthly is idempotent per (student, period) and skips classes without rates', async () => {
+  it('batch tuition issuance is idempotent per (student, class, period) and retired routes return 404', async () => {
+    const mm = String(period.month).padStart(2, '0');
+    const periodStr = `${period.year}-${mm}-01`;
+    await send(
+      'post',
+      '/api/v1/tuition',
+      { classId, period: periodStr, amount: 500000, name: `Tuition ${mm}/${period.year}` },
+      adminToken,
+    ).expect(201);
+
     const first = await send(
       'post',
-      '/api/v1/admin/billing/generate-monthly',
-      { ...period, classIds: [classId, classWithoutRateId] },
+      '/api/v1/invoices/batch',
+      { classId, period: periodStr, dueDate: `${period.year}-${mm}-15` },
       adminToken,
     ).expect(200);
-    expect(first.body.data.created).toBe(1);
-    expect(first.body.data.skippedExisting).toBe(0);
-    expect(first.body.data.classesSkipped).toEqual([
-      { classId: classWithoutRateId, reason: 'no tuition rate configured' },
-    ]);
+    expect(first.body.data.createdCount).toBe(1);
+    expect(first.body.data.skippedExistingCount).toBe(0);
 
     const again = await send(
       'post',
-      '/api/v1/admin/billing/generate-monthly',
-      { ...period, classIds: [classId] },
+      '/api/v1/invoices/batch',
+      { classId, period: periodStr, dueDate: `${period.year}-${mm}-15` },
       adminToken,
     ).expect(200);
-    expect(again.body.data.created).toBe(0);
-    expect(again.body.data.skippedExisting).toBe(1);
+    expect(again.body.data.createdCount).toBe(0);
+    expect(again.body.data.skippedExistingCount).toBe(1);
 
+    await send(
+      'post',
+      '/api/v1/invoices/batch',
+      { classId, period: periodStr, dueDate: `${period.year}-${mm}-15` },
+      studentToken,
+    ).expect(403);
+
+    // Retired legacy route returns 404.
     await send(
       'post',
       '/api/v1/admin/billing/generate-monthly',
       { ...period, classIds: [classId] },
-      studentToken,
-    ).expect(403);
+      adminToken,
+    ).expect(404);
+    void classWithoutRateId;
 
     const list = await get('/api/v1/invoices?type=TUITION', adminToken).expect(200);
     const mine = (list.body.data.items as Array<Record<string, unknown>>).find(
-      (i) => i.periodMonth === period.month && i.periodYear === period.year,
+      (i) => i.period === periodStr,
     );
     expect(mine).toBeDefined();
     tuitionInvoiceId = mine!.id as string;
@@ -592,16 +607,14 @@ describe('Billing: invoices and payments (e2e)', () => {
       studentToken,
     ).expect(403);
 
-    const revenue = await get(
-      '/api/v1/admin/reports/revenue?from=2026-01-01&to=2026-12-31',
+    const mm = String(period.month).padStart(2, '0');
+    const report = await get(
+      `/api/v1/tuition-report?month=${period.year}-${mm}`,
       adminToken,
     ).expect(200);
-    expect(revenue.body.data.grandTotal).toBeGreaterThan(0);
-    const gateways = (revenue.body.data.rows as Array<{ gateway: string }>).map((r) => r.gateway);
-    expect(gateways).toContain('BANK_TRANSFER');
-    expect(gateways).toContain('CASH');
-    await get('/api/v1/admin/reports/revenue?from=2026-01-01&to=2026-12-31', studentToken).expect(
-      403,
+    expect(report.body.data.summary.cashflowAmount).toBeGreaterThan(0);
+    await get('/api/v1/admin/reports/revenue?from=2026-01-01&to=2026-12-31', adminToken).expect(
+      404,
     );
   });
 });

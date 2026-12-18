@@ -18,11 +18,23 @@ describe('createAppLogger', () => {
     };
     const logger = createAppLogger(makeEnvService(), destination);
 
-    logger.info({ password: 'hunter2', authorization: 'Bearer xyz' }, 'login attempt');
+    logger.info(
+      {
+        password: 'hunter2',
+        authorization: 'Bearer xyz',
+        captchaAnswer: 'AB12',
+        cccd: '079099001234',
+        refreshToken: 'rt-secret',
+      },
+      'login attempt',
+    );
 
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain('hunter2');
     expect(lines[0]).not.toContain('Bearer xyz');
+    expect(lines[0]).not.toContain('AB12');
+    expect(lines[0]).not.toContain('079099001234');
+    expect(lines[0]).not.toContain('rt-secret');
     expect(lines[0]).toContain('[REDACTED]');
   });
 

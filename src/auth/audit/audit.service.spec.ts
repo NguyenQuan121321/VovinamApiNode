@@ -43,6 +43,28 @@ describe('AuditService', () => {
     expect(createMany.mock.calls[1]?.[0]?.data).toEqual(createMany.mock.calls[2]?.[0]?.data);
   });
 
+  it('isolates and drops poison rows after repeated batch failures without blocking healthy rows', async () => {
+    const isolatedPrisma = {
+      auditLog: {
+        createMany: jest.fn(async ({ data }: CreateManyArgs) => {
+          if (data.length > 1 || data[0]?.event === 'register_duplicate') {
+            throw new Error('poison row');
+          }
+          return { count: data.length };
+        }),
+      },
+    };
+    const isolated = new AuditService(isolatedPrisma as never);
+    isolated.record({ event: 'register_duplicate', success: false });
+    isolated.record({ event: 'login', success: true });
+    await isolated.flush(); // failure 1
+    await isolated.flush(); // failure 2
+    await isolated.flush(); // failure 3 -> isolates batch
+    expect(isolatedPrisma.auditLog.createMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: [expect.objectContaining({ event: 'login' })] }),
+    );
+  });
+
   it('flushes on module destroy', async () => {
     service.record({ event: 'logout', success: true });
     await service.onModuleDestroy();

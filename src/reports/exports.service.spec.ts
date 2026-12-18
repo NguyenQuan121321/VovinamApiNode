@@ -250,5 +250,55 @@ describe('ExportsService', () => {
         },
       }),
     );
+
+    // Custom non-INSTRUCTOR role with ASSIGNED scope also gets PII redaction & no Invoices sheet
+    const assignedOther: AuthenticatedUser = {
+      id: 'i-2',
+      role: 'MASTER',
+      roleId: 'role-custom',
+      sessionId: 's',
+      jti: 'j',
+    };
+    const { service: assignedSvc } = makeDeps();
+    const assignedBuf = await assignedSvc.exportSystem(assignedOther, { month: '2026-12' });
+    const assignedFiles = unzipSync(new Uint8Array(assignedBuf));
+    const assignedWorkbook = strFromU8(assignedFiles['xl/workbook.xml']!);
+    const assignedXmlAll = Object.values(assignedFiles)
+      .map((u) => strFromU8(u))
+      .join('\n');
+    expect(assignedWorkbook).not.toContain('Invoices');
+    expect(assignedXmlAll).not.toContain('0909998888');
+
+    // SELF student export & empty WARD/CLUB exports
+    const { service: selfSvc, prisma: selfPrisma } = makeDeps();
+    const stuUser: AuthenticatedUser = {
+      id: 'stu-user',
+      role: 'STUDENT',
+      roleId: 'role-stu',
+      sessionId: 's',
+      jti: 'j',
+    };
+    (selfSvc as unknown as { scope: { resolve: jest.Mock } }).scope.resolve.mockResolvedValueOnce({
+      level: 'SELF',
+      provinceId: 'prov-1',
+      personId: 'p-1',
+      studentIds: ['stu-1'],
+    });
+    const selfBuf = await selfSvc.exportSystem(stuUser, { month: '2026-12' });
+    expect(selfBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    (selfSvc as unknown as { scope: { resolve: jest.Mock } }).scope.resolve.mockResolvedValueOnce({
+      level: 'WARD',
+      provinceId: 'prov-1',
+      wardIds: [],
+    });
+    selfPrisma.rolePermission.findMany.mockResolvedValueOnce([
+      { moduleCode: 'students' },
+      { moduleCode: 'invoices' },
+      { moduleCode: 'belt-history' },
+      { moduleCode: 'announcements' },
+    ]);
+    const wardEmptyBuf = await selfSvc.exportSystem(admin, { month: '2026-12' });
+    expect(wardEmptyBuf.subarray(0, 2).toString('utf8')).toBe('PK');
   });
 });

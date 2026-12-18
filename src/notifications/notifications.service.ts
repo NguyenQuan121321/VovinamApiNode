@@ -25,9 +25,11 @@ export class NotificationsService {
     unreadCount: number;
   }> {
     const ownershipWhere: Prisma.NotificationWhereInput = {
+      channel: 'INAPP',
       OR: [{ userId: caller.id }, { recipients: { some: { userId: caller.id } } }],
     };
     const unreadWhere: Prisma.NotificationWhereInput = {
+      channel: 'INAPP',
       OR: [
         { userId: caller.id, readAt: null },
         { recipients: { some: { userId: caller.id, readAt: null } } },
@@ -76,7 +78,12 @@ export class NotificationsService {
     const now = new Date();
 
     const recipientUpdated = await this.prisma.notificationRecipient.updateMany({
-      where: { notificationId: id, userId: caller.id, readAt: null },
+      where: {
+        notificationId: id,
+        userId: caller.id,
+        readAt: null,
+        notification: { channel: 'INAPP' },
+      },
       data: { readAt: now },
     });
     if (recipientUpdated.count > 0) {
@@ -84,21 +91,21 @@ export class NotificationsService {
     }
     const existingRecipient = await this.prisma.notificationRecipient.findUnique({
       where: { notificationId_userId: { notificationId: id, userId: caller.id } },
-      select: { readAt: true },
+      select: { readAt: true, notification: { select: { channel: true } } },
     });
-    if (existingRecipient !== null) {
+    if (existingRecipient !== null && existingRecipient.notification?.channel === 'INAPP') {
       return { id, readAt: existingRecipient.readAt as Date };
     }
 
     const updated = await this.prisma.notification.updateMany({
-      where: { id, userId: caller.id, readAt: null },
+      where: { id, userId: caller.id, channel: 'INAPP', readAt: null },
       data: { readAt: now },
     });
     if (updated.count === 0) {
       // Either not owned, unknown, or already read: unknown/not-owned must not
       // be distinguishable, so a second read of the same row is a no-op 200.
       const own = await this.prisma.notification.findFirst({
-        where: { id, userId: caller.id },
+        where: { id, userId: caller.id, channel: 'INAPP' },
         select: { id: true, readAt: true },
       });
       if (own === null) {
@@ -113,11 +120,11 @@ export class NotificationsService {
     const now = new Date();
     const [recipientRes, directRes] = await this.prisma.$transaction([
       this.prisma.notificationRecipient.updateMany({
-        where: { userId: caller.id, readAt: null },
+        where: { userId: caller.id, readAt: null, notification: { channel: 'INAPP' } },
         data: { readAt: now },
       }),
       this.prisma.notification.updateMany({
-        where: { userId: caller.id, readAt: null },
+        where: { userId: caller.id, channel: 'INAPP', readAt: null },
         data: { readAt: now },
       }),
     ]);

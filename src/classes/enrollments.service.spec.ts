@@ -70,7 +70,7 @@ function makePrismaMock() {
     class: { findUnique: jest.fn() },
     studentProfile: { findFirst: jest.fn(), update: jest.fn() },
     attendanceSession: { findFirst: jest.fn() },
-    attendanceEntry: { findFirst: jest.fn() },
+    attendanceEntry: { findFirst: jest.fn(), count: jest.fn() },
     enrollment: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -187,13 +187,14 @@ describe('EnrollmentsService', () => {
       BadRequestException,
     );
 
-    prisma.attendanceEntry.findFirst.mockResolvedValueOnce({ scheduleId: 'sch-1' });
+    tx.enrollment.findUnique.mockResolvedValue({ id: 'e-1', cancelledAt: null });
+    tx.attendanceEntry.findFirst.mockResolvedValueOnce({ scheduleId: 'sch-1' });
     await expect(service.update(admin, 'e-1', { leftOn: '2026-12-15' })).rejects.toBeInstanceOf(
       ConflictException,
     );
 
-    prisma.attendanceEntry.findFirst.mockResolvedValueOnce(null);
-    prisma.enrollment.update.mockResolvedValue({
+    tx.attendanceEntry.findFirst.mockResolvedValueOnce(null);
+    tx.enrollment.update.mockResolvedValue({
       ...createdEnrollment,
       leftAt: new Date('2026-12-15T00:00:00Z'),
     });
@@ -214,6 +215,11 @@ describe('EnrollmentsService', () => {
       leftAt: null,
       cancelledAt: null,
     });
+    tx.enrollment.findUnique.mockResolvedValueOnce({
+      id: 'e-1',
+      enrolledAt: new Date(`${today}T00:00:00Z`),
+      cancelledAt: null,
+    });
     await expect(service.cancel(admin, 'e-1', 'Mistake')).rejects.toBeInstanceOf(ConflictException);
 
     prisma.enrollment.findUnique.mockResolvedValueOnce({
@@ -224,7 +230,12 @@ describe('EnrollmentsService', () => {
       leftAt: null,
       cancelledAt: null,
     });
-    prisma.attendanceEntry.count.mockResolvedValueOnce(1);
+    tx.enrollment.findUnique.mockResolvedValueOnce({
+      id: 'e-future',
+      enrolledAt: new Date(`${future}T00:00:00Z`),
+      cancelledAt: null,
+    });
+    tx.attendanceEntry.count.mockResolvedValueOnce(1);
     await expect(service.cancel(admin, 'e-future', 'Mistake')).rejects.toBeInstanceOf(
       ConflictException,
     );
@@ -237,8 +248,13 @@ describe('EnrollmentsService', () => {
       leftAt: null,
       cancelledAt: null,
     });
-    prisma.attendanceEntry.count.mockResolvedValueOnce(0);
-    prisma.enrollment.update.mockResolvedValue({
+    tx.enrollment.findUnique.mockResolvedValueOnce({
+      id: 'e-future',
+      enrolledAt: new Date(`${future}T00:00:00Z`),
+      cancelledAt: null,
+    });
+    tx.attendanceEntry.count.mockResolvedValueOnce(0);
+    tx.enrollment.update.mockResolvedValue({
       ...createdEnrollment,
       id: 'e-future',
       enrolledAt: new Date(`${future}T00:00:00Z`),
@@ -498,5 +514,37 @@ describe('EnrollmentsService', () => {
     });
     expect(transferRes.skipped).toBe(1);
     expect(transferRes.failedIds).toHaveLength(6);
+  });
+
+  it('restricts ASSIGNED enrollments strictly to instructorId, redacts contacts, and hides deleted students', async () => {
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: ['club-1'],
+      classIds: ['class-1'],
+    });
+    prisma.enrollment.findMany.mockResolvedValueOnce([createdEnrollment]);
+    prisma.enrollment.count.mockResolvedValueOnce(1);
+    const res = await service.list(
+      { id: 'inst-1', role: 'CUSTOM_COACH', sessionId: 's', jti: 'j' } as AuthenticatedUser,
+      { page: 1, limit: 20 },
+    );
+    expect((res.items[0]?.student as Record<string, unknown>)?.phone).toBeUndefined();
+    expect(prisma.enrollment.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: expect.arrayContaining([
+            { student: { deletedAt: null } },
+            { class: { instructorId: 'inst-1' } },
+          ]),
+        },
+      }),
+    );
+
+    prisma.enrollment.findUnique.mockResolvedValueOnce({
+      ...createdEnrollment,
+      student: { ...profile, deletedAt: new Date() },
+    });
+    await expect(service.getById(admin, 'e-deleted')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

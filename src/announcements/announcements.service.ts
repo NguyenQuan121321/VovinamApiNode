@@ -186,18 +186,26 @@ export class AnnouncementsService {
       existing.provinceId,
     );
 
-    const updated = await this.prisma.announcement.update({
-      where: { id },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-        ...(dto.body !== undefined ? { body: dto.body } : {}),
-        audience,
-        classId: target.classId,
-        provinceId: target.provinceId,
-        version: { increment: 1 },
-      },
-      include: ANNOUNCEMENT_INCLUDE,
-    });
+    let updated: AnnouncementRow;
+    try {
+      updated = await this.prisma.announcement.update({
+        where: { id, status: 'DRAFT' },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+          ...(dto.body !== undefined ? { body: dto.body } : {}),
+          audience,
+          classId: target.classId,
+          provinceId: target.provinceId,
+          version: { increment: 1 },
+        },
+        include: ANNOUNCEMENT_INCLUDE,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only draft announcements can be updated');
+      }
+      throw error;
+    }
 
     this.audit.record({
       userId: caller.id,
@@ -242,7 +250,14 @@ export class AnnouncementsService {
       throw new ConflictException('Only draft announcements can be deleted');
     }
 
-    await this.prisma.announcement.delete({ where: { id } });
+    try {
+      await this.prisma.announcement.delete({ where: { id, status: 'DRAFT' } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only draft announcements can be deleted');
+      }
+      throw error;
+    }
     this.audit.record({
       userId: caller.id,
       event: 'announcement_deleted',
@@ -338,9 +353,11 @@ export class AnnouncementsService {
       });
 
       const recipientIds = await this.resolveRecipientUserIds(tx, published);
-      if (recipientIds.length > 0) {
+      const FANOUT_CHUNK_SIZE = 500;
+      for (let i = 0; i < recipientIds.length; i += FANOUT_CHUNK_SIZE) {
+        const chunk = recipientIds.slice(i, i + FANOUT_CHUNK_SIZE);
         await tx.notificationRecipient.createMany({
-          data: recipientIds.map((userId) => ({
+          data: chunk.map((userId) => ({
             notificationId: notice.id,
             userId,
           })),

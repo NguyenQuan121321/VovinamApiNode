@@ -7,7 +7,7 @@ export function computeOperationalVerdicts(res) {
   const passCount = testResults.filter((t) => t.result === 'PASS').length;
   const failCount = testResults.filter((t) => t.result === 'FAIL').length;
   const coveredCount = res.coveredCount || passCount;
-  const totalOperations = res.totalOperations || 111;
+  const totalOperations = res.totalOperations || 209;
 
   const totalCreated = Object.values(res.createdResourcesSummary || {}).reduce(
     (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),

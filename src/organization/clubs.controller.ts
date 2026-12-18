@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -24,6 +25,7 @@ import {
   AssignClubInstructorDto,
   CreateClubDto,
   ListClubsQueryDto,
+  ReplaceClubDto,
   UpdateClubDto,
 } from './dto/organization.dto';
 
@@ -62,6 +64,16 @@ export class ClubsController {
     @Body() dto: UpdateClubDto,
   ) {
     return this.clubs.update(caller, id, dto);
+  }
+
+  @Put(':id')
+  @RequirePermission('clubs', 'E')
+  replace(
+    @CurrentUser() caller: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: ReplaceClubDto,
+  ) {
+    return this.clubs.replace(caller, id, dto);
   }
 
   @Delete(':id')

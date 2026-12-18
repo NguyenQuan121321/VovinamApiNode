@@ -79,7 +79,13 @@ function makePrismaMock() {
     club: { findUnique: jest.fn() },
     attendanceSession: { findFirst: jest.fn() },
     parentStudentLink: { findMany: jest.fn() },
-    enrollment: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn() },
+    enrollment: {
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      count: jest.fn(),
+      create: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
     $transaction: jest.fn(),
   };
 }
@@ -383,5 +389,39 @@ describe('StudentsService', () => {
     await expect(service.updateOwn(studentCaller, { phone: '0901999888' })).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('redacts student contacts for ASSIGNED scope even on custom roles and closes enrollments on softDelete', async () => {
+    const customAssigned = {
+      id: 'u-custom',
+      role: 'TEACHING_ASSISTANT',
+      sessionId: 's',
+      jti: 'j',
+    } as AuthenticatedUser;
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: [],
+      classIds: [],
+    });
+    prisma.studentProfile.findFirst.mockResolvedValueOnce(profile);
+    const detail = await service.getById(customAssigned, 'sp-1');
+    expect(detail.phone).toBeUndefined();
+    expect(detail.medicalNotes).toBe(profile.medicalNotes);
+
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: [],
+      classIds: [],
+    });
+    await expect(service.softDelete(customAssigned, 'sp-1')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    prisma.studentProfile.findFirst.mockResolvedValueOnce({ id: 'sp-1', userId: 'u-student' });
+    prisma.studentProfile.updateMany.mockResolvedValueOnce({ count: 1 });
+    await service.softDelete(admin, 'sp-1');
+    expect(prisma.enrollment.updateMany).toHaveBeenCalledTimes(2);
   });
 });

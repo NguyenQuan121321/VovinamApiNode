@@ -223,7 +223,7 @@ describe('ReportsService', () => {
     ).resolves.toHaveProperty('charts');
   });
 
-  it('covers ASSIGNED, empty SELF, OVERDUE/UNMARKED/REJECTED buckets, and unit filters', async () => {
+  it('covers ASSIGNED AD-06 tuition isolation, OVERDUE WARD overview, empty SELF, and unit filters', async () => {
     prisma.invoice.findMany.mockResolvedValue([
       {
         id: 'inv-o',
@@ -246,10 +246,29 @@ describe('ReportsService', () => {
       { status: 'REJECTED', exam: { targetRank: { name: 'Blue 2' } } },
     ]);
 
+    const wardOverview = await service.getOverview(master, {
+      month: '2026-12',
+      classId: 'cls-1',
+      clubId: 'club-1',
+    });
+    expect(
+      (wardOverview.tuition as { summary: { overdueCount: number } }).summary.overdueCount,
+    ).toBe(1);
+    expect(prisma.studentProfile.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: expect.arrayContaining([
+            { enrollments: { some: { classId: 'cls-1', cancelledAt: null } } },
+            expect.objectContaining({ OR: expect.any(Array) }),
+          ]),
+        },
+      }),
+    );
+
     scope.resolve.mockResolvedValue({
       level: 'ASSIGNED',
       provinceId: 'prov-1',
-      clubIds: ['club-1'],
+      clubIds: [],
       classIds: ['cls-1'],
     });
     const assignedOverview = await service.getOverview(admin, {
@@ -257,8 +276,8 @@ describe('ReportsService', () => {
       classId: 'cls-1',
     });
     expect(
-      (assignedOverview.tuition as { summary: { overdueCount: number } }).summary.overdueCount,
-    ).toBe(1);
+      (assignedOverview.tuition as { summary: { totalInvoices: number } }).summary.totalInvoices,
+    ).toBe(0);
 
     scope.resolve.mockResolvedValue({
       level: 'SELF',
@@ -270,5 +289,30 @@ describe('ReportsService', () => {
     expect(
       (emptySelf.tuition as { summary: { totalInvoices: number } }).summary.totalInvoices,
     ).toBe(0);
+
+    // rolePermission gating zeros unauthorized overview/dashboard report blocks & wardId filter branch
+    const prismaWithPerms = prisma as unknown as {
+      rolePermission?: { findMany: jest.Mock };
+    };
+    prismaWithPerms.rolePermission = {
+      findMany: jest.fn().mockResolvedValue([{ moduleCode: 'student-report' }]),
+    };
+    const roleCaller: AuthenticatedUser = {
+      id: 'm-role',
+      role: 'MASTER',
+      roleId: 'role-m',
+      sessionId: 's',
+      jti: 'j',
+    };
+    scope.resolve.mockResolvedValue({ level: 'WARD', provinceId: 'prov-1', wardIds: ['ward-1'] });
+    const gatedOverview = await service.getOverview(roleCaller, {
+      month: '2026-12',
+      wardId: 'ward-1',
+    });
+    expect(
+      (gatedOverview.tuition as { summary: { totalInvoices: number } }).summary.totalInvoices,
+    ).toBe(0);
+    const gatedDash = await service.getDashboard(roleCaller);
+    expect(gatedDash.kpis).toMatchObject({ attendanceRate: 0, outstandingAmount: 0 });
   });
 });

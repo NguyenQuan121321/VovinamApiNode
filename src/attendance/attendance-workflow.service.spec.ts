@@ -618,5 +618,15 @@ describe('AttendanceWorkflowService', () => {
     await expect(
       service.requestUnlock(instructor, 'sch-1', { reason: 'Open already' }),
     ).rejects.toBeInstanceOf(ConflictException);
+
+    // reviewUnlock blocks CANCELLED schedules
+    prisma.trainingSchedule.findUnique.mockResolvedValueOnce({
+      ...baseSchedule,
+      status: 'CANCELLED',
+      sessions: [{ scheduleId: 'sch-1', status: 'CLOSED' }],
+    });
+    await expect(
+      service.reviewUnlock(admin, 'sch-1', { decision: 'APPROVED', reason: 'Late' }),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

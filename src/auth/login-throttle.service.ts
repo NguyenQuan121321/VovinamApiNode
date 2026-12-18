@@ -41,6 +41,26 @@ end
 return count
 `;
 
+const LOCK_REMAINING_LUA = `
+local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+if count < tonumber(ARGV[1]) then
+  return 0
+end
+local pttl = redis.call('PTTL', KEYS[1])
+if pttl == -2 then
+  return 0
+end
+if pttl == -1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+  return tonumber(ARGV[2])
+end
+local secs = math.ceil(pttl / 1000)
+if secs < 1 then
+  return 1
+end
+return secs
+`;
+
 @Injectable()
 export class LoginThrottleService {
   constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
@@ -48,19 +68,17 @@ export class LoginThrottleService {
   /** Remaining lock seconds, or 0 when the identifier is not locked. */
   async lockRemainingSeconds(identifier: string): Promise<number> {
     const key = REDIS_KEYS.authFail(identifier);
-    const [count, ttl] = await this.answer(
-      Promise.all([this.redis.get(key), this.redis.ttl(key)]),
+    const seconds = await this.answer(
+      this.redis.eval(
+        LOCK_REMAINING_LUA,
+        1,
+        key,
+        String(LOCK_THRESHOLD),
+        String(LOCK_WINDOW_SECONDS),
+      ),
       'lock check',
     );
-    const failures = Number(count ?? 0);
-    if (failures < LOCK_THRESHOLD) {
-      return 0;
-    }
-    if (ttl < 0) {
-      await this.answer(this.redis.expire(key, LOCK_WINDOW_SECONDS), 'lock window heal');
-      return LOCK_WINDOW_SECONDS;
-    }
-    return ttl;
+    return Math.max(0, Number(seconds ?? 0));
   }
 
   /** Current failure count of the identifier (0 when none is recorded). */

@@ -273,6 +273,19 @@ export class InstructorsService {
 
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
+        const txUserRepo = tx.user as unknown as {
+          findUnique?: (args: {
+            where: { personId: string };
+            select: { id: true };
+          }) => Promise<{ id: string } | null>;
+        };
+        const freshLinkedUser =
+          typeof txUserRepo?.findUnique === 'function'
+            ? await txUserRepo.findUnique({
+                where: { personId: existing.personId },
+                select: { id: true },
+              })
+            : linkedUser;
         if (
           dto.fullName !== undefined ||
           dto.email !== undefined ||
@@ -300,15 +313,15 @@ export class InstructorsService {
           });
         }
 
-        if (typeof dto.email === 'string' && linkedUser !== null) {
+        if (typeof dto.email === 'string' && freshLinkedUser !== null) {
           await tx.user.update({
-            where: { id: linkedUser.id },
+            where: { id: freshLinkedUser.id },
             data: { email: dto.email },
           });
         }
 
-        if (dto.status === ActivityState.PAUSED && linkedUser !== null) {
-          await suspendLinkedUserTx(tx, linkedUser.id);
+        if (dto.status === ActivityState.PAUSED && freshLinkedUser !== null) {
+          await suspendLinkedUserTx(tx, freshLinkedUser.id);
         }
 
         return tx.instructor.findUniqueOrThrow({

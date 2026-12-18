@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../auth/audit/audit.service';
 import type { ScopeService } from '../auth/scope/scope.service';
@@ -35,6 +40,7 @@ function makeService(prisma: PrismaMock) {
   const audit = { record: jest.fn() };
   const scope = {
     studentScopeWhere: jest.fn().mockResolvedValue({}),
+    resolve: jest.fn().mockResolvedValue({ level: 'PROVINCE', provinceId: 'prov-1' }),
   };
   return {
     service: new BeltsService(
@@ -58,11 +64,10 @@ describe('BeltsService', () => {
   let prisma: PrismaMock;
   let service: BeltsService;
   let auditRecord: jest.Mock;
-  let scope: { studentScopeWhere: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrismaMock();
-    ({ service, auditRecord, scope } = makeService(prisma));
+    ({ service, auditRecord } = makeService(prisma));
   });
 
   it('lists ranks ordered by order index and applies optional filters', async () => {
@@ -238,29 +243,16 @@ describe('BeltsService', () => {
     );
   });
 
-  describe('distribution (matrix row 28)', () => {
-    const adminCaller = { id: 'admin-1', role: 'ADMIN', sessionId: 's', jti: 'j' } as never;
-    const masterCaller = { id: 'master-1', role: 'MASTER', sessionId: 's', jti: 'j' } as never;
-
-    it('reports students per rank scoped via ScopeService, unranked separately', async () => {
-      prisma.beltRank.findMany.mockResolvedValue([
-        { id: 1, code: 'LAM_1', name: 'Blue 1', orderIndex: 1, isActive: true },
-        { id: 2, code: 'LAM_2', name: 'Blue 2', orderIndex: 2, isActive: true },
-      ]);
-      prisma.studentProfile.groupBy.mockResolvedValue([
-        { currentBeltRankId: 2, _count: { _all: 5 } },
-      ]);
-      prisma.studentProfile.count.mockResolvedValue(3);
-      const result = (await service.distribution(adminCaller)) as {
-        distribution: Array<{ rankId: number; students: number }>;
-        unrankedStudents: number;
-      };
-      expect(result.distribution.find((r) => r.rankId === 2)?.students).toBe(5);
-      expect(result.unrankedStudents).toBe(3);
-
-      scope.studentScopeWhere.mockResolvedValueOnce({ club: { wardId: { in: ['w-1'] } } });
-      await service.distribution(masterCaller);
-      expect(scope.studentScopeWhere).toHaveBeenCalledWith(masterCaller);
-    });
+  it('forbids non-PROVINCE callers from mutating belt ranks', async () => {
+    const { service: guardedService, scope } = makeService(prisma);
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
+    await expect(
+      guardedService.create(dto, {
+        id: 'u-master',
+        role: 'MASTER',
+        sessionId: 's',
+        jti: 'j',
+      } as never),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

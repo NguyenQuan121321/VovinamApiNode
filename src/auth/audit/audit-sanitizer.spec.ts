@@ -22,6 +22,13 @@ describe('audit-sanitizer', () => {
     expect(containsSecretValue('redis://default:pass123@localhost:6379')).toBe(true);
     expect(containsSecretValue({ nested: [{ apiKey: '123' }] })).toBe(true);
     expect(containsSecretValue({ minLevel: 7, enabled: true })).toBe(false);
+    expect(
+      containsSecretValue({
+        a: { b: { c: { d: { e: { f: { g: { h: { i: { j: 'deep' } } } } } } } } },
+      }),
+    ).toBe(true);
+    expect(isSecretKeyName('cccd')).toBe(true);
+    expect(isSecretKeyName('captchaAnswer')).toBe(true);
   });
 
   it('keeps only allowlisted domain fields and drops PII/secrets', () => {

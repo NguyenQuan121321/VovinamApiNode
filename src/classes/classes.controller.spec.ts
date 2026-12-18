@@ -4,7 +4,6 @@ import { ClassesController } from './classes.controller';
 import {
   ClassScheduleSlotDto,
   CreateClassDto,
-  CreateScheduleDto,
   ListClassesQueryDto,
   UpdateClassDto,
 } from './dto/classes.dto';
@@ -18,8 +17,6 @@ describe('ClassesController & DTOs', () => {
     create: jest.fn().mockResolvedValue({ id: 'class-1' }),
     update: jest.fn().mockResolvedValue({ id: 'class-1' }),
     remove: jest.fn().mockResolvedValue({ id: 'class-1', deleted: true }),
-    addSchedule: jest.fn().mockResolvedValue({ id: 'sched-1' }),
-    removeSchedule: jest.fn().mockResolvedValue({ removed: true }),
   };
   const controller = new ClassesController(service as never);
 
@@ -53,14 +50,6 @@ describe('ClassesController & DTOs', () => {
     expect(updateDto.capacity).toBe(30);
     expect(updateDto.defaultTuition).toBe(400000);
 
-    const legacyDto = plainToInstance(CreateScheduleDto, {
-      weekday: '2',
-      startTime: '18:00',
-      endTime: '19:30',
-      effectiveFrom: '2026-09-01',
-    });
-    expect(legacyDto.weekday).toBe(2);
-
     const queryDto = plainToInstance(ListClassesQueryDto, { page: '2', limit: '10' });
     expect(queryDto.page).toBe(2);
     expect(queryDto.limit).toBe(10);
@@ -92,23 +81,5 @@ describe('ClassesController & DTOs', () => {
       deleted: true,
     });
     expect(service.remove).toHaveBeenCalledWith(admin, 'class-1');
-
-    await controller.addSchedule(admin, 'class-1', {
-      weekday: 1,
-      startTime: '18:00',
-      endTime: '20:00',
-      effectiveFrom: '2026-01-01',
-    });
-    expect(service.addSchedule).toHaveBeenCalledWith(admin, 'class-1', {
-      weekday: 1,
-      startTime: '18:00',
-      endTime: '20:00',
-      effectiveFrom: '2026-01-01',
-    });
-
-    await expect(controller.removeSchedule(admin, 'class-1', 'sched-1')).resolves.toEqual({
-      removed: true,
-    });
-    expect(service.removeSchedule).toHaveBeenCalledWith(admin, 'class-1', 'sched-1');
   });
 });

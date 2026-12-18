@@ -196,14 +196,16 @@ export interface ParsedCsvResultRow {
   proposalId?: string;
 }
 
-function splitCsvLine(line: string): string[] {
-  const cells: string[] = [];
+function splitCsvRecords(csv: string): string[][] {
+  const records: string[][] = [];
+  let row: string[] = [];
   let current = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i] as string;
+
+  for (let i = 0; i < csv.length; i += 1) {
+    const ch = csv[i] as string;
     if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
+      if (ch === '"' && csv[i + 1] === '"') {
         current += '"';
         i += 1;
       } else if (ch === '"') {
@@ -211,37 +213,70 @@ function splitCsvLine(line: string): string[] {
       } else {
         current += ch;
       }
-    } else if (ch === '"') {
+      continue;
+    }
+    if (ch === '"') {
       inQuotes = true;
     } else if (ch === ',') {
-      cells.push(current.trim());
+      row.push(current.trim());
+      current = '';
+    } else if (ch === '\r') {
+      if (csv[i + 1] === '\n') {
+        i += 1;
+      }
+      row.push(current.trim());
+      if (row.some((c) => c !== '')) {
+        records.push(row);
+      }
+      row = [];
+      current = '';
+    } else if (ch === '\n') {
+      row.push(current.trim());
+      if (row.some((c) => c !== '')) {
+        records.push(row);
+      }
+      row = [];
       current = '';
     } else {
       current += ch;
     }
   }
-  cells.push(current.trim());
-  return cells;
+  if (inQuotes) {
+    throw new BadRequestException('Malformed CSV: unterminated quoted string');
+  }
+  if (current !== '' || row.length > 0) {
+    row.push(current.trim());
+    if (row.some((c) => c !== '')) {
+      records.push(row);
+    }
+  }
+  return records;
+}
+
+function sanitizeCsvTextCell(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw === '') {
+    return undefined;
+  }
+  return /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
 }
 
 function parseOptionalNumber(raw: string | undefined): unknown {
   if (raw === undefined || raw === '') {
     return undefined;
   }
-  const parsed = Number(raw);
-  return parsed;
+  return Number(raw);
 }
 
 export function parseExamResultsCsv(csv: string): ParsedCsvResultRow[] {
   const cleaned = csv.replace(/^\uFEFF/, '');
-  const lines = cleaned
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l !== '');
-  if (lines.length < 2) {
+  const records = splitCsvRecords(cleaned);
+  if (records.length < 2) {
     throw new BadRequestException('CSV must contain a header row and at least one data row');
   }
-  const headers = splitCsvLine(lines[0] as string);
+  if (records.length - 1 > 500) {
+    throw new BadRequestException('Import payload must contain between 1 and 500 rows');
+  }
+  const headers = records[0] as string[];
   const idxOf = (name: string) => headers.indexOf(name);
   const studentCodeIdx = idxOf('studentCode');
   const quyenIdx = idxOf('quyenScore');
@@ -264,15 +299,15 @@ export function parseExamResultsCsv(csv: string): ParsedCsvResultRow[] {
     );
   }
 
-  return lines.slice(1).map((line, index) => {
-    const cells = splitCsvLine(line);
-    const note = noteIdx >= 0 && cells[noteIdx] ? cells[noteIdx] : undefined;
+  return records.slice(1).map((cells, index) => {
+    const rawCode = cells[studentCodeIdx] ?? '';
+    const note = noteIdx >= 0 ? sanitizeCsvTextCell(cells[noteIdx]) : undefined;
     const classId = classIdIdx >= 0 && cells[classIdIdx] ? cells[classIdIdx] : undefined;
     const proposalId =
       proposalIdIdx >= 0 && cells[proposalIdIdx] ? cells[proposalIdIdx] : undefined;
     return {
       rowNumber: index + 1,
-      studentCode: cells[studentCodeIdx] ?? '',
+      studentCode: rawCode,
       quyenScore: parseOptionalNumber(cells[quyenIdx]),
       theoryFitnessScore: parseOptionalNumber(cells[theoryIdx]),
       basicScore: parseOptionalNumber(cells[basicIdx]),

@@ -8,7 +8,7 @@ export interface XlsxSheetInput {
   rows: ExcelCellValue[][];
 }
 
-const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX = /^[\s\t\r\n]*[=+\-@]|^[\t\r]/;
 const FORBIDDEN_SHEET_CHARS = /[\\/?*[\]:]/g;
 
 function stripControlChars(text: string): string {
@@ -76,7 +76,12 @@ function columnLetters(indexZeroBased: number): string {
 }
 
 function normalizeSheetName(raw: string, used: Set<string>): string {
-  const cleaned = raw.replace(FORBIDDEN_SHEET_CHARS, ' ').trim().slice(0, 31) || 'Sheet';
+  const cleaned =
+    raw
+      .replace(FORBIDDEN_SHEET_CHARS, ' ')
+      .replace(/^'+|'+$/g, '')
+      .trim()
+      .slice(0, 31) || 'Sheet';
   let candidate = cleaned;
   let suffix = 2;
   while (used.has(candidate.toLowerCase())) {

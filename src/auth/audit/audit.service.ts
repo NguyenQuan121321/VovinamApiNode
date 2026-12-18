@@ -184,6 +184,7 @@ const FLUSH_INTERVAL_MS = 5_000;
 export class AuditService implements OnModuleInit, OnModuleDestroy {
   private readonly queue: Prisma.AuditLogCreateManyInput[] = [];
   private flushPromise: Promise<void> | null = null;
+  private consecutiveFailures = 0;
   private timer?: NodeJS.Timeout;
   private readonly logger = new Logger(AuditService.name);
 
@@ -270,10 +271,22 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       const batch = this.queue.splice(0, BATCH_SIZE);
       try {
         await this.prisma.auditLog.createMany({ data: batch, skipDuplicates: true });
+        this.consecutiveFailures = 0;
       } catch {
-        this.queue.unshift(...batch);
-        this.logger.error({ event: 'audit_flush_failed', buffered: this.queue.length });
-        return;
+        this.consecutiveFailures += 1;
+        if (this.consecutiveFailures < 3) {
+          this.queue.unshift(...batch);
+          this.logger.error({ event: 'audit_flush_failed', buffered: this.queue.length });
+          return;
+        }
+        for (const row of batch) {
+          try {
+            await this.prisma.auditLog.createMany({ data: [row], skipDuplicates: true });
+          } catch {
+            this.logger.error({ event: 'audit_row_dropped', auditEvent: row.event });
+          }
+        }
+        this.consecutiveFailures = 0;
       }
     }
   }

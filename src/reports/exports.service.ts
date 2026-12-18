@@ -83,7 +83,7 @@ export class ExportsService {
               include: { person: { select: { email: true } } },
             });
 
-      const isInstructor = caller.role === 'INSTRUCTOR';
+      const isInstructor = caller.role === 'INSTRUCTOR' || callerScope.level === 'ASSIGNED';
       const headers = isInstructor
         ? ['ID', 'StudentCode', 'FullName', 'DOB', 'Gender', 'Status', 'MedicalNotes']
         : ['ID', 'StudentCode', 'FullName', 'DOB', 'Gender', 'Status', 'Email', 'Phone'];
@@ -92,7 +92,7 @@ export class ExportsService {
         name: 'Students',
         headers,
         rows: rows.map((row) => {
-          const s = serializeStudent(row, caller.role);
+          const s = serializeStudent(row, caller.role, callerScope.level);
           const base = [
             String(s.id ?? ''),
             (s.studentCode as string | null) ?? '',
@@ -211,18 +211,33 @@ export class ExportsService {
       includedSheetNames.push('Attendance');
     }
 
-    if (viewModules.has('invoices') && caller.role !== 'INSTRUCTOR') {
+    if (
+      viewModules.has('invoices') &&
+      caller.role !== 'INSTRUCTOR' &&
+      callerScope.level !== 'ASSIGNED'
+    ) {
+      const emptyStaffScope =
+        (callerScope.level === 'WARD' && callerScope.wardIds.length === 0) ||
+        (callerScope.level === 'CLUB' && callerScope.clubId === null);
       const invoices =
-        callerScope.level === 'SELF' && callerScope.studentIds.length === 0
+        (callerScope.level === 'SELF' && callerScope.studentIds.length === 0) || emptyStaffScope
           ? []
           : await this.prisma.invoice.findMany({
-              where: {
-                ...(callerScope.level === 'SELF'
+              where:
+                callerScope.level === 'SELF'
                   ? { studentId: { in: callerScope.studentIds } }
-                  : scopedClassIds.length > 0
-                    ? { classId: { in: scopedClassIds } }
-                    : { id: { in: [] } }),
-              },
+                  : {
+                      OR: [
+                        ...(scopedClassIds.length > 0 ? [{ classId: { in: scopedClassIds } }] : []),
+                        {
+                          classId: null,
+                          student: {
+                            deletedAt: null,
+                            AND: [this.scope.buildStudentWhere(caller.id, callerScope)],
+                          },
+                        },
+                      ],
+                    },
               orderBy: { issuedAt: 'desc' },
               take: EXPORT_ROW_CAP,
               select: {
@@ -364,7 +379,12 @@ export class ExportsService {
       sheets.push({
         name: 'Announcements',
         headers: ['ID', 'Title', 'Audience', 'PublishedAt'],
-        rows: announcements.map((a) => [a.id, a.title, a.audience, a.publishedAt.toISOString()]),
+        rows: announcements.map((a) => [
+          a.id,
+          a.title,
+          a.audience,
+          a.publishedAt?.toISOString() ?? '',
+        ]),
       });
       includedSheetNames.push('Announcements');
     }

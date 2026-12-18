@@ -168,19 +168,13 @@ describe('Classes, enrollments, attendance (e2e)', () => {
         location: 'Main hall',
         capacity: 30,
         defaultTuition: 300000,
+        scheduleSlots: [{ weekday: 1, startTime: '18:00', endTime: '20:00' }],
       },
       adminToken,
     ).expect(201);
     classId = cls.body.data.id as string;
     expect(cls.body.data.status).toBe('ACTIVE');
-
-    const schedule = await send(
-      'post',
-      `/api/v1/classes/${classId}/schedules`,
-      { weekday: 1, startTime: '18:00', endTime: '20:00', effectiveFrom: '2026-01-01' },
-      adminToken,
-    ).expect(201);
-    expect(schedule.body.data.classId).toBe(classId);
+    expect(cls.body.data.scheduleSlots).toHaveLength(1);
 
     // Students cannot manage or browse classes via classes:V (V20-04); instructors and admins can.
     await send(
@@ -268,24 +262,23 @@ describe('Classes, enrollments, attendance (e2e)', () => {
       adminToken,
     ).expect(200);
 
-    // Schedule lifecycle: add, then remove (and remove again for a 404).
-    const schedule = await send(
-      'post',
-      `/api/v1/classes/${classId}/schedules`,
-      { weekday: 3, startTime: '19:00', endTime: '21:00', effectiveFrom: '2026-02-01' },
-      adminToken,
-    ).expect(201);
-    const scheduleId = schedule.body.data.id as string;
-    await send(
-      'delete',
-      `/api/v1/classes/${classId}/schedules/${scheduleId}`,
-      {},
+    // V20 scheduleSlots update via PATCH /classes/:id and confirm legacy /schedules endpoint is retired (404).
+    const updatedClass = await send(
+      'patch',
+      `/api/v1/classes/${classId}`,
+      {
+        scheduleSlots: [
+          { weekday: 1, startTime: '18:00', endTime: '20:00' },
+          { weekday: 3, startTime: '19:00', endTime: '21:00' },
+        ],
+      },
       adminToken,
     ).expect(200);
+    expect(updatedClass.body.data.scheduleSlots).toHaveLength(2);
     await send(
-      'delete',
-      `/api/v1/classes/${classId}/schedules/${scheduleId}`,
-      {},
+      'post',
+      `/api/v1/classes/${classId}/schedules`,
+      { weekday: 3, startTime: '19:00', endTime: '21:00' },
       adminToken,
     ).expect(404);
 

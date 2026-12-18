@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 # Zero-mystery rollout script for a single-instance VPS running compose.production.yml.
 # Usage: bash scripts/vps-deploy.sh IMAGE_REF [APP_DIR] [--no-pull]
@@ -39,6 +40,12 @@ fi
 
 chmod 600 "$ENV_FILE"
 mkdir -p "$BACKUP_DIR"
+chmod 750 "$BACKUP_DIR"
+
+PG_USER="$(grep -E '^POSTGRES_USER=' "$ENV_FILE" | head -n 1 | cut -d '=' -f 2- || true)"
+PG_DB="$(grep -E '^POSTGRES_DB=' "$ENV_FILE" | head -n 1 | cut -d '=' -f 2- || true)"
+PG_USER="${PG_USER:-vovinam}"
+PG_DB="${PG_DB:-vovinam}"
 
 set_env_image() {
   local target_image="$1"
@@ -85,7 +92,7 @@ compose up -d db redis
 for attempt in $(seq 1 20); do
   DB_OK="false"
   REDIS_OK="false"
-  if compose exec -T db pg_isready -U vovinam -d vovinam >/dev/null 2>&1; then
+  if compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then
     DB_OK="true"
   fi
   if compose exec -T redis redis-cli ping 2>/dev/null | grep -q 'PONG'; then
@@ -103,12 +110,15 @@ done
 
 echo "[3/6] Taking pre-migration database backup..."
 BACKUP_FILE="${BACKUP_DIR}/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-if compose exec -T db pg_dump -U vovinam -d vovinam --no-owner --no-privileges 2>/dev/null | gzip >"$BACKUP_FILE"; then
+BACKUP_ERR="$(mktemp)"
+if compose exec -T db pg_dump -U "$PG_USER" -d "$PG_DB" --no-owner --no-privileges 2>"$BACKUP_ERR" | gzip >"$BACKUP_FILE"; then
+  rm -f "$BACKUP_ERR"
   chmod 600 "$BACKUP_FILE"
   ls -1t "${BACKUP_DIR}"/pre-deploy-*.sql.gz 2>/dev/null | tail -n +15 | xargs -r rm -f
 else
   rm -f "$BACKUP_FILE"
-  echo "Pre-migration backup skipped or empty; continuing initial setup."
+  echo "Pre-migration backup skipped or empty ($(head -n 1 "$BACKUP_ERR" 2>/dev/null || echo 'no details')); continuing initial setup." >&2
+  rm -f "$BACKUP_ERR"
 fi
 
 echo "[4/6] Running Prisma migrations..."

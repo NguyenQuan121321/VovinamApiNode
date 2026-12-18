@@ -17,9 +17,6 @@ describe('ExamsController', () => {
     complete: jest.fn().mockResolvedValue({ id: 'exam-1', status: 'COMPLETED' }),
     lockResults: jest.fn().mockResolvedValue({ id: 'exam-1', resultsLocked: true }),
     unlockResults: jest.fn().mockResolvedValue({ id: 'exam-1', resultsLocked: false }),
-    register: jest.fn().mockResolvedValue({ id: 'reg-1' }),
-    listStudentRegistrations: jest.fn().mockResolvedValue({ items: [], total: 0 }),
-    recordResult: jest.fn().mockResolvedValue({ id: 'reg-1', status: 'RESULT_PASS' }),
   };
   const controller = new ExamsController(service as never);
   const user = {
@@ -50,8 +47,8 @@ describe('ExamsController', () => {
     await controller.create(user, createDto);
     expect(service.create).toHaveBeenCalledWith(user, createDto);
 
-    await controller.update(user, 'exam-1', { status: 'OPEN' });
-    expect(service.update).toHaveBeenCalledWith(user, 'exam-1', { status: 'OPEN' });
+    await controller.update(user, 'exam-1', { title: 'Updated Exam' });
+    expect(service.update).toHaveBeenCalledWith(user, 'exam-1', { title: 'Updated Exam' });
 
     await controller.remove(user, 'exam-1');
     expect(service.remove).toHaveBeenCalledWith(user, 'exam-1');
@@ -91,20 +88,5 @@ describe('ExamsController', () => {
 
     await controller.unlockResults(user, 'exam-1', { reason: 'Appeal' });
     expect(service.unlockResults).toHaveBeenCalledWith(user, 'exam-1', { reason: 'Appeal' });
-  });
-
-  it('delegates legacy v3 registration and result recording with the caller identity', async () => {
-    await controller.register(user, 'exam-1', { studentId: 'sp-1' });
-    expect(service.register).toHaveBeenCalledWith(user, 'exam-1', { studentId: 'sp-1' });
-
-    await controller.listStudentRegistrations(user, { studentId: 'sp-1', page: 1, limit: 20 });
-    expect(service.listStudentRegistrations).toHaveBeenCalledWith(user, 'sp-1', {
-      studentId: 'sp-1',
-      page: 1,
-      limit: 20,
-    });
-
-    await controller.recordResult(user, 'reg-1', { status: 'RESULT_PASS' });
-    expect(service.recordResult).toHaveBeenCalledWith(user, 'reg-1', { status: 'RESULT_PASS' });
   });
 });

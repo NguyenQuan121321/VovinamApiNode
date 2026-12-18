@@ -243,6 +243,18 @@ export class SettingsService {
         'System settings cannot store secret keys, passwords, credentials, or tokens',
       );
     }
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(value) ?? '';
+    } catch {
+      throw new BadRequestException('Setting value must be valid JSON');
+    }
+    if (Buffer.byteLength(serialized, 'utf8') > 8_192) {
+      throw new BadRequestException('Setting value must not exceed 8192 bytes');
+    }
+    if (this.exceedsJsonDepth(value, 0)) {
+      throw new BadRequestException('Setting value nesting depth exceeds maximum allowed (8)');
+    }
     if (name === 'tuition_exempt_min_level') {
       if (
         value !== null &&
@@ -253,6 +265,19 @@ export class SettingsService {
         );
       }
     }
+  }
+
+  private exceedsJsonDepth(value: unknown, depth: number): boolean {
+    if (depth > 8) {
+      return true;
+    }
+    if (Array.isArray(value)) {
+      return value.some((item) => this.exceedsJsonDepth(item, depth + 1));
+    }
+    if (value !== null && typeof value === 'object') {
+      return Object.values(value).some((entry) => this.exceedsJsonDepth(entry, depth + 1));
+    }
+    return false;
   }
 
   private serialize(row: {

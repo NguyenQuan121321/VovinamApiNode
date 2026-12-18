@@ -29,14 +29,18 @@ export const SECURITY_AUTH_EVENT_LIST = [
   'role_updated',
   'role_deleted',
   'permissions_updated',
+  'user_created',
+  'user_updated',
+  'user_deactivated',
   'settings_updated',
   'system_setting_created',
   'system_setting_updated',
   'system_setting_deleted',
+  'system_exported',
 ] as const;
 
 const SECRET_KEY_PATTERN =
-  /(secret|password|passwd|token|api[_-]?key|private[_-]?key|credential|encryption[_-]?key|jwt|webhook[_-]?secret|auth[_-]?key|access[_-]?key|client[_-]?secret|bearer|cert|pem)/i;
+  /(secret|password|passwd|token|api[_-]?key|private[_-]?key|credential|encryption[_-]?key|jwt|webhook[_-]?secret|auth[_-]?key|access[_-]?key|client[_-]?secret|bearer|cert|pem|cccd|id[_-]?number|captcha|passcode|otp|cookie)/i;
 
 const SECRET_VALUE_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i,
@@ -103,7 +107,11 @@ export function isSecretKeyName(key: string): boolean {
 }
 
 export function containsSecretValue(value: unknown, depth = 0): boolean {
-  if (depth > 8 || value === null || value === undefined) {
+  if (depth > 8) {
+    // Fail closed on deeply nested objects so attackers cannot hide secrets beyond depth 8.
+    return true;
+  }
+  if (value === null || value === undefined) {
     return false;
   }
   if (typeof value === 'string') {

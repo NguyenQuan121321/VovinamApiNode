@@ -25,6 +25,9 @@ export class SmtpMailSender implements MailPort {
       host: env.smtpHost,
       port: env.smtpPort,
       secure: env.smtpPort === 465,
+      ...(env.nodeEnv === 'production' || env.nodeEnv === 'staging'
+        ? { requireTLS: env.smtpPort !== 465 }
+        : {}),
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
       socketTimeout: 15_000,

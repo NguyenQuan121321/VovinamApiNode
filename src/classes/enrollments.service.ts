@@ -201,7 +201,7 @@ export class EnrollmentsService {
         success: true,
         detail: `enrollment:${created.id} student:${dto.studentId} class:${dto.classId}`,
       });
-      return this.serialize(created, caller.role, todayYmd);
+      return this.serialize(created, caller.role, todayYmd, scope.level);
     } catch (error) {
       if (isEnrollmentOverlapConstraintError(error) || isUniqueConstraintError(error) !== null) {
         throw new ConflictException('Student already has an overlapping enrollment in this class');
@@ -211,15 +211,16 @@ export class EnrollmentsService {
   }
 
   async getById(caller: AuthenticatedUser, enrollmentId: string): Promise<Record<string, unknown>> {
+    const scope = await this.scope.resolve(caller);
     const enrollment = await this.prisma.enrollment.findUnique({
       where: { id: enrollmentId },
       include: ENROLLMENT_INCLUDE,
     });
-    if (enrollment === null) {
+    if (enrollment === null || enrollment.student.deletedAt !== null) {
       throw new NotFoundException('Not found');
     }
     await this.scope.assertCanAccessClass(caller, enrollment.classId);
-    return this.serialize(enrollment, caller.role, getVietnamTodayDateString());
+    return this.serialize(enrollment, caller.role, getVietnamTodayDateString(), scope.level);
   }
 
   async list(
@@ -233,7 +234,7 @@ export class EnrollmentsService {
   }> {
     const scope = await this.scope.resolve(caller);
     const todayYmd = getVietnamTodayDateString();
-    const filters: Prisma.EnrollmentWhereInput[] = [];
+    const filters: Prisma.EnrollmentWhereInput[] = [{ student: { deletedAt: null } }];
 
     if (scope.level === 'PROVINCE') {
       if (scope.provinceId !== null) {
@@ -261,14 +262,7 @@ export class EnrollmentsService {
       }
       filters.push({ class: { clubId: scope.clubId } });
     } else if (scope.level === 'ASSIGNED') {
-      filters.push({
-        class: {
-          OR: [
-            { instructorId: caller.id },
-            ...(scope.clubIds.length > 0 ? [{ clubId: { in: scope.clubIds } }] : []),
-          ],
-        },
-      });
+      filters.push({ class: { instructorId: caller.id } });
     } else {
       if (scope.studentIds.length === 0) {
         return { items: [], total: 0, page: query.page, limit: query.limit };
@@ -317,7 +311,7 @@ export class EnrollmentsService {
       this.prisma.enrollment.count({ where }),
     ]);
     return {
-      items: enrollments.map((e) => this.serialize(e, caller.role, todayYmd)),
+      items: enrollments.map((e) => this.serialize(e, caller.role, todayYmd, scope.level)),
       total,
       page: query.page,
       limit: query.limit,
@@ -352,22 +346,36 @@ export class EnrollmentsService {
       throw new BadRequestException('leftOn must be after joinedOn');
     }
 
-    const entryAfterCutoff = await this.prisma.attendanceEntry.findFirst({
-      where: {
-        enrollmentId,
-        schedule: { sessionDate: { gte: leftOnDate } },
-      },
-      select: { scheduleId: true },
-    });
-    if (entryAfterCutoff !== null) {
-      throw new ConflictException('Cannot set leftOn on or before a date with attendance entries');
-    }
-
     try {
-      const updated = await this.prisma.enrollment.update({
-        where: { id: enrollmentId },
-        data: { leftAt: leftOnDate },
-        include: ENROLLMENT_INCLUDE,
+      const updated = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "classes" WHERE id = ${existing.classId}::uuid FOR UPDATE`;
+        const fresh = await tx.enrollment.findUnique({
+          where: { id: enrollmentId },
+          select: { id: true, cancelledAt: true },
+        });
+        if (fresh === null) {
+          throw new NotFoundException('Not found');
+        }
+        if (fresh.cancelledAt !== null) {
+          throw new ConflictException('Cancelled enrollment cannot be modified');
+        }
+        const entryAfterCutoff = await tx.attendanceEntry.findFirst({
+          where: {
+            enrollmentId,
+            schedule: { sessionDate: { gte: leftOnDate } },
+          },
+          select: { scheduleId: true },
+        });
+        if (entryAfterCutoff !== null) {
+          throw new ConflictException(
+            'Cannot set leftOn on or before a date with attendance entries',
+          );
+        }
+        return tx.enrollment.update({
+          where: { id: enrollmentId },
+          data: { leftAt: leftOnDate },
+          include: ENROLLMENT_INCLUDE,
+        });
       });
       this.audit.record({
         userId: caller.id,
@@ -375,7 +383,7 @@ export class EnrollmentsService {
         success: true,
         detail: `enrollment:${enrollmentId} leftOn:${dto.leftOn}`,
       });
-      return this.serialize(updated, caller.role, getVietnamTodayDateString());
+      return this.serialize(updated, caller.role, getVietnamTodayDateString(), scope.level);
     } catch (error) {
       if (isEnrollmentOverlapConstraintError(error)) {
         throw new ConflictException('Updated enrollment period overlaps another enrollment');
@@ -419,27 +427,40 @@ export class EnrollmentsService {
     }
 
     const todayYmd = getVietnamTodayDateString();
-    if (formatUtcDate(existing.enrolledAt) <= todayYmd) {
-      throw new ConflictException('Only future enrollments that have not started can be cancelled');
-    }
-
-    const entryCount = await this.prisma.attendanceEntry.count({
-      where: { enrollmentId },
-    });
-    if (entryCount > 0) {
-      throw new ConflictException(
-        'Cannot cancel an enrollment that already has attendance entries',
-      );
-    }
-
-    const updated = await this.prisma.enrollment.update({
-      where: { id: enrollmentId },
-      data: {
-        cancelledAt: new Date(),
-        cancelledBy: caller.id,
-        cancellationReason: trimmedReason,
-      },
-      include: ENROLLMENT_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "classes" WHERE id = ${existing.classId}::uuid FOR UPDATE`;
+      const fresh = await tx.enrollment.findUnique({
+        where: { id: enrollmentId },
+        select: { id: true, enrolledAt: true, cancelledAt: true },
+      });
+      if (fresh === null) {
+        throw new NotFoundException('Not found');
+      }
+      if (fresh.cancelledAt !== null) {
+        throw new ConflictException('Enrollment is already cancelled');
+      }
+      if (formatUtcDate(fresh.enrolledAt) <= todayYmd) {
+        throw new ConflictException(
+          'Only future enrollments that have not started can be cancelled',
+        );
+      }
+      const entryCount = await tx.attendanceEntry.count({
+        where: { enrollmentId },
+      });
+      if (entryCount > 0) {
+        throw new ConflictException(
+          'Cannot cancel an enrollment that already has attendance entries',
+        );
+      }
+      return tx.enrollment.update({
+        where: { id: enrollmentId },
+        data: {
+          cancelledAt: new Date(),
+          cancelledBy: caller.id,
+          cancellationReason: trimmedReason,
+        },
+        include: ENROLLMENT_INCLUDE,
+      });
     });
     this.audit.record({
       userId: caller.id,
@@ -447,7 +468,7 @@ export class EnrollmentsService {
       success: true,
       detail: `enrollment:${enrollmentId}`,
     });
-    return this.serialize(updated, caller.role, todayYmd);
+    return this.serialize(updated, caller.role, todayYmd, scope.level);
   }
 
   async batchTransfer(
@@ -721,6 +742,9 @@ export class EnrollmentsService {
   }
 
   private describeTransferError(error: unknown): string {
+    if (error instanceof NotFoundException) {
+      return 'Enrollment not found';
+    }
     if (isEnrollmentOverlapConstraintError(error) || isUniqueConstraintError(error) !== null) {
       return 'Student already has an overlapping enrollment in the target class';
     }
@@ -734,11 +758,12 @@ export class EnrollmentsService {
     enrollment: EnrollmentWithDetails,
     callerRole: string,
     todayYmd: string,
+    callerScopeLevel?: string,
   ): Record<string, unknown> {
     return {
       id: enrollment.id,
       studentId: enrollment.studentId,
-      student: serializeStudent(enrollment.student, callerRole),
+      student: serializeStudent(enrollment.student, callerRole, callerScopeLevel),
       classId: enrollment.classId,
       className: enrollment.class.name,
       classStatus: enrollment.class.status,

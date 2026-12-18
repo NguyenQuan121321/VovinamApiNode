@@ -1,5 +1,11 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
 import { ExamResultState, Prisma, ProposalStatus, ReviewState } from '@prisma/client';
+import {
+  CreateExamResultDto,
+  ImportExamResultRowDto,
+  UpdateExamResultDto,
+} from './dto/exam-results.dto';
 import { AuditService } from '../auth/audit/audit.service';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import type { ScopeService } from '../auth/scope/scope.service';
@@ -171,6 +177,11 @@ describe('ExamResultsService', () => {
 
     // Proposal mismatch -> 409
     prisma.beltExam.findFirst.mockResolvedValueOnce(makeExam());
+    prisma.examCandidate.findUnique.mockResolvedValueOnce({
+      id: 'cand-1',
+      approvalStatus: ReviewState.APPROVED,
+      targetRankId: 4,
+    });
     prisma.enrollment.findFirst.mockResolvedValueOnce({ id: 'enr-1' });
     prisma.promotionProposal.findUnique.mockResolvedValueOnce({
       id: 'prop-1',
@@ -194,6 +205,11 @@ describe('ExamResultsService', () => {
 
     // REJECTED finality blocks re-entry -> 409
     prisma.beltExam.findFirst.mockResolvedValueOnce(makeExam());
+    prisma.examCandidate.findUnique.mockResolvedValueOnce({
+      id: 'cand-1',
+      approvalStatus: ReviewState.APPROVED,
+      targetRankId: 4,
+    });
     prisma.enrollment.findFirst.mockResolvedValueOnce({ id: 'enr-1' });
     prisma.examResult.findUnique.mockResolvedValueOnce({
       id: 'old-res',
@@ -213,6 +229,11 @@ describe('ExamResultsService', () => {
 
     // Valid create computes totalScore
     prisma.beltExam.findFirst.mockResolvedValueOnce(makeExam());
+    prisma.examCandidate.findUnique.mockResolvedValueOnce({
+      id: 'cand-1',
+      approvalStatus: ReviewState.APPROVED,
+      targetRankId: 4,
+    });
     prisma.enrollment.findFirst.mockResolvedValueOnce({ id: 'enr-1' });
     prisma.examResult.findUnique.mockResolvedValueOnce(null);
     prisma.examResult.create.mockResolvedValueOnce(makeResultRow());
@@ -515,7 +536,11 @@ describe('ExamResultsService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     prisma.beltExam.findFirst.mockResolvedValueOnce(makeExam());
-    prisma.examCandidate.findUnique.mockResolvedValueOnce(null);
+    prisma.examCandidate.findUnique.mockResolvedValueOnce({
+      id: 'c-1',
+      approvalStatus: ReviewState.APPROVED,
+      targetRankId: 4,
+    });
     prisma.enrollment.findFirst.mockResolvedValueOnce(null);
     await expect(
       service.create(adminCaller, {
@@ -615,5 +640,73 @@ describe('ExamResultsService', () => {
       }),
     ).resolves.toMatchObject({ status: 'FAIL' });
     expect(prisma.beltHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('sanitizes unexpected DB errors and hides cross-province student existence in importResults', async () => {
+    prisma.beltExam.findFirst.mockResolvedValueOnce(makeExam({ provinceId: 'prov-1' }));
+    scope.resolve.mockResolvedValueOnce({ level: 'PROVINCE', provinceId: 'prov-1' });
+    prisma.studentProfile.findFirst
+      .mockResolvedValueOnce({ id: 'sp-foreign', status: 'ACTIVE', provinceId: 'prov-other' })
+      .mockResolvedValueOnce({ id: 'sp-ok', status: 'ACTIVE', provinceId: 'prov-1' });
+    prisma.examCandidate.findUnique.mockResolvedValueOnce({
+      approvalStatus: ReviewState.APPROVED,
+      targetRankId: 4,
+    });
+    prisma.examResult.findUnique.mockResolvedValueOnce(null);
+    prisma.enrollment.findFirst.mockResolvedValueOnce({ id: 'enr-1' });
+    prisma.examResult.create.mockRejectedValueOnce(new Error('raw prisma SQL constraint leak'));
+
+    const res = await service.importResults(adminCaller, {
+      examId: 'ex-1',
+      rows: [
+        {
+          studentCode: 'VS-FOREIGN',
+          quyenScore: 8,
+          theoryFitnessScore: 8,
+          basicScore: 8,
+          sparringScore: 8,
+        },
+        {
+          studentCode: 'VS-OK',
+          classId: 'cls-1',
+          quyenScore: 8,
+          theoryFitnessScore: 8,
+          basicScore: 8,
+          sparringScore: 8,
+        },
+      ],
+    });
+    expect(res.errors).toEqual([
+      { rowNumber: 1, studentCode: 'VS-FOREIGN', message: 'Student not found' },
+      { rowNumber: 2, studentCode: 'VS-OK', message: 'Failed to import exam result row' },
+    ]);
+  });
+
+  it('parses strict numeric score fields and rejects booleans/nulls/blanks', () => {
+    const createOk = plainToInstance(CreateExamResultDto, {
+      quyenScore: '8.5',
+      theoryFitnessScore: 7,
+      basicScore: '9',
+      sparringScore: 8,
+    });
+    expect(createOk.quyenScore).toBe(8.5);
+
+    const bad = plainToInstance(CreateExamResultDto, {
+      quyenScore: true,
+      theoryFitnessScore: '',
+      basicScore: null,
+      sparringScore: 'abc',
+    });
+    expect(Number.isNaN(bad.quyenScore)).toBe(true);
+    expect(Number.isNaN(bad.theoryFitnessScore)).toBe(true);
+    expect(Number.isNaN(bad.basicScore)).toBe(true);
+    expect(Number.isNaN(bad.sparringScore)).toBe(true);
+
+    const updateDto = plainToInstance(UpdateExamResultDto, { quyenScore: '9.5' });
+    expect(updateDto.quyenScore).toBe(9.5);
+    expect(updateDto.sparringScore).toBeUndefined();
+
+    const rowDto = plainToInstance(ImportExamResultRowDto, { sparringScore: '7.5' });
+    expect(rowDto.sparringScore).toBe(7.5);
   });
 });

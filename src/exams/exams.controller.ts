@@ -23,11 +23,8 @@ import {
   AddExamCandidatesDto,
   ApproveBeltExamDto,
   CreateBeltExamDto,
-  ExamResultDto,
   ListExamCandidatesQueryDto,
-  ListExamRegistrationsQueryDto,
   ListExamsQueryDto,
-  RegisterExamDto,
   RejectBeltExamDto,
   ReviewExamCandidatesDto,
   UnlockBeltExamResultsDto,
@@ -77,6 +74,7 @@ export class ExamsController {
 
   @Post('belt-exams/:id/actions/approve')
   @HttpCode(200)
+  @Roles('ADMIN')
   @RequirePermission('exams', 'A')
   approveExam(
     @CurrentUser() user: AuthenticatedUser,
@@ -88,6 +86,7 @@ export class ExamsController {
 
   @Post('belt-exams/:id/actions/reject')
   @HttpCode(200)
+  @Roles('ADMIN')
   @RequirePermission('exams', 'A')
   rejectExam(
     @CurrentUser() user: AuthenticatedUser,
@@ -159,37 +158,5 @@ export class ExamsController {
     @Body() dto: UnlockBeltExamResultsDto,
   ) {
     return this.exams.unlockResults(user, id, dto);
-  }
-
-  /** Legacy v3 STUDENT/PARENT registration (guard 7.3); issues EXAM_FEE invoice. */
-  @Post('belt-exams/:id/register')
-  @Roles('STUDENT', 'PARENT')
-  register(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param('id', ParseUuidPipe) id: string,
-    @Body() dto: RegisterExamDto,
-  ) {
-    return this.exams.register(user, id, dto);
-  }
-
-  /** Legacy v3 student exam registration history (guard 7.3). */
-  @Get('exam-registrations')
-  listStudentRegistrations(
-    @CurrentUser() user: AuthenticatedUser,
-    @Query() query: ListExamRegistrationsQueryDto,
-  ) {
-    return this.exams.listStudentRegistrations(user, query.studentId, query);
-  }
-
-  /** Legacy v3 registration result entry (ADMIN/INSTRUCTOR). */
-  @Post('exam-registrations/:id/result')
-  @Roles('ADMIN', 'INSTRUCTOR')
-  @HttpCode(200)
-  recordResult(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param('id', ParseUuidPipe) id: string,
-    @Body() dto: ExamResultDto,
-  ) {
-    return this.exams.recordResult(user, id, dto);
   }
 }

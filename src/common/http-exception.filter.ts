@@ -30,16 +30,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<RequestWithId>();
     const { status, message, data } = resolveHttpException(exception);
 
+    const safeUrl = (request.url ?? '').split('?')[0];
+
     if (status >= 500) {
       this.logger.error(
-        { err: exception, requestId: request.requestId, url: request.url },
+        { err: exception, requestId: request.requestId, url: safeUrl },
         'unhandled_exception',
       );
     } else {
-      this.logger.warn(
-        { requestId: request.requestId, url: request.url, status },
-        'request_failed',
-      );
+      this.logger.warn({ requestId: request.requestId, url: safeUrl, status }, 'request_failed');
     }
 
     response.status(status).json(envelope(data, status, message));

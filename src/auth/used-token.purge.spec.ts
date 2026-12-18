@@ -13,5 +13,6 @@ describe('UsedTokenPurgeJob', () => {
     // Purging is opportunistic: a database failure must not escape the interval.
     prisma.usedToken.deleteMany.mockRejectedValueOnce(new Error('db down'));
     await expect(job.onModuleInit()).resolves.toBeUndefined();
+    job.onModuleDestroy();
   });
 });

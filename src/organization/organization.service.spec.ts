@@ -28,7 +28,7 @@ describe('OrganizationService', () => {
             personId: 'per-1',
             clubId: 'c-1',
             status: 'ACTIVE',
-            person: { fullName: 'HLV A' },
+            person: { fullName: 'HLV A', userAccount: { id: 'u-inst-1' } },
           },
         ]),
       },
@@ -202,5 +202,20 @@ describe('OrganizationService', () => {
       sessionId: 's',
       jti: 'j',
     } as never);
+
+    (prisma.rolePermission as { findMany?: jest.Mock }).findMany = jest
+      .fn()
+      .mockResolvedValue([{ moduleCode: 'attendance' }]);
+    const restricted = await service.getLookups({
+      id: 'st2',
+      role: 'STUDENT',
+      roleId: 'r-stu',
+      sessionId: 's',
+      jti: 'j',
+    } as never);
+    expect(restricted['instructors']).toEqual([]);
+    expect(restricted['wards']).toEqual([]);
+    expect(restricted['venues']).toEqual([]);
+    expect(restricted['clubs']).toEqual([]);
   });
 });

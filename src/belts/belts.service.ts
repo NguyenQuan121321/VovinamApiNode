@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -94,7 +95,11 @@ export class BeltsService {
     return serializeBeltRank(rank);
   }
 
-  async create(dto: CreateBeltRankDto): Promise<Record<string, unknown>> {
+  async create(
+    dto: CreateBeltRankDto,
+    caller?: AuthenticatedUser,
+  ): Promise<Record<string, unknown>> {
+    await this.assertProvinceWriteScope(caller);
     const orderIndex = this.resolveOrderIndex(dto.orderIndex, dto.level, true);
     const isActive = this.resolveIsActive(dto.isActive, dto.status) ?? true;
     const rankGroup = dto.rankGroup ?? BeltRankGroup.LAM;
@@ -120,6 +125,7 @@ export class BeltsService {
         },
       });
       this.audit.record({
+        ...(caller !== undefined ? { userId: caller.id } : {}),
         event: 'belt_rank_created',
         success: true,
         detail: `belt_rank:${rank.id} code:${rank.code}`,
@@ -130,7 +136,12 @@ export class BeltsService {
     }
   }
 
-  async update(rankId: number, dto: UpdateBeltRankDto): Promise<Record<string, unknown>> {
+  async update(
+    rankId: number,
+    dto: UpdateBeltRankDto,
+    caller?: AuthenticatedUser,
+  ): Promise<Record<string, unknown>> {
+    await this.assertProvinceWriteScope(caller);
     const existing = await this.prisma.beltRank.findUnique({ where: { id: rankId } });
     if (existing === null) {
       throw new NotFoundException('Not found');
@@ -147,7 +158,13 @@ export class BeltsService {
     }
 
     const data: Prisma.BeltRankUpdateInput = {};
-    if (dto.code !== undefined) data.code = dto.code.trim();
+    if (dto.code !== undefined) {
+      const trimmedCode = dto.code.trim();
+      if (trimmedCode.length < 2 || trimmedCode.length > 30) {
+        throw new BadRequestException('Invalid belt rank code');
+      }
+      data.code = trimmedCode;
+    }
     if (dto.name !== undefined) {
       const trimmed = dto.name.trim();
       if (trimmed.length < 2) {
@@ -164,6 +181,7 @@ export class BeltsService {
     try {
       const rank = await this.prisma.beltRank.update({ where: { id: rankId }, data });
       this.audit.record({
+        ...(caller !== undefined ? { userId: caller.id } : {}),
         event: 'belt_rank_updated',
         success: true,
         detail: `belt_rank:${rankId}`,
@@ -174,19 +192,25 @@ export class BeltsService {
     }
   }
 
-  async remove(rankId: number): Promise<{ id: number; deleted: true }> {
+  async remove(rankId: number, caller?: AuthenticatedUser): Promise<{ id: number; deleted: true }> {
+    await this.assertProvinceWriteScope(caller);
     const existing = await this.prisma.beltRank.findUnique({ where: { id: rankId } });
     if (existing === null) {
       throw new NotFoundException('Not found');
     }
-    if (await this.isRankInUse(rankId)) {
-      throw new ConflictException(
-        'Cannot delete belt rank because it is referenced by existing records',
-      );
-    }
     try {
-      await this.prisma.beltRank.delete({ where: { id: rankId } });
+      await this.prisma.$transaction(async (tx) => {
+        if (await this.isRankInUse(rankId, tx)) {
+          throw new ConflictException(
+            'Cannot delete belt rank because it is referenced by existing records',
+          );
+        }
+        await tx.beltRank.delete({ where: { id: rankId } });
+      });
     } catch (error) {
+      if (error instanceof ConflictException) {
+        throw error;
+      }
       if (isForeignKeyRestrictError(error)) {
         throw new ConflictException(
           'Cannot delete belt rank because it is referenced by existing records',
@@ -195,6 +219,7 @@ export class BeltsService {
       throw error;
     }
     this.audit.record({
+      ...(caller !== undefined ? { userId: caller.id } : {}),
       event: 'belt_rank_deleted',
       success: true,
       detail: `belt_rank:${rankId} code:${existing.code}`,
@@ -202,36 +227,14 @@ export class BeltsService {
     return { id: rankId, deleted: true };
   }
 
-  /**
-   * Belt distribution report (matrix row 28): active students grouped by their
-   * current rank. Scoped via ScopeService (ADMIN: province, MASTER: assigned wards,
-   * INSTRUCTOR: currently enrolled students in classes they teach).
-   */
-  async distribution(caller: AuthenticatedUser): Promise<Record<string, unknown>> {
-    const scopeWhere = await this.scope.studentScopeWhere(caller);
-    const where: Prisma.StudentProfileWhereInput = { deletedAt: null, AND: [scopeWhere] };
-    const [grouped, ranks, unranked] = await Promise.all([
-      this.prisma.studentProfile.groupBy({
-        by: ['currentBeltRankId'],
-        where,
-        _count: { _all: true },
-      }),
-      this.prisma.beltRank.findMany({ orderBy: { orderIndex: 'asc' } }),
-      this.prisma.studentProfile.count({
-        where: { ...where, currentBeltRankId: null },
-      }),
-    ]);
-    const countByRank = new Map(grouped.map((row) => [row.currentBeltRankId, row._count._all]));
-    return {
-      distribution: ranks.map((rank) => ({
-        rankId: rank.id,
-        code: rank.code,
-        name: rank.name,
-        orderIndex: rank.orderIndex,
-        students: countByRank.get(rank.id) ?? 0,
-      })),
-      unrankedStudents: unranked,
-    };
+  private async assertProvinceWriteScope(caller?: AuthenticatedUser): Promise<void> {
+    if (caller === undefined) {
+      return;
+    }
+    const scope = await this.scope.resolve(caller);
+    if (scope.level !== 'PROVINCE') {
+      throw new ForbiddenException('Only PROVINCE admins can manage belt ranks');
+    }
   }
 
   private resolveOrderIndex(
@@ -278,16 +281,19 @@ export class BeltsService {
     return undefined;
   }
 
-  private async isRankInUse(rankId: number): Promise<boolean> {
+  private async isRankInUse(
+    rankId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
     const [students, exams, registrations, candidates, proposals, history] = await Promise.all([
-      this.prisma.studentProfile.count({ where: { currentBeltRankId: rankId } }),
-      this.prisma.beltExam.count({ where: { targetRankId: rankId } }),
-      this.prisma.examRegistration.count({
+      db.studentProfile.count({ where: { currentBeltRankId: rankId } }),
+      db.beltExam.count({ where: { targetRankId: rankId } }),
+      db.examRegistration.count({
         where: { OR: [{ currentRankId: rankId }, { targetRankId: rankId }] },
       }),
-      this.prisma.examCandidate.count({ where: { targetRankId: rankId } }),
-      this.prisma.promotionProposal.count({ where: { proposedRankId: rankId } }),
-      this.prisma.beltHistory.count({ where: { rankId } }),
+      db.examCandidate.count({ where: { targetRankId: rankId } }),
+      db.promotionProposal.count({ where: { proposedRankId: rankId } }),
+      db.beltHistory.count({ where: { rankId } }),
     ]);
     return students + exams + registrations + candidates + proposals + history > 0;
   }

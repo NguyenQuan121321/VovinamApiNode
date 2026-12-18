@@ -28,29 +28,25 @@ describe('LoginThrottleService (D1: Redis-only counter and lock)', () => {
   });
 
   it('reports no lock while the counter is below the threshold', async () => {
-    redis.get.mockResolvedValue('4');
-    redis.ttl.mockResolvedValue(123);
+    redis.eval.mockResolvedValue(0);
     expect(await service.lockRemainingSeconds('0901234567')).toBe(0);
-  });
-
-  it('reports the TTL as the countdown once the identifier is locked and heals negative TTL', async () => {
-    redis.get.mockResolvedValue(String(LOCK_THRESHOLD));
-    redis.ttl.mockResolvedValue(540);
-    expect(await service.lockRemainingSeconds('0901234567')).toBe(540);
-
-    redis.get.mockResolvedValue(String(LOCK_THRESHOLD));
-    redis.ttl.mockResolvedValue(-1);
-    redis.expire.mockResolvedValue(1);
-    expect(await service.lockRemainingSeconds('0901234567')).toBe(LOCK_WINDOW_SECONDS);
-    expect(redis.expire).toHaveBeenCalledWith(
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining("redis.call('PTTL'"),
+      1,
       REDIS_KEYS.authFail('0901234567'),
-      LOCK_WINDOW_SECONDS,
+      String(LOCK_THRESHOLD),
+      String(LOCK_WINDOW_SECONDS),
     );
   });
 
+  it('reports the TTL as the countdown once the identifier is locked', async () => {
+    redis.eval.mockResolvedValueOnce(540).mockResolvedValueOnce(LOCK_WINDOW_SECONDS);
+    expect(await service.lockRemainingSeconds('0901234567')).toBe(540);
+    expect(await service.lockRemainingSeconds('0901234567')).toBe(LOCK_WINDOW_SECONDS);
+  });
+
   it('treats a missing or expired key as unlocked', async () => {
-    redis.get.mockResolvedValue(null);
-    redis.ttl.mockResolvedValue(-2);
+    redis.eval.mockResolvedValue(0);
     expect(await service.lockRemainingSeconds('ghost@example.com')).toBe(0);
   });
 
@@ -93,6 +89,7 @@ describe('LoginThrottleService (D1: Redis-only counter and lock)', () => {
     await expect(service.failCount('user@example.com')).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+    redis.eval.mockRejectedValue(new Error('connection closed'));
     await expect(service.lockRemainingSeconds('user@example.com')).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );

@@ -93,6 +93,7 @@ describe('Organization controllers, DTOs & module', () => {
       create: jest.fn(),
       getById: jest.fn(),
       update: jest.fn(),
+      replace: jest.fn(),
       remove: jest.fn(),
       assignInstructor: jest.fn(),
       unassignInstructor: jest.fn(),
@@ -105,6 +106,16 @@ describe('Organization controllers, DTOs & module', () => {
     await ctrl.create(caller as never, { wardId: 'w-1', name: 'CLB A', address: '123 Street' });
     await ctrl.getById(caller as never, 'c-1');
     await ctrl.update(caller as never, 'c-1', { name: 'CLB B' });
+    await ctrl.replace(caller as never, 'c-1', {
+      wardId: 'w-1',
+      name: 'CLB C',
+      address: '12 Võ Đạo',
+    });
+    expect(svc.replace).toHaveBeenCalledWith(caller, 'c-1', {
+      wardId: 'w-1',
+      name: 'CLB C',
+      address: '12 Võ Đạo',
+    });
     await ctrl.remove(caller as never, 'c-1');
     await ctrl.assignInstructor(caller as never, 'c-1', { instructorId: 'i-1' });
     await ctrl.unassignInstructor(caller as never, 'c-1', 'i-1');

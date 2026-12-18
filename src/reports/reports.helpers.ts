@@ -80,10 +80,7 @@ export async function assertReportFiltersInScope(
       const count = await prisma.class.count({
         where: {
           club: { wardId: filters.wardId },
-          OR: [
-            { instructorId: caller.id },
-            ...(callerScope.clubIds.length > 0 ? [{ clubId: { in: callerScope.clubIds } }] : []),
-          ],
+          instructorId: caller.id,
         },
       });
       if (count === 0) throw new NotFoundException('Not found');

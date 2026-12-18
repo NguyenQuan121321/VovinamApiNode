@@ -4,8 +4,9 @@ Backend API for a legally registered Vovinam club: students (including minors), 
 
 - **Stack:** NestJS 11 + Prisma + PostgreSQL 16 + Redis (required since V20-01), in-process outbox
 - **Spec:** [`docs/PLAN.md`](docs/PLAN.md) is the single source of truth; the approved baselines in `docs/` (architecture, database, API) reconcile it against the code
-- **Status:** P0–P5 phases and the reconciliation/hardening tasks (TASK-00…TASK-05) are merged; see [`docs/FINAL_QA_REPORT.md`](docs/FINAL_QA_REPORT.md) and [`IMPLEMENTATION_PROGRESS.md`](IMPLEMENTATION_PROGRESS.md)
-- **V20 alignment:** V20-01 (2026-12-13) rewrote the schema to 51 tables, removed TOTP MFA and added the Redis provider. Decisions and open points: [`.agents/v20-alignment/DECISIONS_LOG.md`](.agents/v20-alignment/DECISIONS_LOG.md). Until V20-02 ships, ADMIN has no second factor.
+- **Frontend handoff:** [`docs/FRONTEND_INTEGRATION.md`](docs/FRONTEND_INTEGRATION.md) + committed [`openapi.json`](openapi.json) (**140 paths / 209 operations**, payment endpoints excluded per payment boundary)
+- **Status:** V20-01…V20-08 and post-merge security/logic/Swagger hardening are implemented; see [`IMPLEMENTATION_PROGRESS.md`](IMPLEMENTATION_PROGRESS.md)
+- **V20 alignment:** V20-01 (2026-12-13) rewrote the schema to 51 tables, removed TOTP MFA, and added Redis (`REDIS_URL`). V20-02 enabled Redis-backed CAPTCHA (`GET /api/v1/auth/captcha`), HTTP `423` lockouts, and dynamic VCEDAP permissions with 5-tier scope. Decisions: [`.agents/v20-alignment/DECISIONS_LOG.md`](.agents/v20-alignment/DECISIONS_LOG.md).
 
 ## Quickstart (local)
 

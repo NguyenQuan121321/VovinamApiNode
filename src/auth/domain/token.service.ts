@@ -96,17 +96,37 @@ export class TokenService {
       throw new jwt.JsonWebTokenError('invalid token');
     }
     const kid = decoded.header.kid ?? CURRENT_KID;
-    const secret =
-      kid === PREVIOUS_KID && this.env.jwtSecretPrevious !== undefined
-        ? this.env.jwtSecretPrevious
-        : this.env.jwtSecret;
     if (kid !== CURRENT_KID && kid !== PREVIOUS_KID) {
       throw new jwt.JsonWebTokenError('unknown key id');
     }
-    const payload = jwt.verify(token, secret, {
-      algorithms: [HS256],
-      issuer: this.env.jwtIssuer,
-    }) as JwtPayload;
+    if (kid === PREVIOUS_KID && this.env.jwtSecretPrevious === undefined) {
+      throw new jwt.JsonWebTokenError('unknown key id');
+    }
+    const primarySecret =
+      kid === PREVIOUS_KID && this.env.jwtSecretPrevious !== undefined
+        ? this.env.jwtSecretPrevious
+        : this.env.jwtSecret;
+    let payload: JwtPayload;
+    try {
+      payload = jwt.verify(token, primarySecret, {
+        algorithms: [HS256],
+        issuer: this.env.jwtIssuer,
+      }) as JwtPayload;
+    } catch (error) {
+      if (
+        kid === CURRENT_KID &&
+        this.env.jwtSecretPrevious !== undefined &&
+        error instanceof jwt.JsonWebTokenError &&
+        error.message === 'invalid signature'
+      ) {
+        payload = jwt.verify(token, this.env.jwtSecretPrevious, {
+          algorithms: [HS256],
+          issuer: this.env.jwtIssuer,
+        }) as JwtPayload;
+      } else {
+        throw error;
+      }
+    }
     if (payload.type !== expectedType) {
       throw new jwt.JsonWebTokenError('unexpected token type');
     }

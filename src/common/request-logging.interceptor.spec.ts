@@ -52,6 +52,28 @@ describe('RequestLoggingInterceptor', () => {
     expect(logger.info).not.toHaveBeenCalled();
   });
 
+  it('strips query strings from logged urls', () => {
+    const ctx = {
+      getHandler: () => (): unknown => undefined,
+      getClass: () => class Dummy {},
+      switchToHttp: () => ({
+        getRequest: () =>
+          ({
+            path: '/verify-email',
+            requestId: 'req-2',
+            method: 'GET',
+            originalUrl: '/api/v1/verify-email?token=supersecret',
+          }) as RequestWithId,
+        getResponse: () => ({ statusCode: 200 }),
+      }),
+    } as unknown as ExecutionContext;
+    interceptor.intercept(ctx, { handle: () => of('ok') }).subscribe();
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/api/v1/verify-email' }),
+      'http_request',
+    );
+  });
+
   it('lets errors propagate untouched (the exception filter logs them)', () => {
     const output: unknown[] = [];
     interceptor

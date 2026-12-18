@@ -81,4 +81,18 @@ describe('HttpExceptionFilter', () => {
     expect(res.body).toEqual({ code: 400, message: 'Bad request', data: null });
     expect(JSON.stringify(res.body)).not.toContain('internal-only');
   });
+
+  it('strips query parameters from logged request URLs to prevent token leaks', () => {
+    const res = makeResponse();
+    filter.catch(new UnauthorizedException(), {
+      switchToHttp: () => ({
+        getResponse: () => res,
+        getRequest: () => ({ requestId: 'req-q', url: '/api/v1/auth/reset?token=secret-jwt' }),
+      }),
+    } as Parameters<typeof filter.catch>[1]);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: '/api/v1/auth/reset' }),
+      'request_failed',
+    );
+  });
 });

@@ -7,7 +7,6 @@ describe('AttendanceController', () => {
     getById: jest.fn().mockResolvedValue({ id: 'entry-1' }),
     summary: jest.fn().mockResolvedValue({ total: 0 }),
     history: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
-    monthlyReport: jest.fn().mockResolvedValue([]),
   };
   const controller = new AttendanceController(service as never);
   const user = {
@@ -23,7 +22,7 @@ describe('AttendanceController', () => {
     jest.clearAllMocks();
   });
 
-  it('delegates list, detail, summary, history, and monthly report to AttendanceService', async () => {
+  it('delegates list, detail, summary, and history to AttendanceService', async () => {
     await controller.list(user, { page: 1, limit: 20, status: 'PRESENT' });
     expect(service.list).toHaveBeenCalledWith(user, { page: 1, limit: 20, status: 'PRESENT' });
 
@@ -39,8 +38,5 @@ describe('AttendanceController', () => {
       page: 1,
       limit: 20,
     });
-
-    await controller.monthlyReport(user, { month: '2026-09' });
-    expect(service.monthlyReport).toHaveBeenCalledWith(user, 9, 2026);
   });
 });

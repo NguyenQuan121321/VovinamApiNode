@@ -14,6 +14,7 @@ export type SerializableStudent = StudentProfile & {
 export function serializeStudent(
   profile: SerializableStudent,
   callerRole: CallerRole,
+  callerScopeLevel?: string,
 ): Record<string, unknown> {
   const base = {
     id: profile.id,
@@ -27,8 +28,8 @@ export function serializeStudent(
     clubId: profile.clubId ?? null,
     provinceId: profile.provinceId ?? null,
   };
-  if (callerRole === 'INSTRUCTOR') {
-    // Instructors see identity, belt and medical notes (plan 7.4) but no contacts.
+  if (callerScopeLevel === 'ASSIGNED' || callerRole === 'INSTRUCTOR') {
+    // Instructors and ASSIGNED-scope staff see identity, belt and medical notes (plan 7.4) but no contacts.
     return { ...base, medicalNotes: profile.medicalNotes };
   }
   return {

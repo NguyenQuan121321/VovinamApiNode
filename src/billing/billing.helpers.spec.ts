@@ -193,7 +193,7 @@ describe('billing.helpers', () => {
           clubIds: ['c-1'],
           classIds: [],
         }),
-      ).toEqual({ OR: [{ instructorId: 'u-1' }, { clubId: { in: ['c-1'] } }] });
+      ).toEqual({ instructorId: 'u-1' });
     });
   });
 });

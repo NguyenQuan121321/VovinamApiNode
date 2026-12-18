@@ -18,6 +18,8 @@ import {
 } from 'class-validator';
 import { PageDto } from '../../common/pagination.dto';
 
+const PG_INT4_MAX = 2_147_483_647;
+
 export class CreateBeltExamDto {
   @ApiPropertyOptional({
     description:
@@ -58,6 +60,7 @@ export class CreateBeltExamDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   targetRankId?: number;
 
   @ApiPropertyOptional({
@@ -68,6 +71,7 @@ export class CreateBeltExamDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   rankId?: number;
 
   @ApiPropertyOptional({
@@ -197,6 +201,7 @@ export class UpdateBeltExamDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   targetRankId?: number;
 
   @ApiPropertyOptional({
@@ -207,6 +212,7 @@ export class UpdateBeltExamDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   rankId?: number;
 
   @ApiPropertyOptional({ description: 'Exam fee in VND (integer).', example: 150000 })
@@ -243,16 +249,6 @@ export class UpdateBeltExamDto {
   @IsOptional()
   @IsDateString()
   registrationDeadline?: string;
-
-  @ApiPropertyOptional({
-    description:
-      'Lifecycle: DRAFT → OPEN → CLOSED → COMPLETED, or CANCELLED. Registration requires OPEN.',
-    enum: ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'],
-    example: 'OPEN',
-  })
-  @IsOptional()
-  @IsIn(['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED'])
-  status?: 'DRAFT' | 'OPEN' | 'CLOSED' | 'COMPLETED' | 'CANCELLED';
 
   @ApiPropertyOptional({ description: 'Organizing Province UUID.' })
   @IsOptional()
@@ -429,6 +425,7 @@ export class AddExamCandidatesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   targetRankId?: number;
 
   @ApiPropertyOptional({ description: 'Alias of targetRankId.' })
@@ -436,15 +433,8 @@ export class AddExamCandidatesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(PG_INT4_MAX)
   rankId?: number;
-
-  @ApiPropertyOptional({ description: 'Override exam fee in VND (defaults to exam feeAmount).' })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(1_000_000_000)
-  fee?: number;
 }
 
 export class ReviewExamCandidatesDto {

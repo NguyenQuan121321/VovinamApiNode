@@ -2,8 +2,10 @@ import { strFromU8, unzipSync } from 'fflate';
 import { buildXlsxWorkbook, sanitizeExcelCell } from './xlsx-builder';
 
 describe('xlsx-builder', () => {
-  it('neutralizes formula injection and binary values', () => {
+  it('neutralizes formula injection (including leading whitespace) and binary values', () => {
     expect(sanitizeExcelCell('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)");
+    expect(sanitizeExcelCell(' =SUM(A1:A2)')).toBe("' =SUM(A1:A2)");
+    expect(sanitizeExcelCell('\n+1234')).toBe("'\n+1234");
     expect(sanitizeExcelCell('+1234')).toBe("'+1234");
     expect(sanitizeExcelCell('-cmd')).toBe("'-cmd");
     expect(sanitizeExcelCell('@HYPERLINK("x")')).toBe('\'@HYPERLINK("x")');

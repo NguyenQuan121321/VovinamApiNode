@@ -1,15 +1,17 @@
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { getVietnamDateParts } from '../classes/vietnam-time';
 import { PrismaService } from '../prisma/prisma.service';
 
 const OVERDUE_CHECK_INTERVAL_MS = 24 * 3_600_000;
 
 /**
- * Daily invoice aging (plan 7.5): UNPAID invoices past their due date become
- * OVERDUE. PAID/CANCELLED/REFUNDED invoices are never touched, and the flip is
- * one-way — settlements only ever move OVERDUE to PAID.
+ * Daily invoice aging (plan 7.5): UNPAID invoices past their due date (in
+ * Asia/Ho_Chi_Minh calendar date) become OVERDUE. PAID/CANCELLED/REFUNDED
+ * invoices are never touched, and the flip is one-way — settlements only ever
+ * move OVERDUE to PAID.
  */
 @Injectable()
-export class OverdueInvoiceJob implements OnModuleInit {
+export class OverdueInvoiceJob implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
 
   constructor(private readonly prisma: PrismaService) {}
@@ -20,10 +22,19 @@ export class OverdueInvoiceJob implements OnModuleInit {
     this.timer.unref();
   }
 
+  onModuleDestroy(): void {
+    if (this.timer !== undefined) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+  }
+
   private async markOverdue(): Promise<void> {
     try {
+      const vnToday = getVietnamDateParts(new Date());
+      const vnTodayUtcMidnight = new Date(Date.UTC(vnToday.year, vnToday.month - 1, vnToday.day));
       await this.prisma.invoice.updateMany({
-        where: { status: 'UNPAID', dueDate: { lt: new Date() } },
+        where: { status: 'UNPAID', dueDate: { lt: vnTodayUtcMidnight } },
         data: { status: 'OVERDUE' },
       });
     } catch {

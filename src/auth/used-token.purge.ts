@@ -1,4 +1,4 @@
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 const PURGE_INTERVAL_MS = 6 * 3_600_000;
@@ -7,7 +7,7 @@ const RETENTION_MS = 7 * 86_400_000;
 
 /** Deletes consumed used_tokens rows past their retention window (plan 5.2 purge job). */
 @Injectable()
-export class UsedTokenPurgeJob implements OnModuleInit {
+export class UsedTokenPurgeJob implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
 
   constructor(private readonly prisma: PrismaService) {}
@@ -16,6 +16,13 @@ export class UsedTokenPurgeJob implements OnModuleInit {
     await this.purgeOnce();
     this.timer = setInterval(() => void this.purgeOnce(), PURGE_INTERVAL_MS);
     this.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer !== undefined) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
   }
 
   private async purgeOnce(): Promise<void> {

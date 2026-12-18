@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -178,11 +179,11 @@ export class ExamResultsService {
       where: { examId_studentId: { examId: dto.examId, studentId: dto.studentId } },
       select: { id: true, approvalStatus: true, targetRankId: true },
     });
-    if (candidate !== null && candidate.approvalStatus !== ReviewState.APPROVED) {
-      throw new ConflictException('Candidate is not APPROVED for this exam');
+    if (candidate === null || candidate.approvalStatus !== ReviewState.APPROVED) {
+      throw new ConflictException('Student is not an approved candidate for this exam');
     }
 
-    const effectiveRankId = candidate?.targetRankId ?? exam.targetRankId;
+    const effectiveRankId = candidate.targetRankId ?? exam.targetRankId;
     await this.validateEnrollmentAndProposal(this.prisma, {
       studentId: dto.studentId,
       classId: dto.classId,
@@ -296,21 +297,34 @@ export class ExamResultsService {
         : Number(existing.sparringScore);
     const totalScore = computeTotalScore(quyenScore, theoryFitnessScore, basicScore, sparringScore);
 
-    const updated = await this.prisma.examResult.update({
-      where: { id },
-      data: {
-        classId: nextClassId,
-        proposalId: nextProposalId,
-        quyenScore,
-        theoryFitnessScore,
-        basicScore,
-        sparringScore,
-        totalScore,
-        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
-        version: { increment: 1 },
-      },
-      include: RESULT_INCLUDE,
-    });
+    let updated: ResultWithDetails;
+    try {
+      updated = await this.prisma.$transaction(async (tx) => {
+        if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM "exam_results" WHERE id = ${id}::uuid FOR UPDATE`;
+        }
+        return tx.examResult.update({
+          where: { id, status: ExamResultState.PENDING },
+          data: {
+            classId: nextClassId,
+            proposalId: nextProposalId,
+            quyenScore,
+            theoryFitnessScore,
+            basicScore,
+            sparringScore,
+            totalScore,
+            ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+            version: { increment: 1 },
+          },
+          include: RESULT_INCLUDE,
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only PENDING exam results can be updated');
+      }
+      throw error;
+    }
 
     this.audit.record({
       userId: caller.id,
@@ -332,7 +346,19 @@ export class ExamResultsService {
     if (existing.beltHistory !== null) {
       throw new ConflictException('Cannot delete an exam result linked to belt history');
     }
-    await this.prisma.examResult.delete({ where: { id } });
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM "exam_results" WHERE id = ${id}::uuid FOR UPDATE`;
+        }
+        await tx.examResult.delete({ where: { id, status: ExamResultState.PENDING } });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only PENDING exam results can be deleted');
+      }
+      throw error;
+    }
     this.audit.record({
       userId: caller.id,
       event: 'exam_result_deleted',
@@ -355,6 +381,9 @@ export class ExamResultsService {
     await this.loadAccessibleResult(caller, id);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "exam_results" WHERE id = ${id}::uuid FOR UPDATE`;
+      }
       const existing = await tx.examResult.findUnique({
         where: { id },
         include: RESULT_INCLUDE,
@@ -469,6 +498,9 @@ export class ExamResultsService {
     await this.loadAccessibleResult(caller, id);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "exam_results" WHERE id = ${id}::uuid FOR UPDATE`;
+      }
       const existing = await tx.examResult.findUnique({
         where: { id },
         include: RESULT_INCLUDE,
@@ -594,6 +626,34 @@ export class ExamResultsService {
           });
           continue;
         }
+        // Scope-first anti-oracle check: out-of-scope students produce the exact same
+        // "Student not found" response as nonexistent studentCodes.
+        if (canManage) {
+          if (
+            callerScope.provinceId !== null &&
+            student.provinceId !== null &&
+            student.provinceId !== callerScope.provinceId
+          ) {
+            errors.push({
+              rowNumber: row.rowNumber,
+              studentCode: code,
+              message: 'Student not found',
+            });
+            continue;
+          }
+        } else {
+          try {
+            await this.ownership.assertCanAccess(caller, student.id);
+          } catch {
+            errors.push({
+              rowNumber: row.rowNumber,
+              studentCode: code,
+              message: 'Student not found',
+            });
+            continue;
+          }
+        }
+
         if (student.status !== 'ACTIVE') {
           errors.push({
             rowNumber: row.rowNumber,
@@ -616,18 +676,6 @@ export class ExamResultsService {
           continue;
         }
 
-        if (canManage) {
-          if (
-            callerScope.provinceId !== null &&
-            student.provinceId !== null &&
-            student.provinceId !== callerScope.provinceId
-          ) {
-            throw new NotFoundException('Not found');
-          }
-        } else {
-          await this.ownership.assertCanAccess(caller, student.id);
-        }
-
         const existingResult = await this.prisma.examResult.findUnique({
           where: { examId_studentId: { examId: dto.examId, studentId: student.id } },
           select: { id: true, status: true },
@@ -648,6 +696,37 @@ export class ExamResultsService {
         if (classId !== undefined) {
           if (!canManage) {
             await this.scope.assertCanAccessClass(caller, classId);
+          } else {
+            const clsRepo = (
+              this.prisma as unknown as {
+                class?: {
+                  findUnique?: (args: {
+                    where: { id: string };
+                    select: { club: { select: { ward: { select: { provinceId: boolean } } } } };
+                  }) => Promise<{ club: { ward: { provinceId: string } } | null } | null>;
+                };
+              }
+            ).class;
+            if (typeof clsRepo?.findUnique === 'function') {
+              const clsRow = await clsRepo.findUnique({
+                where: { id: classId },
+                select: { club: { select: { ward: { select: { provinceId: true } } } } },
+              });
+              const clsProv = clsRow?.club?.ward?.provinceId ?? null;
+              if (
+                clsRow === null ||
+                (callerScope.provinceId !== null &&
+                  clsProv !== null &&
+                  clsProv !== callerScope.provinceId)
+              ) {
+                errors.push({
+                  rowNumber: row.rowNumber,
+                  studentCode: code,
+                  message: 'Class not found',
+                });
+                continue;
+              }
+            }
           }
         } else {
           const enrollments = await this.prisma.enrollment.findMany({
@@ -717,7 +796,8 @@ export class ExamResultsService {
         });
         createdIds.push(created.id);
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to import exam result row';
+        const message =
+          error instanceof HttpException ? error.message : 'Failed to import exam result row';
         errors.push({ rowNumber: row.rowNumber, studentCode: code, message });
       }
     }

@@ -44,9 +44,45 @@ describe('TokenService', () => {
 
   it('verifies tokens signed with the previous key during rotation', () => {
     const rotated = makeService(true);
-    const legacy = makeService(false);
-    const oldToken = legacy.signAccessToken(user, 'sess-1');
+    const oldToken = jwt.sign(
+      { type: 'access', jti: 'j-old', sid: 'sess-old', pwdver: 1, role: 'STUDENT' },
+      PREVIOUS,
+      {
+        algorithm: 'HS256',
+        keyid: 'current',
+        subject: user.id,
+        issuer: 'vovinam-api',
+        expiresIn: 60,
+      },
+    );
     expect(() => rotated.verify(oldToken, 'access')).not.toThrow();
+
+    const taggedPrevious = jwt.sign(
+      { type: 'access', jti: 'j-prev', sid: 'sess-prev', pwdver: 1, role: 'STUDENT' },
+      PREVIOUS,
+      {
+        algorithm: 'HS256',
+        keyid: 'previous',
+        subject: user.id,
+        issuer: 'vovinam-api',
+        expiresIn: 60,
+      },
+    );
+    expect(() => rotated.verify(taggedPrevious, 'access')).not.toThrow();
+
+    const unconfigured = makeService(false);
+    const forgedPreviousWithCurrentSecret = jwt.sign(
+      { type: 'access', jti: 'j-forged', sid: 'sess-1', pwdver: 1, role: 'STUDENT' },
+      SECRET,
+      {
+        algorithm: 'HS256',
+        keyid: 'previous',
+        subject: user.id,
+        issuer: 'vovinam-api',
+        expiresIn: 60,
+      },
+    );
+    expect(() => unconfigured.verify(forgedPreviousWithCurrentSecret, 'access')).toThrow();
   });
 
   it('rejects tokens signed under an unknown key id', () => {

@@ -17,7 +17,7 @@ const MINOR_DOB = new Date('2014-05-01');
 const ADULT_DOB = new Date('1995-05-01');
 
 function makePrismaMock() {
-  return {
+  const client = {
     consentLog: {
       findFirst: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
@@ -30,8 +30,13 @@ function makePrismaMock() {
       updateMany: jest.fn(),
     },
     studentProfile: { findFirst: jest.fn() },
+    parentStudentLink: { findFirst: jest.fn().mockResolvedValue({ id: 'link-1' }) },
     $transaction: jest.fn(),
   };
+  client.$transaction.mockImplementation((cb: unknown) =>
+    typeof cb === 'function' ? (cb as (tx: unknown) => unknown)(client) : Promise.all(cb as []),
+  );
+  return client;
 }
 
 type PrismaMock = ReturnType<typeof makePrismaMock>;
@@ -138,6 +143,30 @@ describe('ConsentService', () => {
     prisma.consentLog.updateMany.mockResolvedValue({ count: 0 });
     await expect(
       service.revoke(studentUser, { purpose: 'MARKETING_NOTICE' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects proxy consent from non-PARENT staff even if ownership allows viewing the student', async () => {
+    const { service } = makeService(prisma);
+    const instructor = {
+      id: 'u-inst',
+      role: 'INSTRUCTOR',
+      sessionId: 's',
+      jti: 'j',
+    } as AuthenticatedUser;
+    prisma.studentProfile.findFirst.mockResolvedValue({ userId: 'u-student', dob: MINOR_DOB });
+    await expect(
+      service.grant(instructor, { purpose: 'MEDIA_USAGE', studentId: 'sp-minor' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.consentLog.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects proxy consent when parent-student link is not verified', async () => {
+    const { service } = makeService(prisma);
+    prisma.studentProfile.findFirst.mockResolvedValue({ userId: 'u-student', dob: MINOR_DOB });
+    prisma.parentStudentLink.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      service.grant(parent, { purpose: 'MEDIA_USAGE', studentId: 'sp-minor' }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 

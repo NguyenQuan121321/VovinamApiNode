@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ActivityState, Prisma, type Class } from '@prisma/client';
+import { ActivityState, Prisma, ScheduleState } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../auth/audit/audit.service';
 import { ScopeService } from '../auth/scope/scope.service';
@@ -21,14 +21,8 @@ import {
   getVietnamTodayDateString,
   parseIsoDateToUtcMidnight,
 } from './vietnam-time';
-import { parseHhMm } from './time';
 import { serializeClass } from './serialize-class';
-import type {
-  CreateClassDto,
-  CreateScheduleDto,
-  ListClassesQueryDto,
-  UpdateClassDto,
-} from './dto/classes.dto';
+import type { CreateClassDto, ListClassesQueryDto, UpdateClassDto } from './dto/classes.dto';
 
 const CLASS_DETAIL_INCLUDE = {
   schedules: true,
@@ -200,6 +194,7 @@ export class ClassesService {
     const instructorUserId = await this.resolveActiveClubInstructorUserId(
       dto.instructorId,
       dto.clubId,
+      scope.provinceId,
     );
     const slots = validateScheduleSlots(dto.scheduleSlots);
 
@@ -224,7 +219,10 @@ export class ClassesService {
           status: dto.status ?? 'ACTIVE',
           ...(slots === undefined
             ? {}
-            : { scheduleSlots: slots as unknown as Prisma.InputJsonValue }),
+            : {
+                scheduleSlots:
+                  slots === null ? Prisma.JsonNull : (slots as unknown as Prisma.InputJsonValue),
+              }),
         },
         include: CLASS_DETAIL_INCLUDE,
       });
@@ -259,6 +257,7 @@ export class ClassesService {
       select: {
         id: true,
         clubId: true,
+        instructorId: true,
         club: { select: { ward: { select: { provinceId: true } } } },
       },
     });
@@ -271,6 +270,7 @@ export class ClassesService {
       nextInstructorUserId = await this.resolveActiveClubInstructorUserId(
         dto.instructorId,
         existing.clubId,
+        scope.provinceId,
       );
     }
 
@@ -319,7 +319,7 @@ export class ClassesService {
         }
       }
 
-      return tx.class.update({
+      const updatedClass = await tx.class.update({
         where: { id: classId },
         data: {
           ...(dto.name === undefined ? {} : { name: dto.name }),
@@ -338,6 +338,25 @@ export class ClassesService {
         },
         include: CLASS_DETAIL_INCLUDE,
       });
+
+      if (nextInstructorUserId !== undefined && nextInstructorUserId !== existing.instructorId) {
+        const scheduleRepo = tx.trainingSchedule as unknown as {
+          updateMany?: (args: Prisma.TrainingScheduleUpdateManyArgs) => Promise<unknown>;
+        };
+        if (typeof scheduleRepo?.updateMany === 'function') {
+          const todayUtc = parseIsoDateToUtcMidnight(getVietnamTodayDateString());
+          await scheduleRepo.updateMany({
+            where: {
+              classId,
+              sessionDate: { gte: todayUtc },
+              status: ScheduleState.SCHEDULED,
+              sessions: { none: { status: 'CLOSED' } },
+            },
+            data: { instructorId: nextInstructorUserId },
+          });
+        }
+      }
+      return updatedClass;
     });
 
     this.audit.record({
@@ -421,83 +440,6 @@ export class ClassesService {
     return { id: classId, deleted: true };
   }
 
-  async addSchedule(
-    caller: AuthenticatedUser,
-    classId: string,
-    dto: CreateScheduleDto,
-  ): Promise<Record<string, unknown>> {
-    await this.scope.assertCanAccessClass(caller, classId);
-    const scope = await this.scope.resolve(caller);
-    if (scope.level !== 'PROVINCE' && scope.level !== 'WARD' && scope.level !== 'CLUB') {
-      throw new ForbiddenException('Forbidden');
-    }
-
-    const start = parseHhMm(dto.startTime);
-    const end = parseHhMm(dto.endTime);
-    if (start.getTime() >= end.getTime()) {
-      throw new BadRequestException('Start time must be before end time');
-    }
-    if (dto.effectiveTo !== undefined && new Date(dto.effectiveTo) < new Date(dto.effectiveFrom)) {
-      throw new BadRequestException('Effective end date must not precede the start date');
-    }
-    const schedule = await this.prisma.classSchedule.create({
-      data: {
-        classId,
-        weekday: dto.weekday,
-        startTime: start,
-        endTime: end,
-        effectiveFrom: new Date(dto.effectiveFrom),
-        effectiveTo: dto.effectiveTo === undefined ? undefined : new Date(dto.effectiveTo),
-      },
-    });
-    return { id: schedule.id, classId: schedule.classId };
-  }
-
-  async removeSchedule(
-    caller: AuthenticatedUser,
-    classId: string,
-    scheduleId: string,
-  ): Promise<{ removed: boolean }> {
-    await this.scope.assertCanAccessClass(caller, classId);
-    const scope = await this.scope.resolve(caller);
-    if (scope.level !== 'PROVINCE' && scope.level !== 'WARD' && scope.level !== 'CLUB') {
-      throw new ForbiddenException('Forbidden');
-    }
-
-    const schedule = await this.prisma.classSchedule.findFirst({
-      where: { id: scheduleId, classId },
-      select: { id: true },
-    });
-    if (schedule === null) {
-      throw new NotFoundException('Not found');
-    }
-    await this.prisma.classSchedule.delete({ where: { id: scheduleId } });
-    return { removed: true };
-  }
-
-  /**
-   * Shared gate for management surfaces (attendance sessions and records):
-   * ADMIN/MASTER within unit scope, INSTRUCTOR only on classes they teach — a
-   * foreign class answers 404 so ids cannot be probed (plan 7.3 semantics).
-   */
-  async assertManageable(caller: AuthenticatedUser, classId: string): Promise<Class> {
-    const cls = await this.prisma.class.findUnique({ where: { id: classId } });
-    if (cls === null) {
-      throw new NotFoundException('Not found');
-    }
-    if (caller.role === 'INSTRUCTOR') {
-      if (cls.instructorId !== caller.id) {
-        throw new NotFoundException('Not found');
-      }
-      return cls;
-    }
-    if (caller.role === 'ADMIN' || caller.role === 'MASTER') {
-      await this.scope.assertCanAccessClass(caller, classId);
-      return cls;
-    }
-    throw new NotFoundException('Not found');
-  }
-
   private resolveVenueIdInput(
     defaultVenueId: string | undefined,
     venueId: string | undefined,
@@ -539,6 +481,7 @@ export class ClassesService {
   private async resolveActiveClubInstructorUserId(
     instructorOrUserId: string,
     clubId: string | null,
+    callerProvinceId: string | null,
   ): Promise<string> {
     const user = await this.prisma.user.findFirst({
       where: {
@@ -552,6 +495,7 @@ export class ClassesService {
         id: true,
         role: true,
         isActive: true,
+        provinceId: true,
         roleRef: { select: { code: true } },
         person: {
           select: {
@@ -568,6 +512,14 @@ export class ClassesService {
       },
     });
     if (user === null) {
+      throw new NotFoundException('Not found');
+    }
+    if (
+      callerProvinceId !== null &&
+      user.provinceId !== undefined &&
+      user.provinceId !== null &&
+      user.provinceId !== callerProvinceId
+    ) {
       throw new NotFoundException('Not found');
     }
     const roleCode = user.roleRef?.code ?? user.role;

@@ -60,7 +60,10 @@ describe('NotificationsService', () => {
     const result = await service.listMine(user, { page: 2, limit: 10 });
     expect(prisma.notification.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ userId: user.id }, { recipients: { some: { userId: user.id } } }] },
+        where: {
+          channel: 'INAPP',
+          OR: [{ userId: user.id }, { recipients: { some: { userId: user.id } } }],
+        },
         skip: 10,
         take: 10,
       }),
@@ -93,6 +96,7 @@ describe('NotificationsService', () => {
     expect(prisma.notification.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          channel: 'INAPP',
           OR: [
             { userId: user.id, readAt: null },
             { recipients: { some: { userId: user.id, readAt: null } } },
@@ -108,9 +112,12 @@ describe('NotificationsService', () => {
     expect(first.id).toBe('n-fan');
     expect(first.readAt).toBeInstanceOf(Date);
 
-    const existingRead = new Date('2026-12-18T01:00:00Z');
+    const existingRead = new Date('2026-09-18T01:00:00Z');
     prisma.notificationRecipient.updateMany.mockResolvedValueOnce({ count: 0 });
-    prisma.notificationRecipient.findUnique.mockResolvedValueOnce({ readAt: existingRead });
+    prisma.notificationRecipient.findUnique.mockResolvedValueOnce({
+      readAt: existingRead,
+      notification: { channel: 'INAPP' },
+    });
     const second = await service.markRead(user, 'n-fan');
     expect(second).toEqual({ id: 'n-fan', readAt: existingRead });
   });
@@ -119,7 +126,9 @@ describe('NotificationsService', () => {
     prisma.notification.updateMany.mockResolvedValue({ count: 1 });
     const result = await service.markRead(user, 'n-1');
     expect(prisma.notification.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'n-1', userId: user.id, readAt: null } }),
+      expect.objectContaining({
+        where: { id: 'n-1', userId: user.id, channel: 'INAPP', readAt: null },
+      }),
     );
     expect(result.id).toBe('n-1');
     expect(result.readAt).toBeInstanceOf(Date);
@@ -138,8 +147,19 @@ describe('NotificationsService', () => {
     prisma.notification.findFirst.mockResolvedValue(null);
     await expect(service.markRead(user, 'n-foreign')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.notification.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'n-foreign', userId: user.id } }),
+      expect.objectContaining({ where: { id: 'n-foreign', userId: user.id, channel: 'INAPP' } }),
     );
+  });
+
+  it('rejects EMAIL outbox recipient rows from markRead', async () => {
+    prisma.notificationRecipient.updateMany.mockResolvedValue({ count: 0 });
+    prisma.notificationRecipient.findUnique.mockResolvedValueOnce({
+      readAt: new Date('2026-09-18T01:00:00Z'),
+      notification: { channel: 'EMAIL' },
+    });
+    prisma.notification.updateMany.mockResolvedValue({ count: 0 });
+    prisma.notification.findFirst.mockResolvedValue(null);
+    await expect(service.markRead(user, 'n-email')).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('marks all unread recipient and direct notifications read in one transaction', async () => {

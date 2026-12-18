@@ -209,4 +209,31 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/MAIL_LOG_FILE/);
   });
+
+  it('requires valid duration strings, staging encryption key, and strict http(s) CORS origins', () => {
+    expect(() => validateEnv({ ...valid, ACCESS_TOKEN_TTL: '15minutes' })).toThrow(
+      /ACCESS_TOKEN_TTL/,
+    );
+    expect(() => validateEnv({ ...valid, REFRESH_TOKEN_TTL: 'never' })).toThrow(
+      /REFRESH_TOKEN_TTL/,
+    );
+    expect(() => validateEnv({ ...valid, LOGIN_LOCKOUT_DURATION: 'abc' })).toThrow(
+      /LOGIN_LOCKOUT_DURATION/,
+    );
+
+    expect(() => validateEnv({ ...valid, NODE_ENV: 'staging' })).toThrow(/APP_ENCRYPTION_KEY/);
+    expect(() =>
+      validateEnv({ ...valid, NODE_ENV: 'staging', APP_ENCRYPTION_KEY: 'a'.repeat(64) }),
+    ).not.toThrow();
+
+    expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: '*' })).toThrow(
+      /CORS_ALLOWED_ORIGINS/,
+    );
+    expect(() =>
+      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://app.example.com/path' }),
+    ).toThrow(/CORS_ALLOWED_ORIGINS/);
+    expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'ftp://app.example.com' })).toThrow(
+      /CORS_ALLOWED_ORIGINS/,
+    );
+  });
 });

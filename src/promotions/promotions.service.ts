@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -107,6 +108,10 @@ export class PromotionsService {
     caller: AuthenticatedUser,
     dto: CreatePromotionProposalDto,
   ): Promise<Record<string, unknown>> {
+    const callerScope = await this.scope.resolve(caller);
+    if (callerScope.level === 'SELF') {
+      throw new ForbiddenException('Forbidden');
+    }
     const proposedRankId = this.resolveRankId(dto.proposedRankId, dto.rankId, true);
     const note = (dto.note ?? dto.reason)?.trim();
 
@@ -272,18 +277,25 @@ export class PromotionsService {
         : {}),
     };
 
-    const updated = await this.prisma.promotionProposal.update({
-      where: { id },
-      data,
-      include: PROPOSAL_INCLUDE,
-    });
-    this.audit.record({
-      userId: caller.id,
-      event: 'proposal_updated',
-      success: true,
-      detail: `proposal:${id}`,
-    });
-    return serializeProposal(updated);
+    try {
+      const updated = await this.prisma.promotionProposal.update({
+        where: { id, status: ProposalStatus.PENDING },
+        data,
+        include: PROPOSAL_INCLUDE,
+      });
+      this.audit.record({
+        userId: caller.id,
+        event: 'proposal_updated',
+        success: true,
+        detail: `proposal:${id}`,
+      });
+      return serializeProposal(updated);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only pending proposals can be edited');
+      }
+      throw error;
+    }
   }
 
   async remove(caller: AuthenticatedUser, id: string): Promise<{ id: string; deleted: true }> {
@@ -300,8 +312,13 @@ export class PromotionsService {
       );
     }
     try {
-      await this.prisma.promotionProposal.delete({ where: { id } });
+      await this.prisma.promotionProposal.delete({
+        where: { id, status: ProposalStatus.PENDING },
+      });
     } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('Only pending proposals can be deleted');
+      }
       if (isForeignKeyRestrictError(error)) {
         throw new ConflictException(
           'Cannot delete promotion proposal because it is referenced by existing records',
@@ -373,11 +390,16 @@ export class PromotionsService {
     }
 
     await this.scope.assertCanAccessClass(caller, dto.classId);
+    const callerScope = await this.scope.resolve(caller);
+    const scopeFilter = this.buildScopeWhere(caller.id, callerScope);
+    if (scopeFilter === null) {
+      throw new NotFoundException('Not found');
+    }
 
     const todayYmd = getVietnamTodayDateString();
     const updatedItems = await this.prisma.$transaction(async (tx) => {
       const proposals = await tx.promotionProposal.findMany({
-        where: { id: { in: uniqueIds } },
+        where: { AND: [{ id: { in: uniqueIds } }, scopeFilter] },
         include: PROPOSAL_INCLUDE,
       });
       if (proposals.length !== uniqueIds.length) {
@@ -472,6 +494,9 @@ export class PromotionsService {
     const todayYmd = getVietnamTodayDateString();
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "promotion_proposals" WHERE id = ${id}::uuid FOR UPDATE`;
+      }
       const proposal = await tx.promotionProposal.findUnique({
         where: { id },
         include: PROPOSAL_INCLUDE,

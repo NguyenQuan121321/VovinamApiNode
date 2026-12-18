@@ -14,12 +14,7 @@ import { validatePasswordPolicy } from './domain/password-policy';
 import { isValidPhone, normalizePhone } from './domain/identifier';
 import { ScopeService, SYSTEM_ROLE_SCOPE, validateRoleScopeInvariant } from './scope/scope.service';
 import type { AuthenticatedUser } from './guards/authenticated-request';
-import type {
-  CreateUserDto,
-  ListAuditLogQueryDto,
-  ListUsersQueryDto,
-  UpdateUserDto,
-} from './dto/users.dto';
+import type { CreateUserDto, ListUsersQueryDto, UpdateUserDto } from './dto/users.dto';
 
 const PAGE_MAX = 100;
 const LEGACY_ENUM_SET = new Set<string>(['ADMIN', 'INSTRUCTOR', 'STUDENT', 'PARENT']);
@@ -133,6 +128,14 @@ export class AdminUsersService {
     if (role.code === 'ADMIN' && caller.role !== 'ADMIN') {
       throw new ForbiddenException('Forbidden');
     }
+    if (
+      role.code === 'ADMIN' &&
+      dto.managesGlobalRoles === true &&
+      caller.managesGlobalRoles !== true
+    ) {
+      throw new ForbiddenException('Forbidden');
+    }
+    await this.assertCallerCanGrantRole(caller, role.id);
     if (dto.managesGlobalRoles === true && role.code !== 'ADMIN') {
       throw new BadRequestException('Only ADMIN accounts may hold managesGlobalRoles');
     }
@@ -143,7 +146,8 @@ export class AdminUsersService {
       dto.scopeLevel,
       { wardId: dto.wardId, wardIds: dto.wardIds, clubId: dto.clubId },
     );
-    await this.assertCanAssignScope(caller, {
+    const callerScope = await this.scope.resolve(caller);
+    await this.assertCanAssignScope(callerScope, {
       scopeLevel: effectiveScope,
       provinceId,
       wardIds: wardList ?? [],
@@ -173,7 +177,7 @@ export class AdminUsersService {
 
     const linkedProfile =
       dto.profileId !== undefined
-        ? await this.resolveVerifiedProfile(dto.profileId, role.code, provinceId)
+        ? await this.resolveVerifiedProfile(callerScope, dto.profileId, role.code, provinceId)
         : null;
 
     const fullName = (dto.fullName?.trim() || dto.email.split('@')[0] || dto.email).slice(0, 150);
@@ -342,6 +346,9 @@ export class AdminUsersService {
     if (nextRole.code === 'ADMIN' && caller.role !== 'ADMIN') {
       throw new ForbiddenException('Forbidden');
     }
+    if (roleChanged) {
+      await this.assertCallerCanGrantRole(caller, nextRole.id);
+    }
     if (dto.managesGlobalRoles === true && nextRole.code !== 'ADMIN') {
       throw new BadRequestException('Only ADMIN accounts may hold managesGlobalRoles');
     }
@@ -352,28 +359,49 @@ export class AdminUsersService {
     const existingMasterWardIds = (existing.person?.masterProfile?.masterWards ?? []).map(
       (w) => w.wardId,
     );
+    const targetAllowsWards =
+      dto.scopeLevel === 'WARD' || (dto.scopeLevel === undefined && nextRole.code === 'MASTER');
+    const targetAllowsClub =
+      dto.scopeLevel === 'CLUB' ||
+      dto.scopeLevel === 'ASSIGNED' ||
+      (dto.scopeLevel === undefined && nextRole.code === 'INSTRUCTOR');
+    const clearStaleUnitsOnTransition = roleChanged || dto.scopeLevel !== undefined;
+
     const nextProvinceId = dto.provinceId !== undefined ? dto.provinceId : existing.provinceId;
-    const nextClubId = dto.clubId !== undefined ? dto.clubId : existing.clubId;
-    const nextWardId = wardList !== undefined ? (wardList[0] ?? null) : existing.wardId;
+    const nextClubId =
+      dto.clubId !== undefined
+        ? dto.clubId
+        : clearStaleUnitsOnTransition && !targetAllowsClub
+          ? null
+          : existing.clubId;
+    const nextWardId =
+      wardList !== undefined
+        ? (wardList[0] ?? null)
+        : clearStaleUnitsOnTransition && !targetAllowsWards
+          ? null
+          : existing.wardId;
     const nextWardIds =
       wardList !== undefined
         ? wardList
-        : existingMasterWardIds.length > 0
-          ? existingMasterWardIds
-          : existing.wardId !== null
-            ? [existing.wardId]
-            : [];
+        : clearStaleUnitsOnTransition && !targetAllowsWards
+          ? []
+          : existingMasterWardIds.length > 0
+            ? existingMasterWardIds
+            : existing.wardId !== null
+              ? [existing.wardId]
+              : [];
 
     const effectiveScope = validateRoleScopeInvariant(
       { roleCode: nextRole.code, isSystem: nextRole.isSystem },
-      dto.scopeLevel ?? existing.scopeLevel ?? undefined,
+      dto.scopeLevel ?? (roleChanged ? undefined : (existing.scopeLevel ?? undefined)),
       {
         wardId: nextWardId,
         wardIds: nextWardIds,
         clubId: nextClubId,
       },
     );
-    await this.assertCanAssignScope(caller, {
+    const callerScope = await this.scope.resolve(caller);
+    await this.assertCanAssignScope(callerScope, {
       scopeLevel: effectiveScope,
       provinceId: nextProvinceId,
       wardIds: nextWardIds,
@@ -418,6 +446,7 @@ export class AdminUsersService {
     const linkedProfile =
       dto.profileId !== undefined
         ? await this.resolveVerifiedProfile(
+            callerScope,
             dto.profileId,
             nextRole.code,
             nextProvinceId,
@@ -572,25 +601,6 @@ export class AdminUsersService {
       detail: `user:${userId}`,
     });
     return { id: userId, deactivated: true };
-  }
-
-  async listAuditLog(query: ListAuditLogQueryDto): Promise<Record<string, unknown>> {
-    const page = query.page ?? 1;
-    const limit = Math.min(query.limit ?? 20, PAGE_MAX);
-    const where: Prisma.AuditLogWhereInput = {
-      ...(query.userId === undefined || query.userId === '' ? {} : { userId: query.userId }),
-      ...(query.event === undefined || query.event === '' ? {} : { event: query.event }),
-    };
-    const [total, items] = await this.prisma.$transaction([
-      this.prisma.auditLog.count({ where }),
-      this.prisma.auditLog.findMany({
-        where,
-        orderBy: { id: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-    ]);
-    return { items, total, page, limit };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -761,8 +771,44 @@ export class AdminUsersService {
     }
   }
 
-  private async assertCanAssignScope(
+  private async assertCallerCanGrantRole(
     caller: AuthenticatedUser,
+    targetRoleId: string,
+  ): Promise<void> {
+    if (caller.role === 'ADMIN' || caller.managesGlobalRoles === true) {
+      return;
+    }
+    const permRepo = (
+      this.prisma as unknown as {
+        rolePermission?: {
+          findMany: (args: {
+            where: { roleId: string };
+            select: { moduleCode: true; action: true };
+          }) => Promise<Array<{ moduleCode: string; action: string }>>;
+        };
+      }
+    ).rolePermission;
+    if (permRepo === undefined || caller.roleId === undefined || caller.roleId === null) {
+      return;
+    }
+    const [callerPerms, targetPerms] = await Promise.all([
+      permRepo.findMany({
+        where: { roleId: caller.roleId },
+        select: { moduleCode: true, action: true },
+      }),
+      permRepo.findMany({
+        where: { roleId: targetRoleId },
+        select: { moduleCode: true, action: true },
+      }),
+    ]);
+    const held = new Set(callerPerms.map((p) => `${p.moduleCode}:${p.action}`));
+    if (targetPerms.some((p) => !held.has(`${p.moduleCode}:${p.action}`))) {
+      throw new ForbiddenException('Cannot assign a role holding permissions you do not hold');
+    }
+  }
+
+  private async assertCanAssignScope(
+    callerScope: Awaited<ReturnType<ScopeService['resolve']>>,
     target: {
       scopeLevel: string;
       provinceId: string | null;
@@ -770,7 +816,6 @@ export class AdminUsersService {
       clubId: string | null;
     },
   ): Promise<void> {
-    const callerScope = await this.scope.resolve(caller);
     if (callerScope.level === 'PROVINCE') {
       if (callerScope.provinceId !== null && target.provinceId !== callerScope.provinceId) {
         throw new NotFoundException('Not found');
@@ -814,6 +859,7 @@ export class AdminUsersService {
   }
 
   private async resolveVerifiedProfile(
+    callerScope: Awaited<ReturnType<ScopeService['resolve']>>,
     profileId: string,
     roleCode: string,
     provinceId: string | null,
@@ -827,10 +873,50 @@ export class AdminUsersService {
     if (roleCode === 'STUDENT') {
       const student = await this.prisma.studentProfile.findFirst({
         where: { id: profileId, deletedAt: null },
-        select: { id: true, userId: true, personId: true },
+        select: {
+          id: true,
+          userId: true,
+          personId: true,
+          provinceId: true,
+          clubId: true,
+          club: { select: { wardId: true, ward: { select: { provinceId: true } } } },
+        },
       });
       if (student === null) {
         throw new NotFoundException('Student profile not found');
+      }
+      if (
+        callerScope.provinceId !== null &&
+        ((student.provinceId !== undefined &&
+          student.provinceId !== null &&
+          student.provinceId !== callerScope.provinceId) ||
+          (student.club !== undefined &&
+            student.club !== null &&
+            student.club.ward.provinceId !== callerScope.provinceId))
+      ) {
+        throw new NotFoundException('Not found');
+      }
+      if (
+        callerScope.level === 'WARD' &&
+        student.club !== undefined &&
+        (student.club === null || !callerScope.wardIds.includes(student.club.wardId))
+      ) {
+        throw new NotFoundException('Not found');
+      }
+      if (
+        callerScope.level === 'CLUB' &&
+        student.clubId !== undefined &&
+        student.clubId !== callerScope.clubId
+      ) {
+        throw new NotFoundException('Not found');
+      }
+      if (
+        provinceId !== null &&
+        student.provinceId !== undefined &&
+        student.provinceId !== null &&
+        student.provinceId !== provinceId
+      ) {
+        throw new BadRequestException('Student profile belongs to a different province');
       }
       if (student.userId !== null && student.userId !== targetUserId) {
         throw new ConflictException('Student profile is already linked to another account');
@@ -849,10 +935,25 @@ export class AdminUsersService {
     if (roleCode === 'MASTER') {
       const master = await this.prisma.master.findUnique({
         where: { id: profileId },
-        select: { id: true, status: true, personId: true, provinceId: true },
+        select: {
+          id: true,
+          status: true,
+          personId: true,
+          provinceId: true,
+          masterWards: { select: { wardId: true } },
+        },
       });
       if (master === null) {
         throw new NotFoundException('Master profile not found');
+      }
+      if (callerScope.provinceId !== null && master.provinceId !== callerScope.provinceId) {
+        throw new NotFoundException('Not found');
+      }
+      if (
+        callerScope.level === 'WARD' &&
+        !(master.masterWards ?? []).some((w) => callerScope.wardIds.includes(w.wardId))
+      ) {
+        throw new NotFoundException('Not found');
       }
       if (master.status !== ActivityState.ACTIVE) {
         throw new BadRequestException('Master profile is not active');
@@ -881,11 +982,24 @@ export class AdminUsersService {
           id: true,
           status: true,
           personId: true,
-          club: { select: { ward: { select: { provinceId: true } } } },
+          clubId: true,
+          club: { select: { wardId: true, ward: { select: { provinceId: true } } } },
         },
       });
       if (instructor === null) {
         throw new NotFoundException('Instructor profile not found');
+      }
+      if (
+        callerScope.provinceId !== null &&
+        instructor.club.ward.provinceId !== callerScope.provinceId
+      ) {
+        throw new NotFoundException('Not found');
+      }
+      if (callerScope.level === 'WARD' && !callerScope.wardIds.includes(instructor.club.wardId)) {
+        throw new NotFoundException('Not found');
+      }
+      if (callerScope.level === 'CLUB' && instructor.clubId !== callerScope.clubId) {
+        throw new NotFoundException('Not found');
       }
       if (instructor.status !== ActivityState.ACTIVE) {
         throw new BadRequestException('Instructor profile is not active');

@@ -22,27 +22,21 @@ describe('NotificationsController', () => {
     jest.clearAllMocks();
   });
 
-  it('delegates canonical list and legacy /me feed to the service', async () => {
+  it('delegates canonical notification feed to the service', async () => {
     await controller.list(user, { page: 1, limit: 20, unreadOnly: true });
     expect(notifications.listMine).toHaveBeenCalledWith(user, {
       page: 1,
       limit: 20,
       unreadOnly: true,
     });
-
-    await controller.feed(user, { page: 2, limit: 10 });
-    expect(notifications.listMine).toHaveBeenCalledWith(user, { page: 2, limit: 10 });
   });
 
-  it('delegates read-one, read-all, and legacy mark-read', async () => {
+  it('delegates read-one and read-all', async () => {
     await controller.readOne(user, { id: uuid });
     expect(notifications.markRead).toHaveBeenCalledWith(user, uuid);
 
     await controller.readAll(user);
     expect(notifications.markAllRead).toHaveBeenCalledWith(user);
-
-    await controller.markRead(user, uuid);
-    expect(notifications.markRead).toHaveBeenCalledWith(user, uuid);
   });
 
   it('delegates the admin worker flush', async () => {

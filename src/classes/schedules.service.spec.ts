@@ -490,22 +490,28 @@ describe('SchedulesService', () => {
     ).resolves.toMatchObject({ status: 'CANCELLED' });
 
     // Remove with OPEN session cleans up empty session and deletes schedule
-    prisma.trainingSchedule.findUnique.mockResolvedValueOnce({
+    const removableOpen = {
       ...sampleSchedule,
       sessions: [{ status: 'OPEN' }],
       _count: { entries: 0, leaveRequests: 0, changes: 0, unlockRequests: 0 },
-    });
+    };
+    prisma.trainingSchedule.findUnique
+      .mockResolvedValueOnce(removableOpen)
+      .mockResolvedValueOnce(removableOpen);
     await expect(service.remove(admin, 'sch-1')).resolves.toEqual({ id: 'sch-1', deleted: true });
     expect(prisma.attendanceSession.deleteMany).toHaveBeenCalledWith({
       where: { scheduleId: 'sch-1' },
     });
 
     // Remove: FK restrict error -> 409
-    prisma.trainingSchedule.findUnique.mockResolvedValueOnce({
+    const removableEmpty = {
       ...sampleSchedule,
       sessions: [],
       _count: { entries: 0, leaveRequests: 0, changes: 0, unlockRequests: 0 },
-    });
+    };
+    prisma.trainingSchedule.findUnique
+      .mockResolvedValueOnce(removableEmpty)
+      .mockResolvedValueOnce(removableEmpty);
     prisma.trainingSchedule.delete.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('FK', { code: 'P2003', clientVersion: '6.12.0' }),
     );
@@ -570,5 +576,31 @@ describe('SchedulesService', () => {
       classesSynced: 1,
     });
     expect(syncSummary.classesSkipped).toHaveLength(2);
+  });
+
+  it('rejects schedule creation when the assigned class instructor account is inactive', async () => {
+    prisma.class.findUnique.mockResolvedValueOnce({
+      id: 'class-1',
+      status: 'ACTIVE',
+      instructorId: 'inst-paused',
+      defaultVenueId: 'venue-1',
+      clubId: 'club-1',
+      club: { wardId: 'w-1', ward: { provinceId: 'prov-1' } },
+    });
+    (prisma as unknown as { user?: { findUnique: jest.Mock } }).user = {
+      findUnique: jest.fn().mockResolvedValueOnce({
+        isActive: false,
+        deletedAt: null,
+        person: { instructorProfile: { status: 'ACTIVE' } },
+      }),
+    };
+    await expect(
+      service.create(admin, {
+        classId: 'class-1',
+        sessionDate: '2026-12-21',
+        startTime: '18:00',
+        endTime: '19:30',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

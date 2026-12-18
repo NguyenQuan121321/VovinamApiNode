@@ -205,70 +205,7 @@ describe('AttendanceService', () => {
     });
   });
 
-  it('aggregates monthly attendance report per scoped class', async () => {
-    prisma.class.findMany.mockResolvedValue([{ id: 'c-1', name: 'Class A', status: 'ACTIVE' }]);
-    prisma.attendanceSession.findMany.mockResolvedValue([{ scheduleId: 'sch-1', classId: 'c-1' }]);
-    prisma.attendanceEntry.groupBy.mockResolvedValue([
-      { status: 'PRESENT', scheduleId: 'sch-1', _count: { _all: 3 } },
-      { status: 'ABSENT', scheduleId: 'sch-1', _count: { _all: 1 } },
-    ]);
-
-    const rows = await service.monthlyReport(admin, 9, 2026);
-    expect(rows).toEqual([
-      {
-        classId: 'c-1',
-        className: 'Class A',
-        sessionsHeld: 1,
-        PRESENT: 3,
-        LATE: 0,
-        ABSENT: 1,
-        EXCUSED: 0,
-        markedRecords: 4,
-        attendanceRate: 75,
-      },
-    ]);
-
-    scope.resolve.mockResolvedValueOnce({ level: 'CLUB', provinceId: 'prov-1', clubId: null });
-    await expect(service.monthlyReport(admin, 9, 2026)).resolves.toEqual([]);
-
-    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: [] });
-    await expect(service.monthlyReport(admin, 9, 2026)).resolves.toEqual([]);
-
-    scope.resolve.mockResolvedValueOnce({
-      level: 'WARD',
-      provinceId: 'prov-1',
-      wardIds: ['ward-1'],
-    });
-    prisma.class.findMany.mockResolvedValueOnce([{ id: 'c-1', name: 'Class A', status: 'ACTIVE' }]);
-    prisma.attendanceSession.findMany.mockResolvedValueOnce([]);
-    const emptyMonth = await service.monthlyReport(admin, 9, 2026);
-    expect(emptyMonth[0]).toMatchObject({ sessionsHeld: 0, attendanceRate: null });
-
-    scope.resolve.mockResolvedValueOnce({
-      level: 'ASSIGNED',
-      provinceId: 'prov-1',
-      clubIds: [],
-      classIds: ['c-1'],
-    });
-    prisma.class.findMany.mockResolvedValueOnce([{ id: 'c-1', name: 'Class A', status: 'ACTIVE' }]);
-    prisma.attendanceSession.findMany.mockResolvedValueOnce([
-      { scheduleId: 'sch-1', classId: 'c-1' },
-    ]);
-    prisma.attendanceEntry.groupBy.mockResolvedValueOnce([
-      { status: 'LATE', scheduleId: 'sch-1', _count: { _all: 1 } },
-      { status: 'EXCUSED', scheduleId: 'sch-1', _count: { _all: 1 } },
-    ]);
-    const assignedReport = await service.monthlyReport(instructor, 9, 2026);
-    expect(assignedReport[0]).toMatchObject({ LATE: 1, EXCUSED: 1, attendanceRate: 50 });
-
-    scope.resolve.mockResolvedValueOnce({
-      level: 'SELF',
-      provinceId: 'prov-1',
-      personId: null,
-      studentIds: [],
-    });
-    await expect(service.monthlyReport(student, 9, 2026)).resolves.toEqual([]);
-
+  it('enforces scope across WARD/CLUB/ASSIGNED/SELF in list and getById', async () => {
     // list() WARD/CLUB/ASSIGNED/SELF non-empty scopes
     for (const resolved of [
       { level: 'WARD', provinceId: 'prov-1', wardIds: ['ward-1'] },
@@ -304,5 +241,25 @@ describe('AttendanceService', () => {
     await expect(
       service.getById({ ...instructor, id: 'other-inst' }, 'entry-1'),
     ).rejects.toBeInstanceOf(NotFoundException);
+
+    // history() and summary() apply unit/class scope filters even when student ownership passes
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: [],
+      classIds: [],
+    });
+    prisma.attendanceEntry.findMany.mockResolvedValueOnce([]);
+    prisma.attendanceEntry.count.mockResolvedValueOnce(0);
+    await service.history(instructor, 'sp-1', { page: 1, limit: 20 });
+    expect(prisma.attendanceEntry.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          schedule: expect.objectContaining({
+            OR: [{ instructorId: 'inst-1' }, { class: { instructorId: 'inst-1' } }],
+          }),
+        }),
+      }),
+    );
   });
 });

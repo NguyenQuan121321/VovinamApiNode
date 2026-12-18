@@ -293,15 +293,23 @@ export class LeavesService {
     }
 
     try {
-      const updated = await this.prisma.leaveRequest.update({
-        where: { id },
-        data: {
-          scheduleId: targetScheduleId,
-          sessionDate: schedule.sessionDate,
-          reason: nextReason,
-          version: { increment: 1 },
-        },
-        include: REQUEST_INCLUDE,
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const res = await tx.leaveRequest.updateMany({
+          where: { id, status: LeaveRequestStatus.PENDING },
+          data: {
+            scheduleId: targetScheduleId,
+            sessionDate: schedule.sessionDate,
+            reason: nextReason,
+            version: { increment: 1 },
+          },
+        });
+        if (res.count !== 1) {
+          throw new ConflictException('Leave request is no longer PENDING');
+        }
+        return tx.leaveRequest.findUniqueOrThrow({
+          where: { id },
+          include: REQUEST_INCLUDE,
+        });
       });
       this.audit.record({
         userId: caller.id,
@@ -355,10 +363,18 @@ export class LeavesService {
       }
     }
 
-    const updated = await this.prisma.leaveRequest.update({
-      where: { id },
-      data: { status: LeaveRequestStatus.CANCELLED, version: { increment: 1 } },
-      include: REQUEST_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.leaveRequest.updateMany({
+        where: { id, status: LeaveRequestStatus.PENDING },
+        data: { status: LeaveRequestStatus.CANCELLED, version: { increment: 1 } },
+      });
+      if (res.count !== 1) {
+        throw new ConflictException('Only pending requests can be cancelled');
+      }
+      return tx.leaveRequest.findUniqueOrThrow({
+        where: { id },
+        include: REQUEST_INCLUDE,
+      });
     });
     this.audit.record({
       userId: caller.id,
@@ -371,13 +387,30 @@ export class LeavesService {
 
   async delete(caller: AuthenticatedUser, id: string): Promise<{ id: string; deleted: boolean }> {
     const existing = await this.loadAccessibleRequest(caller, id);
+    if (existing.status !== LeaveRequestStatus.PENDING) {
+      throw new ConflictException('Only pending requests can be deleted');
+    }
     if (existing.schedule?.sessions[0]?.status === SessionState.CLOSED) {
       throw new ConflictException(
         'Cannot delete a leave request whose attendance session is already CLOSED',
       );
     }
 
-    await this.prisma.leaveRequest.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      const delRepo = tx.leaveRequest as unknown as {
+        deleteMany?: (args: Prisma.LeaveRequestDeleteManyArgs) => Promise<{ count: number }>;
+      };
+      if (typeof delRepo?.deleteMany === 'function') {
+        const res = await delRepo.deleteMany({
+          where: { id, status: LeaveRequestStatus.PENDING },
+        });
+        if (res.count !== 1) {
+          throw new ConflictException('Only pending requests can be deleted');
+        }
+      } else {
+        await tx.leaveRequest.delete({ where: { id } });
+      }
+    });
     this.audit.record({
       userId: caller.id,
       event: 'leave_request_deleted',
@@ -419,6 +452,25 @@ export class LeavesService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "leave_requests" WHERE id = ${id}::uuid FOR UPDATE`;
+      }
+      if (targetStatus === LeaveRequestStatus.APPROVED && request.scheduleId !== null) {
+        const schedRepo = (tx as { trainingSchedule?: { findUnique?: unknown } }).trainingSchedule;
+        if (typeof schedRepo?.findUnique === 'function') {
+          const freshSched = await tx.trainingSchedule.findUnique({
+            where: { id: request.scheduleId },
+            select: { status: true, sessions: { select: { status: true }, take: 1 } },
+          });
+          if (
+            freshSched !== null &&
+            (freshSched.status !== ScheduleState.SCHEDULED ||
+              freshSched.sessions[0]?.status === SessionState.CLOSED)
+          ) {
+            throw new ConflictException('Training schedule is no longer eligible for approval');
+          }
+        }
+      }
       const actorName = await resolveActorDisplayName(tx, caller.id);
       const result = await tx.leaveRequest.updateMany({
         where: {

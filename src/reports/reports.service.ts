@@ -39,13 +39,27 @@ export class ReportsService {
 
   async getDashboard(caller: AuthenticatedUser): Promise<Record<string, unknown>> {
     const ctx = await this.resolveContext(caller, {});
+    const viewModules = await this.loadViewModules(caller.roleId);
     const now = new Date();
+
+    const canViewStudents = viewModules === null || viewModules.has('student-report');
+    const canViewAttendance = viewModules === null || viewModules.has('attendance-report');
+    const canViewTuition =
+      (viewModules === null || viewModules.has('tuition-report')) &&
+      ctx.callerScope.level !== 'ASSIGNED' &&
+      caller.role !== 'INSTRUCTOR';
 
     const [studentReport, attendanceReport, tuitionReport, upcomingSchedules, unreadNotifications] =
       await Promise.all([
-        this.computeStudentReport(caller, ctx, {}),
-        this.computeAttendanceReport(ctx),
-        this.computeTuitionReport(caller, ctx, {}),
+        canViewStudents
+          ? this.computeStudentReport(caller, ctx, {})
+          : Promise.resolve(this.emptyStudentResult(ctx)),
+        canViewAttendance
+          ? this.computeAttendanceReport(ctx)
+          : Promise.resolve(this.emptyAttendanceResult(ctx)),
+        canViewTuition
+          ? this.computeTuitionReport(caller, ctx, {})
+          : Promise.resolve(this.emptyTuitionResult(ctx)),
         ctx.empty || ctx.scopedClassIds.length === 0
           ? Promise.resolve([])
           : this.prisma.trainingSchedule.findMany({
@@ -68,6 +82,7 @@ export class ReportsService {
             }),
         this.prisma.notification.count({
           where: {
+            channel: 'INAPP',
             OR: [
               { userId: caller.id, readAt: null },
               { recipients: { some: { userId: caller.id, readAt: null } } },
@@ -108,11 +123,28 @@ export class ReportsService {
     query: ReportFilterQueryDto,
   ): Promise<Record<string, unknown>> {
     const ctx = await this.resolveContext(caller, query);
+    const viewModules = await this.loadViewModules(caller.roleId);
+    const canViewStudents = viewModules === null || viewModules.has('student-report');
+    const canViewAttendance = viewModules === null || viewModules.has('attendance-report');
+    const canViewTuition =
+      (viewModules === null || viewModules.has('tuition-report')) &&
+      ctx.callerScope.level !== 'ASSIGNED' &&
+      caller.role !== 'INSTRUCTOR';
+    const canViewPromotions = viewModules === null || viewModules.has('promotion-report');
+
     const [students, attendance, tuition, promotions] = await Promise.all([
-      this.computeStudentReport(caller, ctx, query),
-      this.computeAttendanceReport(ctx),
-      this.computeTuitionReport(caller, ctx, query),
-      this.computePromotionReport(caller, ctx),
+      canViewStudents
+        ? this.computeStudentReport(caller, ctx, query)
+        : Promise.resolve(this.emptyStudentResult(ctx)),
+      canViewAttendance
+        ? this.computeAttendanceReport(ctx)
+        : Promise.resolve(this.emptyAttendanceResult(ctx)),
+      canViewTuition
+        ? this.computeTuitionReport(caller, ctx, query)
+        : Promise.resolve(this.emptyTuitionResult(ctx)),
+      canViewPromotions
+        ? this.computePromotionReport(caller, ctx)
+        : Promise.resolve(this.emptyPromotionResult(ctx)),
     ]);
     return {
       month: ctx.period.month,
@@ -373,14 +405,16 @@ export class ReportsService {
           some: { classId: query.classId, cancelledAt: null },
         },
       });
-    } else if (query.clubId !== undefined) {
+    }
+    if (query.clubId !== undefined) {
       filters.push({
         OR: [
           { clubId: query.clubId },
           { enrollments: { some: { cancelledAt: null, class: { clubId: query.clubId } } } },
         ],
       });
-    } else if (query.wardId !== undefined) {
+    }
+    if (query.wardId !== undefined) {
       filters.push({
         OR: [
           { club: { wardId: query.wardId } },
@@ -728,6 +762,10 @@ export class ReportsService {
     ctx: ScopedContext,
     query: ReportFilterQueryDto,
   ): Prisma.InvoiceWhereInput | null {
+    // AD-06: instructors are isolated from tuition/invoice financials.
+    if (ctx.callerScope.level === 'ASSIGNED' || caller.role === 'INSTRUCTOR') {
+      return null;
+    }
     const parts: Prisma.InvoiceWhereInput[] = [];
     const hasUnitFilter =
       query.wardId !== undefined || query.clubId !== undefined || query.classId !== undefined;
@@ -753,13 +791,6 @@ export class ReportsService {
     if (hasUnitFilter) {
       if (ctx.scopedClassIds.length === 0) return null;
       parts.push({ classId: { in: ctx.scopedClassIds } });
-    } else if (ctx.callerScope.level === 'ASSIGNED') {
-      parts.push({
-        OR: [
-          ...(ctx.scopedClassIds.length > 0 ? [{ classId: { in: ctx.scopedClassIds } }] : []),
-          { student: studentWhere },
-        ],
-      });
     } else {
       parts.push({
         OR: [
@@ -924,6 +955,94 @@ export class ReportsService {
         resultsByStatus: Object.entries(resCounts).map(([label, count]) => ({ label, count })),
         awardedByRank: byRank.map((r) => ({ label: r.rankName, count: r.count })),
       },
+    };
+  }
+
+  private async loadViewModules(roleId: string | null | undefined): Promise<Set<string> | null> {
+    if (roleId === undefined || roleId === null) {
+      return null;
+    }
+    const rolePermRepo = (this.prisma as { rolePermission?: { findMany?: unknown } })
+      .rolePermission;
+    if (typeof rolePermRepo?.findMany !== 'function') {
+      return null;
+    }
+    const rows = await this.prisma.rolePermission.findMany({
+      where: { roleId, action: 'V' },
+      select: { moduleCode: true },
+    });
+    return new Set(rows.map((r) => r.moduleCode));
+  }
+
+  private emptyStudentResult(ctx: ScopedContext): Record<string, unknown> {
+    return {
+      month: ctx.period.month,
+      scopeLevel: ctx.callerScope.level,
+      summary: { totalProfiles: 0, activeEnrolledStudents: 0, activeClasses: 0 },
+      byClass: [],
+      charts: { byStatus: [], byGender: [], byBeltGroup: [], byClass: [] },
+    };
+  }
+
+  private emptyAttendanceResult(ctx: ScopedContext): Record<string, unknown> {
+    return {
+      month: ctx.period.month,
+      scopeLevel: ctx.callerScope.level,
+      summary: {
+        totalSessions: 0,
+        closedSessions: 0,
+        totalEntries: 0,
+        presentCount: 0,
+        lateCount: 0,
+        absentCount: 0,
+        excusedCount: 0,
+        unmarkedCount: 0,
+        attendanceRate: 0,
+      },
+      byClass: [],
+      charts: { byStatus: [], byClass: [] },
+    };
+  }
+
+  private emptyTuitionResult(ctx: ScopedContext): Record<string, unknown> {
+    return {
+      month: ctx.period.month,
+      scopeLevel: ctx.callerScope.level,
+      summary: {
+        totalInvoices: 0,
+        unpaidCount: 0,
+        paidCount: 0,
+        overdueCount: 0,
+        waivedCount: 0,
+        billedAmount: 0,
+        outstandingAmount: 0,
+        waivedAmount: 0,
+        cashflowAmount: 0,
+      },
+      byClass: [],
+      charts: { byStatus: [], byType: [], cashflowByGateway: [] },
+    };
+  }
+
+  private emptyPromotionResult(ctx: ScopedContext): Record<string, unknown> {
+    return {
+      month: ctx.period.month,
+      scopeLevel: ctx.callerScope.level,
+      summary: {
+        proposalsTotal: 0,
+        proposalsPending: 0,
+        proposalsApproved: 0,
+        proposalsRejected: 0,
+        resultsTotal: 0,
+        resultsPass: 0,
+        resultsFail: 0,
+        resultsPending: 0,
+        resultsRejected: 0,
+        passRate: 0,
+        beltsAwarded: 0,
+      },
+      byRank: [],
+      charts: { proposalsByStatus: [], resultsByStatus: [], awardedByRank: [] },
     };
   }
 }

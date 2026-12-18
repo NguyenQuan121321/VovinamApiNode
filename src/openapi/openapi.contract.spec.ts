@@ -82,9 +82,9 @@ describe('Enriched contract quality', () => {
     }
     // Spot-check the documented posture: public surfaces are explicit, the rest
     // require the JWT bearer.
-    expect(
-      operations.find(({ key }) => key === 'POST /api/v1/payments/webhook/{provider}')?.op.security,
-    ).toEqual([]);
+    expect(operations.find(({ key }) => key === 'POST /api/v1/auth/login')?.op.security).toEqual(
+      [],
+    );
     expect(operations.find(({ key }) => key === 'GET /api/v1/invoices')?.op.security).toEqual([
       { bearer: [] },
     ]);

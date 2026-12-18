@@ -3,7 +3,6 @@ import {
   Controller,
   Delete,
   Get,
-  HttpCode,
   Param,
   Patch,
   Post,
@@ -17,12 +16,7 @@ import { CurrentUser } from '../auth/guards/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/guards/authenticated-request';
 import { ParseUuidPipe } from '../common/parse-uuid.pipe';
 import { ClassesService } from './classes.service';
-import {
-  CreateClassDto,
-  CreateScheduleDto,
-  ListClassesQueryDto,
-  UpdateClassDto,
-} from './dto/classes.dto';
+import { CreateClassDto, ListClassesQueryDto, UpdateClassDto } from './dto/classes.dto';
 
 @Controller('classes')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -61,26 +55,5 @@ export class ClassesController {
   @RequirePermission('classes', 'D')
   remove(@CurrentUser() caller: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
     return this.classes.remove(caller, id);
-  }
-
-  @Post(':id/schedules')
-  @RequirePermission('classes', 'E')
-  addSchedule(
-    @CurrentUser() caller: AuthenticatedUser,
-    @Param('id', ParseUuidPipe) id: string,
-    @Body() dto: CreateScheduleDto,
-  ) {
-    return this.classes.addSchedule(caller, id, dto);
-  }
-
-  @Delete(':id/schedules/:scheduleId')
-  @RequirePermission('classes', 'E')
-  @HttpCode(200)
-  async removeSchedule(
-    @CurrentUser() caller: AuthenticatedUser,
-    @Param('id', ParseUuidPipe) id: string,
-    @Param('scheduleId', ParseUuidPipe) scheduleId: string,
-  ): Promise<{ removed: boolean }> {
-    return this.classes.removeSchedule(caller, id, scheduleId);
   }
 }

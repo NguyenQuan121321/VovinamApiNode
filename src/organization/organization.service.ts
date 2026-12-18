@@ -85,6 +85,10 @@ export class OrganizationService {
 
   async getLookups(caller: AuthenticatedUser): Promise<Record<string, unknown>> {
     const scope = await this.scope.resolve(caller);
+    const viewableModules = await this.loadViewableModules(caller);
+
+    const hasAny = (...codes: string[]): boolean =>
+      viewableModules === null || codes.some((code) => viewableModules.has(code));
 
     const [beltRanks, provinces, venues, wards, clubs, classes, instructors, roles] =
       await Promise.all([
@@ -94,11 +98,15 @@ export class OrganizationService {
           select: { id: true, code: true, name: true, rankGroup: true, orderIndex: true },
         }),
         this.loadProvinces(scope),
-        this.loadVenues(scope),
-        this.loadWards(scope),
-        this.loadClubs(scope),
-        this.loadClasses(scope),
-        this.loadInstructors(scope),
+        hasAny('clubs', 'classes', 'schedules', 'venues') ? this.loadVenues(scope) : [],
+        hasAny('wards', 'clubs', 'classes', 'students') ? this.loadWards(scope) : [],
+        hasAny('clubs', 'classes', 'students', 'instructors') ? this.loadClubs(scope) : [],
+        hasAny('classes', 'enrollments', 'attendance', 'schedules', 'leaves', 'evaluations')
+          ? this.loadClasses(scope)
+          : [],
+        hasAny('instructors', 'classes', 'schedules', 'promotions')
+          ? this.loadInstructors(scope)
+          : [],
         this.loadRoles(caller),
       ]);
 
@@ -315,16 +323,37 @@ export class OrganizationService {
         personId: true,
         clubId: true,
         status: true,
-        person: { select: { fullName: true } },
+        person: { select: { fullName: true, userAccount: { select: { id: true } } } },
       },
     });
     return rows.map((row) => ({
       id: row.id,
+      userId: row.person.userAccount?.id ?? null,
       personId: row.personId,
       clubId: row.clubId,
       fullName: row.person.fullName,
       status: row.status,
     }));
+  }
+
+  private async loadViewableModules(caller: AuthenticatedUser): Promise<Set<string> | null> {
+    if (caller.role === 'ADMIN' || caller.roleId === undefined || caller.roleId === null) {
+      return null;
+    }
+    const permRepo = this.prisma.rolePermission as unknown as {
+      findMany?: (args: {
+        where: { roleId: string; action: string };
+        select: { moduleCode: true };
+      }) => Promise<Array<{ moduleCode: string }>>;
+    };
+    if (typeof permRepo?.findMany !== 'function') {
+      return null;
+    }
+    const rows = await permRepo.findMany({
+      where: { roleId: caller.roleId, action: 'V' },
+      select: { moduleCode: true },
+    });
+    return new Set(rows.map((r) => r.moduleCode));
   }
 
   private async loadRoles(caller: AuthenticatedUser) {

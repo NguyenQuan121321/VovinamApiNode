@@ -252,6 +252,7 @@ export class SchedulesService {
     if (cls.status !== ClassStatus.ACTIVE) {
       throw new ConflictException('Class is not active');
     }
+    await this.assertActiveClassInstructor(cls.instructorId);
 
     const venueId = dto.venueId ?? cls.defaultVenueId;
     if (venueId === null) {
@@ -403,6 +404,31 @@ export class SchedulesService {
 
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
+        if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM "training_schedules" WHERE id = ${scheduleId}::uuid FOR UPDATE`;
+        }
+        const fresh = await tx.trainingSchedule.findUnique({
+          where: { id: scheduleId },
+          select: {
+            id: true,
+            sessions: { select: { status: true } },
+            _count: { select: { entries: true, leaveRequests: true } },
+          },
+        });
+        if (fresh === null) {
+          throw new NotFoundException('Not found');
+        }
+        if (fresh._count.entries > 0) {
+          throw new ConflictException(
+            'Cannot update a schedule that already has attendance entries',
+          );
+        }
+        if (fresh.sessions.some((s) => s.status === 'CLOSED')) {
+          throw new ConflictException('Cannot update a schedule with a closed attendance session');
+        }
+        if (fresh._count.leaveRequests > 0) {
+          throw new ConflictException('Cannot update a schedule that already has leave requests');
+        }
         if (nextStatus !== ScheduleState.CANCELLED) {
           await this.assertNoOverlapTx(tx, {
             excludeId: scheduleId,
@@ -483,7 +509,34 @@ export class SchedulesService {
 
     try {
       await this.prisma.$transaction(async (tx) => {
-        if (existing.sessions.length > 0) {
+        if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM "training_schedules" WHERE id = ${scheduleId}::uuid FOR UPDATE`;
+        }
+        const fresh = await tx.trainingSchedule.findUnique({
+          where: { id: scheduleId },
+          select: {
+            id: true,
+            sessions: { select: { status: true } },
+            _count: {
+              select: { entries: true, leaveRequests: true, changes: true, unlockRequests: true },
+            },
+          },
+        });
+        if (fresh === null) {
+          throw new NotFoundException('Not found');
+        }
+        if (
+          fresh._count.entries > 0 ||
+          fresh._count.leaveRequests > 0 ||
+          fresh._count.changes > 0 ||
+          fresh._count.unlockRequests > 0 ||
+          fresh.sessions.some((s) => s.status === 'CLOSED')
+        ) {
+          throw new ConflictException(
+            'Cannot delete a schedule with attendance entries, closed sessions, or leave requests',
+          );
+        }
+        if (fresh.sessions.length > 0) {
           await tx.attendanceSession.deleteMany({ where: { scheduleId } });
         }
         await tx.trainingSchedule.delete({ where: { id: scheduleId } });
@@ -775,6 +828,40 @@ export class SchedulesService {
       return;
     }
     await this.scope.assertCanAccessClass(caller, cls.id);
+  }
+
+  private async assertActiveClassInstructor(instructorUserId: string): Promise<void> {
+    const userRepo = this.prisma.user as unknown as {
+      findUnique?: (args: {
+        where: { id: string };
+        select: {
+          isActive: boolean;
+          deletedAt: boolean;
+          person: { select: { instructorProfile: { select: { status: boolean } } } };
+        };
+      }) => Promise<{
+        isActive: boolean;
+        deletedAt: Date | null;
+        person: { instructorProfile: { status: ActivityState } | null } | null;
+      } | null>;
+    };
+    if (typeof userRepo?.findUnique !== 'function') {
+      return;
+    }
+    const instUser = await userRepo.findUnique({
+      where: { id: instructorUserId },
+      select: {
+        isActive: true,
+        deletedAt: true,
+        person: { select: { instructorProfile: { select: { status: true } } } },
+      },
+    });
+    if (instUser === null || instUser.deletedAt !== null || !instUser.isActive) {
+      throw new ConflictException('Assigned class instructor account is not active');
+    }
+    if (instUser.person?.instructorProfile?.status === ActivityState.PAUSED) {
+      throw new ConflictException('Assigned class instructor profile is paused');
+    }
   }
 
   private async assertValidVenue(

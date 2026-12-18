@@ -63,6 +63,7 @@ export interface Env {
 }
 
 const optionalString = Joi.string().allow('').optional();
+const durationPattern = /^\d+[smhd]$/;
 
 /**
  * Fail-fast boot contract (plan 11.1): a missing or malformed required variable blocks
@@ -91,14 +92,15 @@ export const envSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).max(256).required(),
   JWT_SECRET_PREVIOUS: Joi.string().min(32).max(256).allow('').optional(),
   JWT_ISSUER: Joi.string().default('vovinam-api'),
-  ACCESS_TOKEN_TTL: Joi.string().default('15m'),
-  REFRESH_TOKEN_TTL: Joi.string().default('30d'),
-  APP_ENCRYPTION_KEY: Joi.string()
-    .hex()
-    .length(64)
-    .when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: optionalString }),
+  ACCESS_TOKEN_TTL: Joi.string().pattern(durationPattern).default('15m'),
+  REFRESH_TOKEN_TTL: Joi.string().pattern(durationPattern).default('30d'),
+  APP_ENCRYPTION_KEY: Joi.string().when('NODE_ENV', {
+    is: Joi.valid('production', 'staging'),
+    then: Joi.string().hex().length(64).required(),
+    otherwise: Joi.string().hex().length(64).allow('').optional(),
+  }),
   MAX_LOGIN_ATTEMPTS: Joi.number().integer().min(1).max(20).default(5),
-  LOGIN_LOCKOUT_DURATION: Joi.string().default('15m'),
+  LOGIN_LOCKOUT_DURATION: Joi.string().pattern(durationPattern).default('15m'),
   // R8 (audit): bounds the bcrypt fan-out of multi-account phone logins. New
   // accounts are refused beyond the cap and the login selection list is capped.
   AUTH_MAX_ACCOUNTS_PER_PHONE: Joi.number().integer().min(1).max(50).default(10),
@@ -188,10 +190,31 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(`Invalid environment configuration: ${details}`);
   }
   const parsed = value as Omit<Env, 'CORS_ALLOWED_ORIGINS'> & { CORS_ALLOWED_ORIGINS: string };
+  const corsOrigins = parsed.CORS_ALLOWED_ORIGINS.split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+  for (const origin of corsOrigins) {
+    if (origin.includes('*')) {
+      throw new Error(
+        'Invalid environment configuration: CORS_ALLOWED_ORIGINS must not contain wildcards (*)',
+      );
+    }
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new Error(
+        `Invalid environment configuration: CORS_ALLOWED_ORIGINS contains invalid URL "${origin}"`,
+      );
+    }
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin !== origin) {
+      throw new Error(
+        `Invalid environment configuration: CORS_ALLOWED_ORIGINS entry "${origin}" must be a bare http(s) origin`,
+      );
+    }
+  }
   return {
     ...parsed,
-    CORS_ALLOWED_ORIGINS: parsed.CORS_ALLOWED_ORIGINS.split(',')
-      .map((origin) => origin.trim())
-      .filter((origin) => origin.length > 0),
+    CORS_ALLOWED_ORIGINS: corsOrigins,
   };
 }

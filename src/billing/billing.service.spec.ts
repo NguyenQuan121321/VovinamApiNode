@@ -365,184 +365,7 @@ describe('BillingService', () => {
     });
   });
 
-  describe('generateMonthly (plan 7.7)', () => {
-    const dto = { month: 10, year: 2026, classIds: ['class-1', 'class-2'] };
-    const enrollment = (studentId: string, classId: string, className: string) => ({
-      studentId,
-      classId,
-      class: { name: className },
-    });
-
-    it('creates one invoice per student with a line item per class', async () => {
-      prisma.appSetting.findUnique.mockResolvedValue({
-        key: 'tuition_rates',
-        value: { 'class-1': 500000 },
-      });
-      prisma.enrollment.findMany.mockResolvedValue([enrollment('sp-1', 'class-1', 'White Belt A')]);
-      prisma.invoice.create.mockResolvedValue({ ...invoice });
-
-      const result = await service.generateMonthly(admin, dto);
-      expect(result).toMatchObject({ created: 1, skippedExisting: 0 });
-      expect(result.classesSkipped).toEqual([
-        { classId: 'class-2', reason: 'no tuition rate configured' },
-      ]);
-      const data = prisma.invoice.create.mock.calls[0][0].data;
-      expect(data).toMatchObject({
-        type: 'TUITION',
-        periodMonth: 10,
-        periodYear: 2026,
-        total: 500000,
-      });
-      expect(auditRecord).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'tuition_generated', success: true }),
-      );
-    });
-
-    it('aggregates a multi-class student into ONE invoice whose items sum both rates', async () => {
-      prisma.appSetting.findUnique.mockResolvedValue({
-        key: 'tuition_rates',
-        value: { 'class-1': 500000, 'class-2': 400000 },
-      });
-      prisma.enrollment.findMany.mockResolvedValue([
-        enrollment('sp-1', 'class-1', 'White Belt A'),
-        enrollment('sp-1', 'class-2', 'White Belt B'),
-      ]);
-      prisma.invoice.create.mockResolvedValue({ ...invoice });
-
-      const result = await service.generateMonthly(admin, dto);
-      expect(result).toMatchObject({ created: 1, skippedExisting: 0 });
-      const data = prisma.invoice.create.mock.calls[0][0].data;
-      expect(data).toMatchObject({ total: 900000 });
-      // createMany carries one item per class so no rate is lost to the UQ.
-      expect(prisma.invoiceItem.createMany).toHaveBeenCalledWith({
-        data: [
-          expect.objectContaining({
-            amount: 500000,
-            description: expect.stringContaining('White Belt A'),
-          }),
-          expect.objectContaining({
-            amount: 400000,
-            description: expect.stringContaining('White Belt B'),
-          }),
-        ],
-      });
-    });
-
-    it('counts a duplicate period invoice as skipped instead of failing (idempotent)', async () => {
-      prisma.appSetting.findUnique.mockResolvedValue({
-        key: 'tuition_rates',
-        value: { 'class-1': 500000 },
-      });
-      prisma.enrollment.findMany.mockResolvedValue([enrollment('sp-1', 'class-1', 'White Belt A')]);
-      prisma.invoice.create.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('duplicate', {
-          code: 'P2002',
-          clientVersion: '6.12.0',
-          meta: { target: ['student_id', 'type', 'period_month', 'period_year'] },
-        }),
-      );
-      const result = await service.generateMonthly(admin, dto);
-      expect(result).toMatchObject({ created: 0, skippedExisting: 1 });
-    });
-  });
-
-  describe('revenue (plan 8)', () => {
-    it('buckets SUCCESS payments by month and gateway', async () => {
-      prisma.paymentTransaction.findMany.mockResolvedValue([
-        { amount: 500000, gateway: 'BANK_TRANSFER', paidAt: new Date('2026-10-05') },
-        { amount: 200000, gateway: 'CASH', paidAt: new Date('2026-10-20') },
-        { amount: 100000, gateway: 'BANK_TRANSFER', paidAt: new Date('2026-11-01') },
-        { amount: 999, gateway: 'CASH', paidAt: new Date('2026-12-31') },
-      ]);
-      const result = await service.revenue(admin, new Date('2026-10-01'), new Date('2026-12-31'));
-      const rows = result.rows as Array<Record<string, unknown>>;
-      expect(rows).toHaveLength(4);
-      expect(result).toMatchObject({ grandTotal: 800999 });
-      expect(rows[0]).toMatchObject({ month: '2026-10', gateway: 'BANK_TRANSFER', total: 500000 });
-
-      // A SUCCESS payment without paid_at falls back to the epoch bucket defensively.
-      prisma.paymentTransaction.findMany.mockResolvedValue([
-        { amount: 777, gateway: 'CASH', paidAt: null },
-      ]);
-      await expect(
-        service.revenue(admin, new Date('2026-10-01'), new Date('2026-12-31')),
-      ).resolves.toMatchObject({ grandTotal: 777 });
-    });
-  });
-
-  describe('admin settings (matrix row 29)', () => {
-    it('reads the two business keys with safe defaults', async () => {
-      prisma.appSetting.findMany.mockResolvedValue([
-        { key: 'tuition_rates', value: { 'c-1': 400000 } },
-      ]);
-      await expect(service.getSettings()).resolves.toMatchObject({
-        tuitionRates: { 'c-1': 400000 },
-        bankAccount: null,
-      });
-    });
-
-    it('replaces tuition rates and rejects unknown or duplicated class ids', async () => {
-      prisma.appSetting.findMany.mockResolvedValue([]);
-      prisma.appSetting.upsert.mockResolvedValue({});
-      prisma.class.count.mockResolvedValue(1);
-      await service.updateTuitionRates(admin, [{ classId: 'c-1', monthlyAmount: 450000 }]);
-      expect(prisma.appSetting.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { key: 'tuition_rates' } }),
-      );
-      expect(auditRecord).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'settings_updated' }),
-      );
-
-      prisma.class.count.mockResolvedValue(0);
-      await expect(
-        service.updateTuitionRates(admin, [{ classId: 'nope', monthlyAmount: 1 }]),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.updateTuitionRates(admin, [
-          { classId: 'c-1', monthlyAmount: 1 },
-          { classId: 'c-1', monthlyAmount: 2 },
-        ]),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('stores the bank account in the exact shape the QR guard reads', async () => {
-      prisma.appSetting.findMany.mockResolvedValue([]);
-      prisma.appSetting.upsert.mockResolvedValue({});
-      await service.updateBankAccount(admin, {
-        bin: '970422',
-        number: '0071000123456',
-        name: 'CLB VOVINAM',
-        ownerType: 'BUSINESS',
-      });
-      const call = prisma.appSetting.upsert.mock.calls[0]?.[0] as {
-        update: { value: Record<string, string> };
-      };
-      expect(call.update.value).toMatchObject({ owner_type: 'BUSINESS' });
-    });
-  });
-
-  describe('tuition report (matrix row 27)', () => {
-    it('aggregates status totals and collected amounts for one period', async () => {
-      prisma.invoice.groupBy.mockResolvedValue([
-        { status: 'UNPAID', _count: { _all: 2 }, _sum: { total: 800000 } },
-        { status: 'PAID', _count: { _all: 1 }, _sum: { total: 400000 } },
-      ]);
-      prisma.paymentTransaction.aggregate.mockResolvedValue({ _sum: { amount: 400000 } });
-      await expect(service.tuitionReport(9, 2026)).resolves.toMatchObject({
-        month: 9,
-        year: 2026,
-        collectedVnd: 400000,
-      });
-      expect(prisma.invoice.groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          by: ['status'],
-          where: expect.objectContaining({ type: 'TUITION' }),
-        }),
-      );
-    });
-  });
-
-  describe('discount codes (matrix row 23)', () => {
+  describe('discount codes on manual invoices', () => {
     const codeRow = {
       id: 'd-1',
       code: 'E2E10',
@@ -553,69 +376,6 @@ describe('BillingService', () => {
       validUntil: new Date('2030-01-01'),
       isActive: true,
     };
-
-    it('creates a code and enforces the percent/amount XOR plus the window order', async () => {
-      prisma.discountCode.create.mockResolvedValue(codeRow);
-      await service.createDiscountCode(admin, {
-        code: 'e2e10',
-        percentOff: 10,
-        validFrom: new Date('2026-01-01'),
-        validUntil: new Date('2030-01-01'),
-      });
-      expect(prisma.discountCode.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ code: 'E2E10' }),
-      });
-
-      await expect(
-        service.createDiscountCode(admin, {
-          code: 'BOTH',
-          percentOff: 10,
-          amountOff: 50000,
-          validFrom: new Date('2026-01-01'),
-          validUntil: new Date('2030-01-01'),
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.createDiscountCode(admin, {
-          code: 'NEITHER',
-          validFrom: new Date('2026-01-01'),
-          validUntil: new Date('2030-01-01'),
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(
-        service.createDiscountCode(admin, {
-          code: 'BACKWARDS',
-          percentOff: 10,
-          validFrom: new Date('2030-01-01'),
-          validUntil: new Date('2026-01-01'),
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('maps a duplicate code to 409 and 404s unknown ids on update/delete', async () => {
-      prisma.discountCode.create.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('duplicate', {
-          code: 'P2002',
-          clientVersion: '6.12.0',
-        }),
-      );
-      await expect(
-        service.createDiscountCode(admin, {
-          code: 'E2E10',
-          percentOff: 10,
-          validFrom: new Date('2026-01-01'),
-          validUntil: new Date('2030-01-01'),
-        }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      prisma.discountCode.findUnique.mockResolvedValue(null);
-      await expect(
-        service.updateDiscountCode(admin, 'nope', { isActive: false }),
-      ).rejects.toBeInstanceOf(NotFoundException);
-      await expect(service.deleteDiscountCode(admin, 'nope')).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
-    });
 
     it('applies an active percent code at invoice creation and rejects unusable codes', async () => {
       prisma.studentProfile.findFirst.mockResolvedValue({
@@ -1074,6 +834,43 @@ describe('BillingService', () => {
         }),
       );
       await expect(service.remove(admin, 'inv-1')).rejects.toBeInstanceOf(ConflictException);
+
+      // v20 TUITION update with reprice:false updates dueDate/note without repricing items or allowing overrides
+      prisma.invoice.findUnique.mockResolvedValue(v20Inv);
+      prisma.paymentTransaction.count.mockResolvedValue(0);
+      prisma.invoice.update.mockResolvedValue({ ...v20Inv, note: 'Keep price' });
+      await expect(
+        service.update(admin, 'inv-1', { reprice: false, note: 'Keep price' }),
+      ).resolves.toMatchObject({ note: 'Keep price' });
+      expect(prisma.invoice.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { note: 'Keep price' } }),
+      );
+      await expect(
+        service.update(admin, 'inv-1', {
+          reprice: false,
+          adjustedBaseAmount: 200_000,
+          priceOverrideReason: 'Conflict',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // blocking payment check includes DISPUTED
+      prisma.paymentTransaction.count.mockResolvedValueOnce(1);
+      await expect(service.update(admin, 'inv-1', { note: 'X' })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(prisma.paymentTransaction.count).toHaveBeenLastCalledWith({
+        where: { invoiceId: 'inv-1', status: { in: ['PENDING', 'SUCCESS', 'DISPUTED'] } },
+      });
+
+      // legacy manual invoice enforces student scope
+      scopeMock.assertCanAccessStudent.mockRejectedValueOnce(new NotFoundException('Not found'));
+      await expect(
+        service.create(admin, {
+          studentId: 'sp-foreign',
+          type: 'OTHER',
+          items: [{ description: 'Misc', quantity: 1, unitAmount: 10000 }],
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 });

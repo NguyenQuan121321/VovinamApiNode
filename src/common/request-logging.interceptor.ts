@@ -28,13 +28,14 @@ export class RequestLoggingInterceptor implements NestInterceptor<unknown, unkno
       return next.handle();
     }
     const startMs = Date.now();
+    const safeUrl = (request.originalUrl ?? request.path ?? '').split('?')[0];
     return next.handle().pipe(
       tap(() => {
         this.logger.info(
           {
             requestId: request.requestId,
             method: request.method,
-            url: request.originalUrl,
+            url: safeUrl,
             status: http.getResponse<Response>().statusCode,
             durationMs: Date.now() - startMs,
           },

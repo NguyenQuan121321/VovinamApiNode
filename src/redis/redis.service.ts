@@ -41,6 +41,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       lazyConnect: true,
       maxRetriesPerRequest: 2,
       connectTimeout: 3_000,
+      commandTimeout: 3_000,
     });
     // Without a listener ioredis prints every connection problem as an unhandled event.
     this.client.on('error', (error: Error) => {

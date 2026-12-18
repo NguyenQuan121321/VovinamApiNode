@@ -59,6 +59,18 @@ describe('SmtpMailSender', () => {
     });
   });
 
+  it('enforces requireTLS on non-465 ports in production and staging', () => {
+    new SmtpMailSender(makeEnv({ nodeEnv: 'production', smtpPort: 587 }), makeLogger());
+    expect(createTransportMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ secure: false, requireTLS: true }),
+    );
+
+    new SmtpMailSender(makeEnv({ nodeEnv: 'staging', smtpPort: 465 }), makeLogger());
+    expect(createTransportMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ secure: true, requireTLS: false }),
+    );
+  });
+
   it('delivers the message as text with the configured sender', async () => {
     const sender = new SmtpMailSender(makeEnv(), makeLogger());
     await sender.send({

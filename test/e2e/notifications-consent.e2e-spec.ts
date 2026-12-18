@@ -266,7 +266,7 @@ describe('Notifications and consent (e2e)', () => {
       ).expect(201);
       expect(res.body.data.invoiceNo).toMatch(/^INV-\d{4}-\d{4}$/);
 
-      const feed = await get('/api/v1/notifications/me', minorToken).expect(200);
+      const feed = await get('/api/v1/notifications', minorToken).expect(200);
       const items = feed.body.data.items as Array<{
         id: string;
         templateCode: string;
@@ -279,7 +279,7 @@ describe('Notifications and consent (e2e)', () => {
     });
 
     it('paginates the feed with the standard envelope', async () => {
-      const feed = await get('/api/v1/notifications/me?page=1&limit=1', minorToken).expect(200);
+      const feed = await get('/api/v1/notifications?page=1&limit=1', minorToken).expect(200);
       expect(feed.body.data.total).toBeGreaterThanOrEqual(1);
       expect(feed.body.data.items).toHaveLength(1);
       expect(feed.body.data.page).toBe(1);
@@ -288,33 +288,42 @@ describe('Notifications and consent (e2e)', () => {
 
     it('marks an own notification read, idempotently', async () => {
       const first = await send(
-        'patch',
-        `/api/v1/notifications/${minorNotificationId}/read`,
-        {},
+        'post',
+        '/api/v1/notifications/read-one',
+        { id: minorNotificationId },
         minorToken,
       ).expect(200);
       expect(first.body.data.readAt).not.toBeNull();
       const second = await send(
-        'patch',
-        `/api/v1/notifications/${minorNotificationId}/read`,
-        {},
+        'post',
+        '/api/v1/notifications/read-one',
+        { id: minorNotificationId },
         minorToken,
       ).expect(200);
       expect(second.body.data.readAt).toBe(first.body.data.readAt);
     });
 
-    it('answers the uniform 404 for a foreign notification id', async () => {
+    it('answers the uniform 404 for a foreign notification id and retired legacy routes', async () => {
+      await send(
+        'post',
+        '/api/v1/notifications/read-one',
+        { id: minorNotificationId },
+        parentBToken,
+      ).expect(404);
+      await get('/api/v1/notifications', minorToken).expect(200);
+      await get('/api/v1/notifications/me', minorToken).expect(404);
       await send(
         'patch',
         `/api/v1/notifications/${minorNotificationId}/read`,
         {},
-        parentBToken,
+        minorToken,
       ).expect(404);
-      await get('/api/v1/notifications/me', minorToken).expect(200);
     });
 
     it('rejects a malformed notification id with 400 (not 500)', async () => {
-      await send('patch', '/api/v1/notifications/not-a-uuid/read', {}, minorToken).expect(400);
+      await send('post', '/api/v1/notifications/read-one', { id: 'not-a-uuid' }, minorToken).expect(
+        400,
+      );
     });
 
     it('delivers the queued EMAIL row through the worker flush', async () => {
@@ -337,7 +346,7 @@ describe('Notifications and consent (e2e)', () => {
     });
 
     it('keeps other users out of the feed', async () => {
-      const feed = await get('/api/v1/notifications/me', parentBToken).expect(200);
+      const feed = await get('/api/v1/notifications', parentBToken).expect(200);
       const items = feed.body.data.items as Array<{ templateCode: string }>;
       expect(items.some((i) => i.templateCode === 'invoice_issued')).toBe(false);
     });

@@ -20,7 +20,6 @@ describe('Belt ranks and exams (e2e)', () => {
     instructor2: `instructor2-${stamp}@example.com`,
     student: `student-${stamp}@example.com`,
     parent: `parent-${stamp}@example.com`,
-    parentB: `parent-b-${stamp}@example.com`,
   };
   let adminToken = '';
   let instructorToken = '';
@@ -28,14 +27,15 @@ describe('Belt ranks and exams (e2e)', () => {
   let instructorUserId = '';
   let studentToken = '';
   let parentToken = '';
-  let parentBToken = '';
   let studentProfileId = '';
   let secondProfileId = '';
   let rankLowId = 0;
   let rankHighId = 0;
   let exam1Id = '';
   let exam2Id = '';
-  let registrationId = '';
+  let resultClassId = '';
+  let resultId1 = '';
+  let resultId2 = '';
 
   const get = (url: string, token?: string) => {
     const req = request(app.getHttpServer()).get(url);
@@ -80,7 +80,6 @@ describe('Belt ranks and exams (e2e)', () => {
       ['instructor2', 'INSTRUCTOR'],
       ['student', 'STUDENT'],
       ['parent', 'PARENT'],
-      ['parentB', 'PARENT'],
     ];
     for (const [key, role] of rows) {
       await prisma.user.upsert({
@@ -94,7 +93,6 @@ describe('Belt ranks and exams (e2e)', () => {
     instructor2Token = await login(users.instructor2);
     studentToken = await login(users.student);
     parentToken = await login(users.parent);
-    parentBToken = await login(users.parentB);
 
     instructorUserId = (
       await prisma.user.findUniqueOrThrow({
@@ -188,6 +186,7 @@ describe('Belt ranks and exams (e2e)', () => {
     const resultClass = await prisma.class.create({
       data: { name: `Result class ${stamp}`, instructorId: instructorUserId, capacity: 10 },
     });
+    resultClassId = resultClass.id;
     await prisma.enrollment.createMany({
       data: [studentProfileId, secondProfileId].map((studentId) => ({
         studentId,
@@ -227,16 +226,19 @@ describe('Belt ranks and exams (e2e)', () => {
     expect(exam.body.data.code).toMatch(/^EXAM-\d{4}-\d{2}$/);
     expect(exam.body.data.status).toBe('DRAFT');
 
-    // Registering a DRAFT exam is rejected; the admin opens it.
+    // Retired v3 routes return 404; v20 approves exam before candidate entry.
     await send(
       'post',
       `/api/v1/belt-exams/${exam1Id}/register`,
       { studentId: studentProfileId },
       studentToken,
-    ).expect(409);
-    await send('patch', `/api/v1/belt-exams/${exam1Id}`, { status: 'OPEN' }, adminToken).expect(
-      200,
-    );
+    ).expect(404);
+    await send(
+      'post',
+      `/api/v1/belt-exams/${exam1Id}/actions/approve`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
 
     // Members browse the exam list and detail (any authenticated role, plan 8).
     const examList = await get('/api/v1/belt-exams', studentToken).expect(200);
@@ -245,55 +247,45 @@ describe('Belt ranks and exams (e2e)', () => {
     );
     const detail = await get(`/api/v1/belt-exams/${exam1Id}`, studentToken).expect(200);
     expect(detail.body.data).toMatchObject({
-      status: 'OPEN',
+      approvalStatus: 'APPROVED',
       feeAmount: 300000,
-      registeredCount: 0,
+      candidateCount: 0,
     });
   });
 
-  it('student self-registers and receives an EXAM_FEE invoice', async () => {
-    const res = await send(
+  it('adds exam candidate, issues EXAM_FEE invoice, and rejects duplicates/over-capacity', async () => {
+    const added = await send(
       'post',
-      `/api/v1/belt-exams/${exam1Id}/register`,
-      { studentId: studentProfileId },
-      studentToken,
+      `/api/v1/belt-exams/${exam1Id}/candidates`,
+      { studentIds: [studentProfileId] },
+      adminToken,
     ).expect(201);
-    registrationId = res.body.data.id as string;
-    expect(res.body.data.status).toBe('PENDING_PAYMENT');
-    expect(res.body.data.invoice).toMatchObject({ total: 300000, status: 'UNPAID' });
-    expect(res.body.data.invoice.invoiceNo).toMatch(/^INV-\d{4}-\d{4}$/);
+    expect(added.body.data.addedCount).toBe(1);
 
-    // Duplicate registration conflicts; an unlinked parent gets a uniform 404 (S-01);
-    // the linked parent passes the guard and hits the duplicate instead.
+    const fees = await send(
+      'post',
+      `/api/v1/belt-exams/${exam1Id}/send-fees`,
+      {},
+      adminToken,
+    ).expect(200);
+    expect(fees.body.data.createdCount).toBe(1);
+
+    // Duplicate candidate or exceeding capacity=1 -> 409
     await send(
       'post',
-      `/api/v1/belt-exams/${exam1Id}/register`,
-      { studentId: studentProfileId },
-      studentToken,
+      `/api/v1/belt-exams/${exam1Id}/candidates`,
+      { studentIds: [studentProfileId] },
+      adminToken,
     ).expect(409);
     await send(
       'post',
-      `/api/v1/belt-exams/${exam1Id}/register`,
-      { studentId: studentProfileId },
-      parentBToken,
-    ).expect(404);
-    await send(
-      'post',
-      `/api/v1/belt-exams/${exam1Id}/register`,
-      { studentId: studentProfileId },
-      parentToken,
+      `/api/v1/belt-exams/${exam1Id}/candidates`,
+      { studentIds: [secondProfileId] },
+      adminToken,
     ).expect(409);
   });
 
-  it('enforces capacity for further registrations and allows a linked parent to register a child', async () => {
-    // Exam 1 has capacity 1 and is already taken by the student.
-    await send(
-      'post',
-      `/api/v1/belt-exams/${exam1Id}/register`,
-      { studentId: secondProfileId },
-      parentToken,
-    ).expect(409);
-
+  it('prepares second exam, enters scores after completion, and enforces ADMIN PASS/FAIL governance', async () => {
     const exam2 = await send(
       'post',
       '/api/v1/belt-exams',
@@ -307,71 +299,104 @@ describe('Belt ranks and exams (e2e)', () => {
       adminToken,
     ).expect(201);
     exam2Id = exam2.body.data.id as string;
-    await send('patch', `/api/v1/belt-exams/${exam2Id}`, { status: 'OPEN' }, adminToken).expect(
-      200,
-    );
-
-    const res = await send(
-      'post',
-      `/api/v1/belt-exams/${exam2Id}/register`,
-      { studentId: secondProfileId },
-      parentToken,
-    ).expect(201);
-    expect(res.body.data.invoice).toMatchObject({ total: 200000, status: 'UNPAID' });
-  });
-
-  it('records PASS and promotes the rank (P3 acceptance)', async () => {
     await send(
       'post',
-      `/api/v1/exam-registrations/${registrationId}/result`,
-      { status: 'RESULT_PASS', resultNote: 'Clean technique' },
+      `/api/v1/belt-exams/${exam2Id}/actions/approve`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
+    await send(
+      'post',
+      `/api/v1/belt-exams/${exam2Id}/candidates`,
+      { studentIds: [secondProfileId] },
+      adminToken,
+    ).expect(201);
+    await send('post', `/api/v1/belt-exams/${exam1Id}/complete`, {}, adminToken).expect(200);
+    await send('post', `/api/v1/belt-exams/${exam2Id}/complete`, {}, adminToken).expect(200);
+
+    const res1 = await send(
+      'post',
+      '/api/v1/exam-results',
+      {
+        examId: exam1Id,
+        studentId: studentProfileId,
+        classId: resultClassId,
+        quyenScore: 8,
+        theoryFitnessScore: 8,
+        basicScore: 8.5,
+        sparringScore: 8,
+        note: 'Clean technique',
+      },
       instructorToken,
+    ).expect(201);
+    resultId1 = res1.body.data.id as string;
+
+    const res2 = await send(
+      'post',
+      '/api/v1/exam-results',
+      {
+        examId: exam2Id,
+        studentId: secondProfileId,
+        classId: resultClassId,
+        quyenScore: 4,
+        theoryFitnessScore: 4,
+        basicScore: 4,
+        sparringScore: 4,
+      },
+      instructorToken,
+    ).expect(201);
+    resultId2 = res2.body.data.id as string;
+  });
+
+  it('records PASS and promotes the rank only on ADMIN approve', async () => {
+    await send(
+      'post',
+      `/api/v1/exam-results/${resultId1}/actions/approve`,
+      { expectedVersion: 1, decision: 'PASS' },
+      studentToken,
+    ).expect(403);
+    await send(
+      'post',
+      `/api/v1/exam-results/${resultId1}/actions/approve`,
+      { expectedVersion: 1, decision: 'PASS' },
+      adminToken,
     ).expect(200);
 
     const profile = await get(`/api/v1/students/${studentProfileId}`, adminToken).expect(200);
     expect(profile.body.data.currentBeltRankId).toBe(rankHighId);
 
-    // Results are final; students cannot record them.
+    // Results are final once decided.
     await send(
       'post',
-      `/api/v1/exam-registrations/${registrationId}/result`,
-      { status: 'RESULT_FAIL' },
+      `/api/v1/exam-results/${resultId1}/actions/approve`,
+      { expectedVersion: 2, decision: 'FAIL', reason: 'Late' },
       adminToken,
     ).expect(409);
-    await send(
-      'post',
-      `/api/v1/exam-registrations/${registrationId}/result`,
-      { status: 'RESULT_FAIL' },
-      studentToken,
-    ).expect(403);
   });
 
-  it('answers the uniform 404 when a foreign instructor records a result', async () => {
-    // The second instructor teaches nothing; guard 7.3 scopes results the same
-    // way as every other student-scoped surface (regression: results used to be
-    // recordable for ANY registration id, silently promoting foreign belts).
-    const failReg = await prisma.examRegistration.findFirstOrThrow({
-      where: { examId: exam2Id, studentId: secondProfileId },
-      select: { id: true },
-    });
+  it('answers uniform 404 when a foreign instructor tries to create exam result for unowned student', async () => {
     await send(
       'post',
-      `/api/v1/exam-registrations/${failReg.id}/result`,
-      { status: 'RESULT_PASS' },
+      '/api/v1/exam-results',
+      {
+        examId: exam2Id,
+        studentId: secondProfileId,
+        classId: resultClassId,
+        quyenScore: 7,
+        theoryFitnessScore: 7,
+        basicScore: 7,
+        sparringScore: 7,
+      },
       instructor2Token,
     ).expect(404);
   });
 
   it('records FAIL without touching the rank', async () => {
-    const failReg = await prisma.examRegistration.findFirstOrThrow({
-      where: { examId: exam2Id, studentId: secondProfileId },
-      select: { id: true },
-    });
     await send(
       'post',
-      `/api/v1/exam-registrations/${failReg.id}/result`,
-      { status: 'RESULT_FAIL', resultNote: 'Not ready' },
-      instructorToken,
+      `/api/v1/exam-results/${resultId2}/actions/approve`,
+      { expectedVersion: 1, decision: 'FAIL', reason: 'Not ready' },
+      adminToken,
     ).expect(200);
 
     const profile = await get(`/api/v1/students/${secondProfileId}`, adminToken).expect(200);

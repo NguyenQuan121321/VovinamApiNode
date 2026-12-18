@@ -243,6 +243,52 @@ export class UpdateClubDto {
   status?: ActivityState;
 }
 
+export class ReplaceClubDto {
+  @ApiProperty({ description: 'Owning ward UUID.' })
+  @IsUUID()
+  wardId!: string;
+
+  @ApiProperty({ description: 'Club name.', example: 'CLB Vovinam Tao Đàn' })
+  @Transform(trimCollapse)
+  @IsString()
+  @Length(2, 150)
+  name!: string;
+
+  @ApiProperty({ description: 'Club training address.', example: '12 Đường Võ Đạo, Q.1' })
+  @Transform(trimCollapse)
+  @IsString()
+  @Length(2, 255)
+  address!: string;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: 'Default monthly tuition in VND (null or omitted clears it on PUT).',
+    example: 300000,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  monthlyTuition?: number | null;
+
+  @ApiPropertyOptional({
+    type: [ScheduleSlotDto],
+    nullable: true,
+    description: 'Fallback weekly schedule slots (null or omitted clears them on PUT).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ScheduleSlotDto)
+  scheduleSlots?: ScheduleSlotDto[] | null;
+
+  @ApiPropertyOptional({ enum: Object.values(ActivityState), example: 'ACTIVE' })
+  @IsOptional()
+  @IsEnum(ActivityState)
+  status?: ActivityState;
+}
+
 export class AssignClubInstructorDto {
   @ApiProperty({
     description: 'Instructor profile UUID to assign to the club.',

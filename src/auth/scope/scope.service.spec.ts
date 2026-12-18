@@ -70,6 +70,11 @@ describe('validateRoleScopeInvariant', () => {
         wardId: 'w-1',
       }),
     ).toThrow(BadRequestException);
+    expect(() =>
+      validateRoleScopeInvariant({ roleCode: 'R-CLUB', isSystem: false }, 'CLUB' as never, {
+        wardId: 'w-1',
+      }),
+    ).toThrow(BadRequestException);
   });
 
   it('defaults custom roles to SELF while allowing any valid scope', () => {
@@ -456,6 +461,16 @@ describe('ScopeService', () => {
       club: null,
     });
     await expect(service.assertCanAccessClass(instCaller, 'cls-2')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    // ASSIGNED instructor must NOT access another instructor's class even in the same club c-1.
+    prisma.class.findUnique.mockResolvedValueOnce({
+      id: 'cls-club-peer',
+      instructorId: 'u-other',
+      clubId: 'c-1',
+      club: null,
+    });
+    await expect(service.assertCanAccessClass(instCaller, 'cls-club-peer')).rejects.toBeInstanceOf(
       NotFoundException,
     );
     prisma.studentProfile.findFirst.mockResolvedValueOnce({

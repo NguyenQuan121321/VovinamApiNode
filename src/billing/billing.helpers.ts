@@ -10,6 +10,8 @@ import {
 } from '../classes/vietnam-time';
 import { assertMoneyAmount } from './money';
 
+export const INVOICE_NO_ADVISORY_LOCK_KEY = 7072026;
+
 export interface NormalizedBillingPeriod {
   periodDate: Date;
   nextMonthDate: Date;
@@ -219,10 +221,5 @@ export function buildStaffClassScopeWhere(
     }
     return { clubId: scope.clubId };
   }
-  return {
-    OR: [
-      { instructorId: callerId },
-      ...(scope.clubIds.length > 0 ? [{ clubId: { in: scope.clubIds } }] : []),
-    ],
-  };
+  return { instructorId: callerId };
 }

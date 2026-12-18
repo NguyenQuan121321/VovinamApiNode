@@ -26,6 +26,14 @@ describe('Swagger (e2e)', () => {
         expect(res.body.paths['/healthz']).toBeDefined();
       }));
 
-  it('serves Swagger UI', () =>
-    request(app.getHttpServer()).get('/docs').expect(200).expect('Content-Type', /html/));
+  it('serves Swagger UI with scoped CSP while keeping strict CSP on API routes', async () => {
+    const docsRes = await request(app.getHttpServer())
+      .get('/docs')
+      .expect(200)
+      .expect('Content-Type', /html/);
+    expect(docsRes.headers['content-security-policy']).toContain("'unsafe-inline'");
+
+    const healthRes = await request(app.getHttpServer()).get('/healthz').expect(200);
+    expect(healthRes.headers['content-security-policy']).not.toContain("'unsafe-inline'");
+  });
 });

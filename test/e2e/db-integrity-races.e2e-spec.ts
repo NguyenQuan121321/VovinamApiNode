@@ -173,7 +173,7 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
     expect(await prisma.enrollment.count({ where: { classId, leftAt: null } })).toBe(1);
   });
 
-  it('serializes concurrent exam registrations so capacity is never exceeded', async () => {
+  it('serializes concurrent exam candidate additions so capacity is never exceeded', async () => {
     const rankBase = 7000 + (stamp % 900);
     const rank = await send(
       'post',
@@ -186,42 +186,44 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
       '/api/v1/belt-exams',
       {
         title: `Race exam ${stamp}`,
-        examDate: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        examDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
         targetRankId: rank.body.data.id,
         feeAmount: 100000,
         capacity: 1,
-        registrationDeadline: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+        registrationDeadline: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10),
       },
       adminToken,
     ).expect(201);
     await send(
-      'patch',
-      `/api/v1/belt-exams/${exam.body.data.id}`,
-      { status: 'OPEN' },
+      'post',
+      `/api/v1/belt-exams/${exam.body.data.id}/actions/approve`,
+      { expectedVersion: 1 },
       adminToken,
     ).expect(200);
 
     const [first, second] = await Promise.all([
       send(
         'post',
-        `/api/v1/belt-exams/${exam.body.data.id}/register`,
-        { studentId: profile1Id },
-        student1Token,
+        `/api/v1/belt-exams/${exam.body.data.id}/candidates`,
+        { studentIds: [profile1Id] },
+        adminToken,
       ),
       send(
         'post',
-        `/api/v1/belt-exams/${exam.body.data.id}/register`,
-        { studentId: profile2Id },
-        student2Token,
+        `/api/v1/belt-exams/${exam.body.data.id}/candidates`,
+        { studentIds: [profile2Id] },
+        adminToken,
       ),
     ]);
     const statuses = [first.status, second.status].sort();
     expect(statuses).toEqual([201, 409]);
     expect(
-      await prisma.examRegistration.count({
-        where: { examId: exam.body.data.id, status: { not: 'CANCELLED' } },
+      await prisma.examCandidate.count({
+        where: { examId: exam.body.data.id, approvalStatus: { not: 'REJECTED' } },
       }),
     ).toBe(1);
+    void student1Token;
+    void student2Token;
   });
 
   it('hands a single-use invite code to exactly one of two racing parents', async () => {
@@ -270,56 +272,87 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
       { code: `R${stamp}_H`, name: 'Race High', rankGroup: 'DO', orderIndex: rankBase + 1 },
       adminToken,
     ).expect(201);
+    const raceCls = await prisma.class.findFirstOrThrow({
+      where: { instructorId },
+      select: { id: true },
+    });
+    await prisma.enrollment.create({
+      data: { studentId: profile1Id, classId: raceCls.id, enrolledAt: new Date('2025-01-01') },
+    });
+
     const makeExam = async (targetRankId: number, title: string): Promise<string> => {
       const exam = await send(
         'post',
         '/api/v1/belt-exams',
         {
           title,
-          examDate: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+          examDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
           targetRankId,
           feeAmount: 100000,
-          registrationDeadline: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+          registrationDeadline: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10),
         },
         adminToken,
       ).expect(201);
-      return exam.body.data.id as string;
+      const id = exam.body.data.id as string;
+      await send(
+        'post',
+        `/api/v1/belt-exams/${id}/actions/approve`,
+        { expectedVersion: 1 },
+        adminToken,
+      ).expect(200);
+      await send(
+        'post',
+        `/api/v1/belt-exams/${id}/candidates`,
+        { studentIds: [profile1Id] },
+        adminToken,
+      ).expect(201);
+      await send('post', `/api/v1/belt-exams/${id}/complete`, {}, adminToken).expect(200);
+      return id;
     };
     const examLowId = await makeExam(low.body.data.id, `Stale PASS low ${stamp}`);
     const examHighId = await makeExam(high.body.data.id, `Stale PASS high ${stamp}`);
-    await send('patch', `/api/v1/belt-exams/${examLowId}`, { status: 'OPEN' }, adminToken).expect(
-      200,
-    );
-    await send('patch', `/api/v1/belt-exams/${examHighId}`, { status: 'OPEN' }, adminToken).expect(
-      200,
-    );
 
-    // Both registrations happen while the student still holds no rank.
-    const regLow = await send(
+    const resLow = await send(
       'post',
-      `/api/v1/belt-exams/${examLowId}/register`,
-      { studentId: profile1Id },
-      student1Token,
+      '/api/v1/exam-results',
+      {
+        examId: examLowId,
+        studentId: profile1Id,
+        classId: raceCls.id,
+        quyenScore: 8,
+        theoryFitnessScore: 8,
+        basicScore: 8,
+        sparringScore: 8,
+      },
+      adminToken,
     ).expect(201);
-    const regHigh = await send(
+    const resHigh = await send(
       'post',
-      `/api/v1/belt-exams/${examHighId}/register`,
-      { studentId: profile1Id },
-      student1Token,
+      '/api/v1/exam-results',
+      {
+        examId: examHighId,
+        studentId: profile1Id,
+        classId: raceCls.id,
+        quyenScore: 8,
+        theoryFitnessScore: 8,
+        basicScore: 8,
+        sparringScore: 8,
+      },
+      adminToken,
     ).expect(201);
 
     // The high exam's PASS promotes first…
     await send(
       'post',
-      `/api/v1/exam-registrations/${regHigh.body.data.id}/result`,
-      { status: 'RESULT_PASS' },
+      `/api/v1/exam-results/${resHigh.body.data.id}/actions/approve`,
+      { expectedVersion: 1, decision: 'PASS' },
       adminToken,
     ).expect(200);
     // …then the stale low PASS must be refused, not downgrade the belt.
     await send(
       'post',
-      `/api/v1/exam-registrations/${regLow.body.data.id}/result`,
-      { status: 'RESULT_PASS' },
+      `/api/v1/exam-results/${resLow.body.data.id}/actions/approve`,
+      { expectedVersion: 1, decision: 'PASS' },
       adminToken,
     ).expect(409);
     const profile = await prisma.studentProfile.findUnique({ where: { id: profile1Id } });

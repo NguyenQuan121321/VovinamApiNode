@@ -158,4 +158,17 @@ describe('VenuesService', () => {
       ConflictException,
     );
   });
+
+  it('fails closed when a WARD caller has zero assigned wards', async () => {
+    const { service, scope } = makeHarness();
+    scope.resolve.mockResolvedValue({ level: 'WARD', provinceId: 'p-1', wardIds: [] });
+    await expect(service.list(admin as never, { page: 1, limit: 20 })).resolves.toMatchObject({
+      items: [],
+      total: 0,
+    });
+    await expect(service.create(admin as never, { name: 'Sân Q1' })).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(service.getById(admin as never, 'v-1')).rejects.toThrow(NotFoundException);
+  });
 });
