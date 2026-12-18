@@ -985,14 +985,20 @@ export const DiscountCodeSchema: JsonSchema = {
 
 export const NotificationSchema: JsonSchema = {
   type: 'object',
-  required: ['id', 'channel', 'templateCode', 'status', 'createdAt'],
+  required: ['id', 'channel', 'templateCode', 'eventCode', 'status', 'isRead', 'createdAt'],
   properties: {
     id: str('Notification id (UUID).', 'c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d'),
-    channel: enumOf('Delivery channel.', ['IN_APP', 'EMAIL'], 'IN_APP'),
-    templateCode: str('Template code, e.g. invoice_issued.', 'invoice_issued'),
+    channel: enumOf('Delivery channel.', ['INAPP', 'EMAIL', 'ZNS', 'SMS'], 'INAPP'),
+    templateCode: str('Template code, e.g. ANNOUNCEMENT or invoice_issued.', 'ANNOUNCEMENT'),
+    eventCode: str('Logical event code.', 'ANNOUNCEMENT'),
+    title: nullableStr('Optional notification title.', 'Nghỉ lễ 2/9'),
+    body: nullableStr('Optional notification body.', 'CLB nghỉ các ngày 1-2/9.'),
+    announcementId: nullableStr('Related announcement UUID when applicable.', null),
+    workflowModule: nullableStr('Deep-link target module.', 'announcements'),
+    workflowRecordId: nullableStr('Deep-link target record UUID.', null),
     payload: {
       type: 'object',
-      description: 'Template payload (e.g. {message}); render the message from this.',
+      description: 'Template payload; render the message from this.',
       properties: {
         message: str(
           'Human-readable message.',
@@ -1000,9 +1006,10 @@ export const NotificationSchema: JsonSchema = {
         ),
       },
     },
-    status: enumOf('Outbox status.', ['PENDING', 'SENT'], 'SENT'),
+    status: enumOf('Outbox status.', ['QUEUED', 'SENDING', 'SENT', 'FAILED', 'SKIPPED'], 'SENT'),
     readAt: nullableDateTime('When the user marked it read; null while unread.', null),
-    sentAt: dateTimeStr('When the worker delivered it.', '2026-09-25T01:00:00.000Z'),
+    isRead: bool('Whether the caller has read this notification.', false),
+    sentAt: nullableDateTime('When the worker delivered it.', '2026-09-25T01:00:00.000Z'),
     createdAt: dateTimeStr('Created at.', '2026-09-25T00:00:00.000Z'),
   },
 };
@@ -1033,7 +1040,17 @@ export const ConsentSchema: JsonSchema = {
 
 export const AnnouncementSchema: JsonSchema = {
   type: 'object',
-  required: ['id', 'title', 'body', 'audience', 'publishedAt', 'createdAt', 'updatedAt'],
+  required: [
+    'id',
+    'title',
+    'body',
+    'audience',
+    'status',
+    'version',
+    'createdBy',
+    'createdAt',
+    'updatedAt',
+  ],
   properties: {
     id: str('Announcement id (UUID).', 'e1f2a3b4-bbbb-4bad-9bdd-2b0d7b3dcb6d'),
     title: str('Title.', 'Nghỉ lễ 2/9'),
@@ -1044,9 +1061,174 @@ export const AnnouncementSchema: JsonSchema = {
       '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
     ),
     className: nullableStr('Class name for CLASS announcements.', 'Cơ bản A1 — Thứ 3/5'),
-    publishedAt: dateTimeStr('Publication timestamp (feed ordering).', '2026-09-25T00:00:00.000Z'),
+    provinceId: nullableStr('Owning province UUID.', '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    status: enumOf('Lifecycle state.', ['DRAFT', 'PUBLISHED'], 'DRAFT'),
+    version: int('Optimistic-lock version.', 1),
+    createdBy: str('Author user UUID.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    publishedBy: nullableStr('Publisher user UUID once published.', null),
+    publishedAt: nullableDateTime('Publication timestamp (null while DRAFT).', null),
     createdAt: dateTimeStr('Created at.', '2026-09-25T00:00:00.000Z'),
     updatedAt: dateTimeStr('Last update.', '2026-09-25T00:00:00.000Z'),
+  },
+};
+
+export const AnnouncementPublishSchema: JsonSchema = {
+  type: 'object',
+  required: [...(AnnouncementSchema.required as string[]), 'notificationId', 'recipientCount'],
+  properties: {
+    ...(AnnouncementSchema.properties as Record<string, JsonSchema>),
+    notificationId: str('Created notification UUID.', 'c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d'),
+    recipientCount: int('Number of fanned-out notification_recipients rows.', 24),
+  },
+};
+
+export const SystemSettingSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'provinceId', 'name', 'value', 'status', 'createdAt', 'updatedAt'],
+  properties: {
+    id: str('SystemSetting UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9b01'),
+    provinceId: str('Owning province UUID.', '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    name: str('Setting key unique per province.', 'tuition_exempt_min_level'),
+    value: {
+      description: 'Non-secret JSON value (null, number, boolean, string, object, or array).',
+      nullable: true,
+    },
+    description: nullableStr(
+      'Setting description.',
+      'Minimum belt orderIndex exempt from batch tuition.',
+    ),
+    status: enumOf('Lifecycle state.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+    updatedBy: nullableStr('Last updater user UUID.', null),
+    updatedAt: dateTimeStr('Updated at.', '2026-12-18T00:00:00.000Z'),
+    createdAt: dateTimeStr('Created at.', '2026-12-18T00:00:00.000Z'),
+  },
+};
+
+export const ScopedAuditEntrySchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'eventId', 'sequenceId', 'event', 'action', 'success', 'createdAt'],
+  properties: {
+    id: str('Audit entry event UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9b02'),
+    eventId: str('Audit entry event UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9b02'),
+    sequenceId: int('Monotonic database sequence id.', 101),
+    event: str('Event name.', 'announcement_published'),
+    action: str('Action alias.', 'announcement_published'),
+    provinceId: nullableStr('Owning province UUID.', '6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    actorId: nullableStr('Actor user UUID.', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    actorName: nullableStr('Actor display name.', 'Nguyễn Minh An'),
+    actorRole: nullableStr('Actor role code.', 'ADMIN'),
+    entityType: nullableStr('Entity table/resource name.', 'announcements'),
+    entityId: nullableStr('Target entity UUID.', 'e1f2a3b4-bbbb-4bad-9bdd-2b0d7b3dcb6d'),
+    beforeData: {
+      type: 'object',
+      nullable: true,
+      description: 'Allowlisted pre-mutation snapshot.',
+    },
+    afterData: {
+      type: 'object',
+      nullable: true,
+      description: 'Allowlisted post-mutation snapshot.',
+    },
+    scopeSnapshot: {
+      type: 'object',
+      nullable: true,
+      description: 'Unit scope snapshot at mutation time.',
+    },
+    reason: nullableStr('Optional reason.', null),
+    requestId: nullableStr(
+      'HTTP X-Request-Id correlation UUID.',
+      '123e4567-e89b-42d3-a452-426614174000',
+    ),
+    success: bool('Outcome flag.', true),
+    detail: nullableStr('Summary detail.', 'announcement:e1f2a3b4'),
+    createdAt: dateTimeStr('Recorded timestamp.', '2026-12-18T00:00:00.000Z'),
+  },
+};
+
+export const DashboardSchema: JsonSchema = {
+  type: 'object',
+  required: ['month', 'scopeLevel', 'kpis', 'upcomingSchedules'],
+  properties: {
+    month: str('Current Vietnam month YYYY-MM.', '2026-12'),
+    scopeLevel: enumOf(
+      'Resolved caller scope.',
+      ['PROVINCE', 'WARD', 'CLUB', 'ASSIGNED', 'SELF'],
+      'PROVINCE',
+    ),
+    kpis: {
+      type: 'object',
+      required: [
+        'activeClasses',
+        'activeStudents',
+        'attendanceRate',
+        'presentCount',
+        'outstandingAmount',
+        'cashflowAmount',
+        'unpaidInvoiceCount',
+        'unreadNotifications',
+      ],
+      properties: {
+        activeClasses: int('Scoped classes count.', 4),
+        activeStudents: int('Distinct non-cancelled active students.', 45),
+        attendanceRate: { type: 'number', example: 92.5 },
+        presentCount: int('Present entries count.', 110),
+        outstandingAmount: vnd('Unpaid/overdue tuition amount', 2000000),
+        cashflowAmount: vnd('Collected cashflow excluding WAIVED', 8500000),
+        unpaidInvoiceCount: int('Unpaid/overdue invoice count.', 5),
+        unreadNotifications: int('Caller unread notifications.', 2),
+      },
+    },
+    upcomingSchedules: { type: 'array', items: { type: 'object' } },
+  },
+};
+
+export const DomainReportSchema: JsonSchema = {
+  type: 'object',
+  required: ['month', 'scopeLevel', 'summary', 'charts'],
+  properties: {
+    month: str('Report month YYYY-MM.', '2026-12'),
+    scopeLevel: enumOf(
+      'Resolved caller scope.',
+      ['PROVINCE', 'WARD', 'CLUB', 'ASSIGNED', 'SELF'],
+      'PROVINCE',
+    ),
+    summary: { type: 'object', description: 'Domain-specific KPI summary.' },
+    byClass: { type: 'array', items: { type: 'object' } },
+    byRank: { type: 'array', items: { type: 'object' } },
+    charts: { type: 'object', description: 'Chart series arrays.' },
+  },
+};
+
+export const ReportChartSchema: JsonSchema = {
+  type: 'object',
+  required: ['month', 'scopeLevel', 'summary', 'charts'],
+  properties: {
+    month: str('Report month YYYY-MM.', '2026-12'),
+    scopeLevel: enumOf(
+      'Resolved caller scope.',
+      ['PROVINCE', 'WARD', 'CLUB', 'ASSIGNED', 'SELF'],
+      'PROVINCE',
+    ),
+    summary: { type: 'object', description: 'Domain-specific KPI summary.' },
+    charts: { type: 'object', description: 'Chart series arrays.' },
+  },
+};
+
+export const OverviewReportSchema: JsonSchema = {
+  type: 'object',
+  required: ['month', 'scopeLevel', 'filters', 'students', 'attendance', 'tuition', 'promotions'],
+  properties: {
+    month: str('Report month YYYY-MM.', '2026-12'),
+    scopeLevel: enumOf(
+      'Resolved caller scope.',
+      ['PROVINCE', 'WARD', 'CLUB', 'ASSIGNED', 'SELF'],
+      'PROVINCE',
+    ),
+    filters: { type: 'object' },
+    students: DomainReportSchema,
+    attendance: DomainReportSchema,
+    tuition: DomainReportSchema,
+    promotions: DomainReportSchema,
   },
 };
 
@@ -1879,6 +2061,13 @@ export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   NotificationResponse: NotificationSchema,
   ConsentResponse: ConsentSchema,
   AnnouncementResponse: AnnouncementSchema,
+  AnnouncementPublishResponse: AnnouncementPublishSchema,
+  SystemSettingResponse: SystemSettingSchema,
+  ScopedAuditEntryResponse: ScopedAuditEntrySchema,
+  DashboardResponse: DashboardSchema,
+  DomainReportResponse: DomainReportSchema,
+  ReportChartResponse: ReportChartSchema,
+  OverviewReportResponse: OverviewReportSchema,
   LeaveRequestResponse: LeaveRequestSchema,
   PromotionProposalResponse: PromotionProposalSchema,
   EvaluationResponse: EvaluationSchema,

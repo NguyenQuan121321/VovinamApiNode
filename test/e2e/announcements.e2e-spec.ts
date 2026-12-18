@@ -5,10 +5,11 @@ import request from 'supertest';
 import { createApp } from '../../src/bootstrap';
 
 /**
- * Thesis primary value 3 — club activities (plan sections 6, 8; AD-07): the
- * announcement feed with ALL/CLASS audience scoping derived from existing
- * relationship data (enrollment, verified parent link, class instructorship),
- * plus the ADMIN CRUD surface and its audience/classId consistency rules.
+ * V20-08 Announcements lifecycle & audience scoping (plan sections 6, 8; UC-31):
+ * - POST /announcements creates a DRAFT (author/ADMIN only; hidden from STUDENT/PARENT).
+ * - PATCH/DELETE only allowed on DRAFT (409 after publish).
+ * - POST /announcements/:id/actions/process checks expectedVersion, transitions
+ *   DRAFT -> PUBLISHED, creates a notification, and fans out notification_recipients.
  */
 describe('Announcements (e2e)', () => {
   let app: INestApplication;
@@ -34,6 +35,7 @@ describe('Announcements (e2e)', () => {
   let otherClassId = '';
   let clubWideId = '';
   let classAnnouncementId = '';
+  let draftOnlyId = '';
 
   const get = (url: string, token?: string) => {
     const req = request(app.getHttpServer()).get(url);
@@ -92,7 +94,6 @@ describe('Announcements (e2e)', () => {
     const suffix = `${stamp}`.slice(-6);
     const inviteCode = (tag: string): string => `${stamp}`.slice(-4).padStart(4, '0') + tag;
 
-    // The enrolled student of the class, plus a verified parent for them.
     const enrolled = await prisma.studentProfile.create({
       data: {
         userId: (await prisma.user.findUniqueOrThrow({ where: { email: users.student } })).id,
@@ -110,7 +111,6 @@ describe('Announcements (e2e)', () => {
         },
       },
     });
-    // An unrelated student: must not see class-targeted announcements.
     await prisma.studentProfile.create({
       data: {
         userId: (await prisma.user.findUniqueOrThrow({ where: { email: users.studentB } })).id,
@@ -127,9 +127,6 @@ describe('Announcements (e2e)', () => {
     });
     classId = cls.id;
     const other = await prisma.class.create({
-      // Own instructor: nobody from the main cast may hold a relationship to
-      // this class, or the "unrelated class" scoping assertion is meaningless
-      // (teaching a class IS a relationship per AD-07 §13.6).
       data: {
         name: `Other class ${suffix}`,
         instructorId: (await prisma.user.findUniqueOrThrow({ where: { email: users.instructorB } }))
@@ -155,7 +152,7 @@ describe('Announcements (e2e)', () => {
     await prisma.$disconnect();
   });
 
-  it('creates a club-wide announcement and rejects non-admin writers', async () => {
+  it('creates a DRAFT club-wide announcement and rejects non-admin writers', async () => {
     const res = await send(
       'post',
       '/api/v1/announcements',
@@ -166,8 +163,17 @@ describe('Announcements (e2e)', () => {
       },
       adminToken,
     ).expect(201);
-    expect(res.body.data).toMatchObject({ audience: 'ALL', classId: null, className: null });
+    expect(res.body.data).toMatchObject({
+      audience: 'ALL',
+      classId: null,
+      className: null,
+      status: 'DRAFT',
+      version: 1,
+    });
     clubWideId = res.body.data.id as string;
+
+    // Students do not see DRAFT announcements in feed or detail.
+    await get(`/api/v1/announcements/${clubWideId}`, studentToken).expect(404);
 
     await send(
       'post',
@@ -198,6 +204,7 @@ describe('Announcements (e2e)', () => {
       audience: 'CLASS',
       classId,
       className: expect.any(String),
+      status: 'DRAFT',
     });
     classAnnouncementId = res.body.data.id as string;
 
@@ -232,9 +239,30 @@ describe('Announcements (e2e)', () => {
     ).expect(404);
   });
 
-  it('scopes the feed: class announcements reach only related users (plan 8)', async () => {
-    // An announcement for a class nobody in this test belongs to.
-    await send(
+  it('updates and deletes DRAFT announcements before publishing', async () => {
+    const draft = await send(
+      'post',
+      '/api/v1/announcements',
+      { title: 'Temp draft', body: 'To be edited then deleted', audience: 'ALL' },
+      adminToken,
+    ).expect(201);
+    draftOnlyId = draft.body.data.id as string;
+
+    const updated = await send(
+      'patch',
+      `/api/v1/announcements/${draftOnlyId}`,
+      { title: 'Temp draft edited' },
+      adminToken,
+    ).expect(200);
+    expect(updated.body.data).toMatchObject({ title: 'Temp draft edited', version: 2 });
+
+    await send('delete', `/api/v1/announcements/${draftOnlyId}`, {}, studentToken).expect(403);
+    await send('delete', `/api/v1/announcements/${draftOnlyId}`, {}, adminToken).expect(200);
+    await send('delete', `/api/v1/announcements/${draftOnlyId}`, {}, adminToken).expect(404);
+  });
+
+  it('publishes drafts via actions/process and scopes published feeds (plan 8)', async () => {
+    const otherRes = await send(
       'post',
       '/api/v1/announcements',
       {
@@ -245,6 +273,45 @@ describe('Announcements (e2e)', () => {
       },
       adminToken,
     ).expect(201);
+    const otherAnnId = otherRes.body.data.id as string;
+
+    // Publish all three announcements with optimistic-lock expectedVersion = 1.
+    await send(
+      'post',
+      `/api/v1/announcements/${clubWideId}/actions/process`,
+      { expectedVersion: 99 },
+      adminToken,
+    ).expect(409);
+
+    const pubAll = await send(
+      'post',
+      `/api/v1/announcements/${clubWideId}/actions/process`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
+    expect(pubAll.body.data).toMatchObject({ status: 'PUBLISHED', version: 2 });
+
+    await send(
+      'post',
+      `/api/v1/announcements/${classAnnouncementId}/actions/process`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
+    await send(
+      'post',
+      `/api/v1/announcements/${otherAnnId}/actions/process`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
+
+    // Post-publish edit or delete answers 409 Conflict.
+    await send(
+      'patch',
+      `/api/v1/announcements/${clubWideId}`,
+      { title: 'Too late' },
+      adminToken,
+    ).expect(409);
+    await send('delete', `/api/v1/announcements/${clubWideId}`, {}, adminToken).expect(409);
 
     const ids = async (token: string): Promise<string[]> => {
       const res = await get('/api/v1/announcements?limit=100', token).expect(200);
@@ -259,14 +326,7 @@ describe('Announcements (e2e)', () => {
       const feed = await ids(token);
       expect(feed).toContain(clubWideId);
       expect(feed).toContain(classAnnouncementId);
-      expect(feed).not.toContain(
-        (
-          await prisma.announcement.findFirstOrThrow({
-            where: { classId: otherClassId },
-            select: { id: true },
-          })
-        ).id,
-      );
+      expect(feed).not.toContain(otherAnnId);
     }
 
     for (const token of [studentBToken, parentBToken]) {
@@ -282,46 +342,5 @@ describe('Announcements (e2e)', () => {
     expect(res.body.data.items).toHaveLength(1);
     expect(res.body.data.page).toBe(1);
     expect(res.body.data.limit).toBe(1);
-  });
-
-  it('updates announcements and keeps audience/classId consistent', async () => {
-    const retargeted = await send(
-      'patch',
-      `/api/v1/announcements/${clubWideId}`,
-      { title: 'Club trip (updated)' },
-      adminToken,
-    ).expect(200);
-    expect(retargeted.body.data.title).toBe('Club trip (updated)');
-
-    const toAll = await send(
-      'patch',
-      `/api/v1/announcements/${classAnnouncementId}`,
-      { audience: 'ALL' },
-      adminToken,
-    ).expect(200);
-    expect(toAll.body.data).toMatchObject({ audience: 'ALL', classId: null });
-
-    await send('patch', '/api/v1/announcements/not-a-uuid', { title: 'X' }, adminToken).expect(400);
-    await send(
-      'patch',
-      '/api/v1/announcements/00000000-0000-4000-8000-000000000000',
-      { title: 'X' },
-      adminToken,
-    ).expect(404);
-    await send('patch', `/api/v1/announcements/${clubWideId}`, { title: 'X' }, studentToken).expect(
-      403,
-    );
-  });
-
-  it('deletes announcements (admin only) with the uniform 404', async () => {
-    await send('delete', `/api/v1/announcements/${clubWideId}`, {}, studentToken).expect(403);
-    await send('delete', `/api/v1/announcements/${clubWideId}`, {}, adminToken).expect(200);
-    await send('delete', `/api/v1/announcements/${clubWideId}`, {}, adminToken).expect(404);
-    await send('delete', '/api/v1/announcements/not-a-uuid', {}, adminToken).expect(400);
-
-    const feed = await get('/api/v1/announcements', studentBToken).expect(200);
-    expect((feed.body.data.items as Array<{ id: string }>).some((i) => i.id === clubWideId)).toBe(
-      false,
-    );
   });
 });

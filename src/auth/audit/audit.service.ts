@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { requestContext } from '../../common/request-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import { sanitizeAuditSnapshot } from './audit-sanitizer';
 
 export const AUDIT_EVENTS = [
   'register',
@@ -97,6 +99,7 @@ export const AUDIT_EVENTS = [
   'announcement_created',
   'announcement_updated',
   'announcement_deleted',
+  'announcement_published',
   'user_created',
   'user_updated',
   'user_deactivated',
@@ -106,6 +109,10 @@ export const AUDIT_EVENTS = [
   'role_deleted',
   'permissions_updated',
   'settings_updated',
+  'system_setting_created',
+  'system_setting_updated',
+  'system_setting_deleted',
+  'system_exported',
   'discount_code_created',
   'discount_code_updated',
   'discount_code_deleted',
@@ -152,6 +159,16 @@ export interface AuditEntry {
   ip?: string;
   success: boolean;
   detail?: string;
+  provinceId?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  entityType?: string;
+  entityId?: string;
+  beforeData?: Record<string, unknown> | null;
+  afterData?: Record<string, unknown> | null;
+  scopeSnapshot?: Record<string, unknown> | null;
+  reason?: string;
+  requestId?: string;
 }
 
 const BATCH_SIZE = 50;
@@ -177,13 +194,44 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       this.logger.error({ event: 'audit_queue_capacity_exceeded', buffered: this.queue.length });
       return;
     }
+    const ctx = requestContext.get();
+    const actor = ctx?.actor;
+    const defaultScopeSnapshot: Record<string, unknown> | undefined =
+      actor !== undefined
+        ? {
+            actorScope: actor.scopeLevel,
+            provinceId: actor.provinceId,
+            wardId: actor.wardId,
+            clubId: actor.clubId,
+          }
+        : undefined;
+    const resolvedScopeSnapshot =
+      entry.scopeSnapshot !== undefined ? (entry.scopeSnapshot ?? undefined) : defaultScopeSnapshot;
+    const resolvedProvinceId =
+      entry.provinceId !== undefined ? entry.provinceId : (actor?.provinceId ?? undefined);
+    const resolvedActorName =
+      entry.actorName !== undefined ? entry.actorName : (actor?.name ?? undefined);
+    const resolvedActorRole =
+      entry.actorRole !== undefined ? entry.actorRole : (actor?.role ?? undefined);
+    const resolvedRequestId = entry.requestId ?? ctx?.requestId;
+
     this.queue.push({
       eventId: randomUUID(),
-      userId: entry.userId,
+      userId: entry.userId ?? actor?.id,
       event: entry.event,
       ip: entry.ip,
       success: entry.success,
       detail: entry.detail?.slice(0, 500),
+      provinceId: resolvedProvinceId ?? undefined,
+      actorName: resolvedActorName?.slice(0, 150),
+      actorRole: resolvedActorRole?.slice(0, 50),
+      entityType: entry.entityType?.slice(0, 50),
+      entityId: entry.entityId,
+      beforeData: sanitizeAuditSnapshot(entry.beforeData),
+      afterData: sanitizeAuditSnapshot(entry.afterData),
+      scopeSnapshot: resolvedScopeSnapshot as Prisma.InputJsonValue | undefined,
+      reason: entry.reason?.slice(0, 500),
+      requestId: resolvedRequestId?.slice(0, 64),
     });
     if (this.queue.length >= BATCH_SIZE && this.flushPromise === null) {
       this.startFlush();

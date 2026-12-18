@@ -491,12 +491,17 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Billing:
     'Invoices, batch tuition issuance, other fees, revenue/tuition reports, settings and discount codes.',
   Payments: 'QR payment initiation, the gateway webhook and admin cash/refund operations.',
-  Notifications: 'In-app notification feed and outbox diagnostics.',
+  Notifications: 'In-app notification feed, read-one/read-all actions, and outbox diagnostics.',
   Consent: 'Purpose-specific consent records with parent proxy for minors.',
-  Announcements: 'Club/class announcements with audience-scoped visibility.',
+  Announcements: 'Club/class announcements with DRAFT -> PUBLISHED lifecycle and fan-out.',
   Leaves: 'Schedule-linked absence (leave) requests with optimistic-lock review.',
   Promotions: 'Promotion proposals: advisory only, never moves the belt itself.',
   Evaluations: 'Periodic class-scoped student evaluations (0..10 numeric rating).',
+  Dashboard: 'Role- and scope-filtered KPI dashboard.',
+  Reports: 'Unified overview, domain reports, and chart datasets within caller scope.',
+  Exports: 'Permission- and scope-gated multi-sheet Excel (.xlsx) system export.',
+  Settings: 'Province-scoped system configuration parameters (ADMIN only, no secrets).',
+  Audit: 'Unit-scoped audit log reads with structured before/after snapshots.',
   Health: 'Liveness/readiness probes and Prometheus metrics.',
 };
 
@@ -3365,13 +3370,89 @@ export const CONTRACT: Record<string, OpContract> = {
   },
 
   // ── Notifications ─────────────────────────────────────────────────────────
-  'GET /api/v1/notifications/me': {
+  'GET /api/v1/notifications': {
     summary: 'Own notification feed',
     description:
-      'The caller’s in-app notifications (and email outbox rows), newest first. Always scoped to the caller; nothing foreign is addressable.',
+      'Returns direct and fanned-out in-app notifications for the caller with workflowModule/workflowRecordId links and unreadCount.',
     auth: 'bearer',
-    data: page(Notification),
-    query: [pageParam('page'), pageParam('limit')],
+    data: {
+      type: 'object',
+      required: ['items', 'total', 'page', 'limit', 'unreadCount'],
+      properties: {
+        items: { type: 'array', items: Notification },
+        total: i('Total rows matching the query.', 12),
+        page: i('Current 1-based page.', 1),
+        limit: i('Page size applied.', 20),
+        unreadCount: i('Unread notification count for the caller.', 3),
+      },
+    },
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'unreadOnly',
+        description: 'When true, returns only unread notifications.',
+        schema: { type: 'boolean' },
+      },
+    ],
+    errors: [E401],
+  },
+  'GET /api/v1/notifications/me': {
+    summary: 'Own notification feed (alias)',
+    description:
+      'Alias of GET /api/v1/notifications. Returns the caller’s direct and fanned-out notifications, newest first.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['items', 'total', 'page', 'limit', 'unreadCount'],
+      properties: {
+        items: { type: 'array', items: Notification },
+        total: i('Total rows matching the query.', 12),
+        page: i('Current 1-based page.', 1),
+        limit: i('Page size applied.', 20),
+        unreadCount: i('Unread notification count for the caller.', 3),
+      },
+    },
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'unreadOnly',
+        description: 'When true, returns only unread notifications.',
+        schema: { type: 'boolean' },
+      },
+    ],
+    errors: [E401],
+  },
+  'POST /api/v1/notifications/read-one': {
+    summary: 'Mark a notification read',
+    description:
+      'Marks one direct or fanned-out notification read for the caller. Foreign/unknown ids answer uniform 404.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['id', 'readAt'],
+      properties: {
+        id: s('Notification id.', 'c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d'),
+        readAt: dt('Read timestamp.', '2026-09-25T02:00:00.000Z'),
+      },
+    },
+    errors: [E400, E401, E404],
+    requestExample: { id: 'c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d' },
+  },
+  'POST /api/v1/notifications/read-all': {
+    summary: 'Mark all notifications read',
+    description:
+      'Marks all unread direct and fanned-out notifications read for the caller in one transaction.',
+    auth: 'bearer',
+    data: {
+      type: 'object',
+      required: ['updated', 'readAt'],
+      properties: {
+        updated: i('Number of notifications marked read.', 5),
+        readAt: dt('Read timestamp.', '2026-09-25T02:00:00.000Z'),
+      },
+    },
     errors: [E401],
   },
   'POST /api/v1/admin/notifications/flush': {
@@ -3388,7 +3469,7 @@ export const CONTRACT: Record<string, OpContract> = {
     errors: [E401, E403],
   },
   'PATCH /api/v1/notifications/{id}/read': {
-    summary: 'Mark a notification read',
+    summary: 'Mark a notification read (legacy route)',
     description:
       'Marks one of the caller’s notifications read. Idempotent: re-reading returns the row with its readAt unchanged; foreign/unknown ids answer the uniform 404.',
     auth: 'bearer',
@@ -3451,18 +3532,37 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/announcements': {
     summary: 'Announcement feed',
     description:
-      'Audience-scoped feed, newest first. ALL announcements reach everyone; CLASS announcements only users related to the class (instructor, enrolled students, verified-linked parents). ADMIN sees everything.',
+      'Scope- and audience-filtered feed, newest first. PUBLISHED ALL reaches province users; PUBLISHED CLASS reaches related unit/class users; DRAFT is visible only to its author or province ADMIN.',
     auth: 'bearer',
     data: page(Announcement),
-    query: [pageParam('page'), pageParam('limit')],
-    errors: [E401],
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'status',
+        description: 'Filter by lifecycle state.',
+        schema: en('Lifecycle state.', ['DRAFT', 'PUBLISHED'], 'PUBLISHED'),
+      },
+      {
+        name: 'audience',
+        description: 'Filter by audience.',
+        schema: en('Audience.', ['ALL', 'CLASS'], 'CLASS'),
+      },
+      { name: 'classId', description: 'Filter by target class.', schema: uuid('Class id.') },
+      {
+        name: 'search',
+        description: 'Title/body substring search.',
+        schema: s('Search term.', 'Nghỉ lễ'),
+      },
+    ],
+    errors: [E400, E401, E403],
   },
   'POST /api/v1/announcements': {
-    summary: 'Publish an announcement',
+    summary: 'Create a draft announcement',
     description:
-      'ADMIN may post club-wide (ALL) or class-scoped; INSTRUCTOR only CLASS announcements for classes they teach (club-wide attempts answer 403, foreign classes 404). audience=ALL forbids classId; audience=CLASS requires it.',
+      'Creates a DRAFT announcement within caller scope (ALL requires PROVINCE scope; CLASS requires a class within scope). Must be published via POST /announcements/{id}/actions/process.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     status: 201,
     data: Announcement,
     errors: [E400, E401, E403, E404],
@@ -3473,27 +3573,46 @@ export const CONTRACT: Record<string, OpContract> = {
       classId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
     },
   },
-  'PATCH /api/v1/announcements/{id}': {
-    summary: 'Update an announcement',
+  'GET /api/v1/announcements/{id}': {
+    summary: 'Get an announcement by id',
     description:
-      'ADMIN edits anything; INSTRUCTOR only their own announcements and only within CLASS audience of classes they teach (foreign/foreign-authored → 404). The effective audience/class pair must stay consistent (switching to ALL drops the class target).',
+      'Returns one announcement within caller visibility (DRAFT restricted to author or province ADMIN; foreign/hidden ids answer uniform 404).',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
     data: Announcement,
     errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/announcements/{id}': {
+    summary: 'Update a draft announcement',
+    description:
+      'Updates a DRAFT announcement (author or province ADMIN only). Rejects PUBLISHED announcements with 409 Conflict.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: Announcement,
+    errors: [E400, E401, E403, E404, E409],
     requestExample: { body: 'Học bù vào thứ 7 này.' },
   },
   'DELETE /api/v1/announcements/{id}': {
-    summary: 'Delete an announcement',
-    description: 'ADMIN deletes anything; INSTRUCTOR only their own (foreign → uniform 404).',
+    summary: 'Delete a draft announcement',
+    description:
+      'Deletes a DRAFT announcement (author or province ADMIN only). Rejects PUBLISHED announcements with 409 Conflict.',
     auth: 'bearer',
-    roles: ['ADMIN', 'INSTRUCTOR'],
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
     data: {
       type: 'object',
       required: ['deleted'],
       properties: { deleted: b('Constant true.', true) },
     },
-    errors: [E400, E401, E403, E404],
+    errors: [E400, E401, E403, E404, E409],
+  },
+  'POST /api/v1/announcements/{id}/actions/process': {
+    summary: 'Publish a draft announcement with notification fan-out',
+    description:
+      'Verifies expectedVersion (409 on mismatch), transitions DRAFT -> PUBLISHED, creates one INAPP notification with workflowModule=announcements, and fans out notification_recipients in the same transaction.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: ref('AnnouncementPublishResponse'),
+    errors: [E400, E401, E403, E404, E409],
+    requestExample: { expectedVersion: 1 },
   },
 
   // ── Leaves ────────────────────────────────────────────────────────────────
@@ -3801,6 +3920,283 @@ export const CONTRACT: Record<string, OpContract> = {
         deleted: b('Constant true.', true),
       },
     },
+    errors: [E400, E401, E403, E404],
+  },
+
+  // ── Dashboard, Reports, Exports, Settings & Audit (V20-08) ───────────────
+  'GET /api/v1/dashboard': {
+    summary: 'Role- and scope-filtered KPI dashboard',
+    description:
+      'Returns current Vietnam month KPIs (students, attendance rate, outstanding/cashflow tuition excluding WAIVED, unread notifications) and next 5 upcoming training schedules within caller scope.',
+    auth: 'bearer',
+    data: ref('DashboardResponse'),
+    errors: [E401],
+  },
+  'GET /api/v1/reports/overview': {
+    summary: 'Unified cross-module overview report',
+    description:
+      'Aggregates student, attendance, tuition, and promotion KPIs and charts for the selected month and unit filters strictly within caller scope.',
+    auth: 'bearer',
+    data: ref('OverviewReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E404],
+  },
+  'GET /api/v1/overview': {
+    summary: 'Unified overview report (alias)',
+    description:
+      'Documented alias of GET /api/v1/reports/overview (`API-188`, R7). Returns the exact same scoped overview payload.',
+    auth: 'bearer',
+    data: ref('OverviewReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E404],
+  },
+  'GET /api/v1/student-report': {
+    summary: 'Scoped student report',
+    description:
+      'Counts distinct enrolled active students (excluding cancelled enrollments) and profile distributions within caller scope.',
+    auth: 'bearer',
+    data: ref('DomainReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/attendance-report': {
+    summary: 'Scoped attendance report',
+    description:
+      'Aggregates attendance entry statuses, closed session counts, and attendance rates within caller scope.',
+    auth: 'bearer',
+    data: ref('DomainReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/tuition-report': {
+    summary: 'Scoped tuition report',
+    description:
+      'Aggregates period outstanding invoices, waived counts/amounts, and cashflow by payment date excluding WAIVED invoices within caller scope.',
+    auth: 'bearer',
+    data: ref('DomainReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/promotion-report': {
+    summary: 'Scoped promotion & exam report',
+    description:
+      'Aggregates promotion proposals, exam results (pass rate), and belt history awards within caller scope.',
+    auth: 'bearer',
+    data: ref('DomainReportResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/report-charts/student-report': {
+    summary: 'Student report charts',
+    description: 'Returns student report summary and chart datasets within caller scope.',
+    auth: 'bearer',
+    data: ref('ReportChartResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/report-charts/attendance-report': {
+    summary: 'Attendance report charts',
+    description: 'Returns attendance report summary and chart datasets within caller scope.',
+    auth: 'bearer',
+    data: ref('ReportChartResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/report-charts/tuition-report': {
+    summary: 'Tuition report charts',
+    description: 'Returns tuition report summary and chart datasets within caller scope.',
+    auth: 'bearer',
+    data: ref('ReportChartResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/report-charts/promotion-report': {
+    summary: 'Promotion report charts',
+    description: 'Returns promotion report summary and chart datasets within caller scope.',
+    auth: 'bearer',
+    data: ref('ReportChartResponse'),
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+      { name: 'wardId', description: 'Filter by ward UUID.', schema: uuid('Ward id.') },
+      { name: 'clubId', description: 'Filter by club UUID.', schema: uuid('Club id.') },
+      { name: 'classId', description: 'Filter by class UUID.', schema: uuid('Class id.') },
+    ],
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/exports/system': {
+    summary: 'Export scoped system data as .xlsx',
+    description:
+      'Generates a multi-sheet OOXML Excel (.xlsx) workbook scoped strictly to the caller permissions and unit boundaries, stripping all credentials, secrets, and tokens.',
+    auth: 'bearer',
+    rawContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    dataDescription: 'Binary OOXML .xlsx spreadsheet download.',
+    query: [
+      { name: 'month', description: 'Target month YYYY-MM.', schema: s('Month.', '2026-12') },
+    ],
+    errors: [E400, E401],
+  },
+  'GET /api/v1/settings': {
+    summary: 'List province system settings (ADMIN)',
+    description:
+      'Paginated list of non-secret system_settings parameters scoped to the caller province.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: page(ref('SystemSettingResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'search',
+        description: 'Search by name or description.',
+        schema: s('Search.', 'tuition'),
+      },
+      {
+        name: 'status',
+        description: 'Filter by lifecycle state.',
+        schema: en('Status.', ['ACTIVE', 'PAUSED'], 'ACTIVE'),
+      },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'POST /api/v1/settings': {
+    summary: 'Create a province system setting (ADMIN)',
+    description:
+      'Creates a province-scoped system_settings entry. Secret keys/values are rejected with 400; duplicate names per province answer 409.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    status: 201,
+    data: ref('SystemSettingResponse'),
+    errors: [E400, E401, E403, E409],
+    requestExample: {
+      name: 'tuition_exempt_min_level',
+      value: 10,
+      description: 'Minimum belt orderIndex exempt from batch tuition invoicing.',
+    },
+  },
+  'GET /api/v1/settings/{id}': {
+    summary: 'Get a system setting by id (ADMIN)',
+    description:
+      'Returns one system setting in the caller province; foreign-province or unknown ids answer uniform 404.',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: ref('SystemSettingResponse'),
+    errors: [E400, E401, E403, E404],
+  },
+  'PATCH /api/v1/settings/{id}': {
+    summary: 'Update a system setting (ADMIN)',
+    description:
+      'Updates value, description, or status on a province system setting (secret values blocked with 400).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: ref('SystemSettingResponse'),
+    errors: [E400, E401, E403, E404],
+    requestExample: { value: 12, description: 'Updated threshold' },
+  },
+  'DELETE /api/v1/settings/{id}': {
+    summary: 'Delete a system setting (ADMIN)',
+    description: 'Deletes a system setting within the caller province (foreign/unknown -> 404).',
+    auth: 'bearer',
+    roles: ['ADMIN'],
+    data: {
+      type: 'object',
+      required: ['deleted', 'id'],
+      properties: {
+        deleted: b('Constant true.', true),
+        id: s('Deleted setting UUID.', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9b01'),
+      },
+    },
+    errors: [E400, E401, E403, E404],
+  },
+  'GET /api/v1/audit': {
+    summary: 'List unit-scoped audit entries',
+    description:
+      'Paginated audit trail scoped to caller unit (ADMIN province, MASTER assigned wards, INSTRUCTOR assigned classes). Security/auth events never leak to MASTER or INSTRUCTOR.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: page(ref('ScopedAuditEntryResponse')),
+    query: [
+      pageParam('page'),
+      pageParam('limit'),
+      {
+        name: 'event',
+        description: 'Filter by event name.',
+        schema: s('Event.', 'announcement_published'),
+      },
+      {
+        name: 'action',
+        description: 'Alias of event filter.',
+        schema: s('Action.', 'announcement_published'),
+      },
+      {
+        name: 'entityType',
+        description: 'Filter by entityType.',
+        schema: s('Entity type.', 'announcements'),
+      },
+      { name: 'entityId', description: 'Filter by entity UUID.', schema: uuid('Entity id.') },
+      { name: 'actorId', description: 'Filter by actor user UUID.', schema: uuid('Actor id.') },
+      { name: 'success', description: 'Filter by outcome.', schema: { type: 'boolean' } },
+      { name: 'search', description: 'Substring search.', schema: s('Search.', 'published') },
+      {
+        name: 'from',
+        description: 'Start date YYYY-MM-DD (VN).',
+        schema: d('From.', '2026-12-01'),
+      },
+      { name: 'to', description: 'End date YYYY-MM-DD (VN).', schema: d('To.', '2026-12-31') },
+    ],
+    errors: [E400, E401, E403],
+  },
+  'GET /api/v1/audit/{id}': {
+    summary: 'Get a scoped audit entry by eventId',
+    description:
+      'Returns one structured audit entry within caller scope; cross-unit or hidden security entries answer uniform 404.',
+    auth: 'bearer',
+    roles: ['ADMIN', 'MASTER', 'INSTRUCTOR'],
+    data: ref('ScopedAuditEntryResponse'),
     errors: [E400, E401, E403, E404],
   },
 };

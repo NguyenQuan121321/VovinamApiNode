@@ -1,3 +1,4 @@
+import { requestContext } from '../../common/request-context';
 import { AuditService, type AuditEntry } from './audit.service';
 
 type CreateManyArgs = { data: Array<Record<string, unknown>> };
@@ -46,5 +47,57 @@ describe('AuditService', () => {
     service.record({ event: 'logout', success: true });
     await service.onModuleDestroy();
     expect(createMany).toHaveBeenCalled();
+  });
+
+  it('hydrates actor/requestId from requestContext and sanitizes before/after snapshots', async () => {
+    requestContext.run(
+      {
+        requestId: 'req-ctx-1',
+        actor: {
+          id: 'u-admin',
+          role: 'ADMIN',
+          name: 'Master Admin',
+          provinceId: 'prov-1',
+          wardId: null,
+          clubId: null,
+          scopeLevel: 'PROVINCE',
+        },
+      },
+      () => {
+        service.record({
+          event: 'announcement_published',
+          success: true,
+          entityType: 'announcements',
+          entityId: 'ann-1',
+          beforeData: { status: 'DRAFT', version: 1, email: 'hidden@example.com' },
+          afterData: { status: 'PUBLISHED', version: 2, passwordHash: 'secret' },
+          reason: 'Published to all',
+        });
+      },
+    );
+    await service.flush();
+    expect(createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          userId: 'u-admin',
+          provinceId: 'prov-1',
+          actorName: 'Master Admin',
+          actorRole: 'ADMIN',
+          entityType: 'announcements',
+          entityId: 'ann-1',
+          beforeData: { status: 'DRAFT', version: 1 },
+          afterData: { status: 'PUBLISHED', version: 2 },
+          scopeSnapshot: {
+            actorScope: 'PROVINCE',
+            provinceId: 'prov-1',
+            wardId: null,
+            clubId: null,
+          },
+          reason: 'Published to all',
+          requestId: 'req-ctx-1',
+        }),
+      ],
+      skipDuplicates: true,
+    });
   });
 });

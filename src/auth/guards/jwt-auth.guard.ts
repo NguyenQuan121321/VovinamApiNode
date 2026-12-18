@@ -8,6 +8,7 @@ import {
 import type { Request } from 'express';
 import { SHARED_STORE, type SharedStore } from '../../common/shared-store';
 import { PrismaService } from '../../prisma/prisma.service';
+import { requestContext } from '../../common/request-context';
 import { TokenService } from '../domain/token.service';
 import type { AuthenticatedRequest, AuthenticatedUser } from './authenticated-request';
 
@@ -50,7 +51,7 @@ export class JwtAuthGuard implements CanActivate {
     }
     const user = await this.prisma.user.findUnique({
       where: { id: sub },
-      include: { roleRef: true },
+      include: { roleRef: true, person: { select: { fullName: true } } },
     });
     if (user === null || user.deletedAt !== null || !user.isActive || user.pwdVersion !== pwdver) {
       throw new UnauthorizedException('Unauthorized');
@@ -64,6 +65,15 @@ export class JwtAuthGuard implements CanActivate {
     // dynamic RBAC still sees the seeded system role. The roles rows are
     // guaranteed by the migrations (both insert them idempotently).
     const roleId = user.roleRef?.id ?? (await this.resolveRoleIdByCode(user.role));
+    requestContext.setActor({
+      id: user.id,
+      role: roleCode,
+      name: user.person?.fullName ?? null,
+      provinceId: user.provinceId ?? null,
+      wardId: user.wardId ?? null,
+      clubId: user.clubId ?? null,
+      scopeLevel: user.scopeLevel ?? null,
+    });
     (request as AuthenticatedRequest).user = {
       id: user.id,
       role: roleCode,
