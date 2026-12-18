@@ -190,37 +190,51 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(`Invalid environment configuration: ${details}`);
   }
   const parsed = value as Omit<Env, 'CORS_ALLOWED_ORIGINS'> & { CORS_ALLOWED_ORIGINS: string };
+  const isProduction = parsed.NODE_ENV === 'production';
   const rawCorsOrigins = parsed.CORS_ALLOWED_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
   const corsOrigins: string[] = [];
   for (const origin of rawCorsOrigins) {
     if (origin.includes('*')) {
-      throw new Error(
-        'Invalid environment configuration: CORS_ALLOWED_ORIGINS must not contain wildcards (*)',
-      );
+      if (isProduction) {
+        throw new Error(
+          'Invalid environment configuration: CORS_ALLOWED_ORIGINS must not contain wildcards (*)',
+        );
+      }
+      continue;
     }
     let url: URL;
     try {
       url = new URL(origin);
     } catch {
-      throw new Error(
-        `Invalid environment configuration: CORS_ALLOWED_ORIGINS contains invalid URL "${origin}"`,
-      );
+      if (isProduction) {
+        throw new Error(
+          `Invalid environment configuration: CORS_ALLOWED_ORIGINS contains invalid URL "${origin}"`,
+        );
+      }
+      continue;
     }
     if (
       (url.protocol !== 'http:' && url.protocol !== 'https:') ||
       url.username !== '' ||
-      url.password !== '' ||
-      url.pathname !== '/' ||
-      url.search !== '' ||
-      url.hash !== ''
+      url.password !== ''
     ) {
+      if (isProduction) {
+        throw new Error(
+          `Invalid environment configuration: CORS_ALLOWED_ORIGINS entry "${origin}" must be a bare http(s) origin`,
+        );
+      }
+      continue;
+    }
+    if (isProduction && (url.pathname !== '/' || url.search !== '' || url.hash !== '')) {
       throw new Error(
         `Invalid environment configuration: CORS_ALLOWED_ORIGINS entry "${origin}" must be a bare http(s) origin`,
       );
     }
-    corsOrigins.push(url.origin);
+    if (!corsOrigins.includes(url.origin)) {
+      corsOrigins.push(url.origin);
+    }
   }
   return {
     ...parsed,

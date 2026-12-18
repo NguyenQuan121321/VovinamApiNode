@@ -210,7 +210,7 @@ describe('validateEnv', () => {
     ).toThrow(/MAIL_LOG_FILE/);
   });
 
-  it('validates duration strings, staging compatibility, and normalized http(s) CORS origins', () => {
+  it('validates duration strings, staging compatibility, and http(s) CORS origins', () => {
     expect(() => validateEnv({ ...valid, ACCESS_TOKEN_TTL: '15minutes' })).toThrow(
       /ACCESS_TOKEN_TTL/,
     );
@@ -232,24 +232,50 @@ describe('validateEnv', () => {
       validateEnv({ ...valid, NODE_ENV: 'staging', APP_ENCRYPTION_KEY: 'a'.repeat(64) }),
     ).not.toThrow();
 
+    // Non-production safely discards wildcards/malformed/credentialed entries and normalizes valid URLs.
     expect(
-      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://App.Example.com/' })
+      validateEnv({
+        ...valid,
+        NODE_ENV: 'staging',
+        CORS_ALLOWED_ORIGINS:
+          '*, https://*.vercel.app, app.vercel.app, ftp://app.example.com, https://u:p@app.example.com, https://App.Example.com/login, https://app.example.com/',
+      }).CORS_ALLOWED_ORIGINS,
+    ).toEqual(['https://app.example.com']);
+    expect(
+      validateEnv({ ...valid, NODE_ENV: 'staging', CORS_ALLOWED_ORIGINS: '*' })
+        .CORS_ALLOWED_ORIGINS,
+    ).toEqual([]);
+
+    // Production fails fast on any wildcard, malformed URL, credential, path/query/hash, or non-http(s) origin.
+    const prodBase = {
+      ...valid,
+      NODE_ENV: 'production',
+      APP_ENCRYPTION_KEY: 'a'.repeat(64),
+      METRICS_TOKEN: 'tokentokentoken12',
+      PAYMENTS_GATEWAY: 'payos',
+      PAYOS_CLIENT_ID: 'id',
+      PAYOS_API_KEY: 'key',
+      PAYOS_CHECKSUM_KEY: 'checksum',
+      PAYOS_RETURN_URL: 'https://app.example.com/return',
+      PAYOS_CANCEL_URL: 'https://app.example.com/cancel',
+    };
+    expect(
+      validateEnv({ ...prodBase, CORS_ALLOWED_ORIGINS: 'https://App.Example.com/' })
         .CORS_ALLOWED_ORIGINS,
     ).toEqual(['https://app.example.com']);
-    expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: '*' })).toThrow(
-      /CORS_ALLOWED_ORIGINS/,
-    );
-    expect(() =>
-      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://app.example.com/path' }),
-    ).toThrow(/CORS_ALLOWED_ORIGINS/);
-    expect(() =>
-      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://app.example.com?a=1' }),
-    ).toThrow(/CORS_ALLOWED_ORIGINS/);
-    expect(() =>
-      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://u:p@app.example.com' }),
-    ).toThrow(/CORS_ALLOWED_ORIGINS/);
-    expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'ftp://app.example.com' })).toThrow(
-      /CORS_ALLOWED_ORIGINS/,
-    );
+    for (const badOrigin of [
+      '*',
+      'https://*.vercel.app',
+      'not-a-url',
+      'https://app.example.com/path',
+      'https://app.example.com?a=1',
+      'https://app.example.com#x',
+      'https://u:p@app.example.com',
+      'ftp://app.example.com',
+    ]) {
+      expect(() => validateEnv({ ...prodBase, CORS_ALLOWED_ORIGINS: badOrigin })).toThrow(
+        /CORS_ALLOWED_ORIGINS/,
+      );
+    }
   });
 });

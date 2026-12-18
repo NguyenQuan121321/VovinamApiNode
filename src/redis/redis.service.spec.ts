@@ -61,8 +61,8 @@ describe('RedisService', () => {
     expect(Redis).toHaveBeenLastCalledWith(REDIS_URL, {
       lazyConnect: true,
       maxRetriesPerRequest: 2,
-      connectTimeout: 3_000,
-      commandTimeout: 3_000,
+      connectTimeout: 5_000,
+      commandTimeout: 10_000,
     });
     expect(client.connect).not.toHaveBeenCalled();
 

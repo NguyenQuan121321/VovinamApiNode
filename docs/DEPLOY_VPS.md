@@ -55,7 +55,7 @@ Create `/opt/vovinam-api/.env.production` from `.env.production.example` and loc
 
 - `APP_ENCRYPTION_KEY` (64 hex chars) is **required** in `production` (and strongly recommended in `staging`, rejected if malformed).
 - `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, and `LOGIN_LOCKOUT_DURATION` must match `^\d+[smhd]?$`.
-- `CORS_ALLOWED_ORIGINS` rejects wildcards (`*`), credentials, non-http(s) protocols, and URLs with paths/queries, while normalizing bare `http://` / `https://` origins (including trailing slashes).
+- `CORS_ALLOWED_ORIGINS` fails fast in `production` on wildcards (`*`), credentials, non-http(s) protocols, and URLs with paths/queries/fragments while normalizing bare `http://` / `https://` origins (including trailing slashes); non-production (`local` / `test` / `staging`) safely discards wildcards, malformed entries, credentials, and non-http(s) URLs while normalizing valid `http(s)` URLs to deduplicated bare origins.
 - In `production`: `PAYMENTS_GATEWAY=simulated` and `MAIL_LOG_FILE` are **forbidden** (`payos` + `PAYOS_*` required); `METRICS_TOKEN` (>= 16 chars) is **required**; `MAIL_DRIVER=smtp` enforces `requireTLS` on non-465 ports in both `staging` and `production`.
 - Global Helmet enforces strict CSP on all API routes even when `SWAGGER_ENABLED=true` (Swagger's relaxed `'unsafe-inline'` CSP is scoped strictly to `/docs` and `/docs-json`). Reverse proxies strip server banners (`header -Server` in `deploy/Caddyfile`, `server_tokens off;` in `deploy/nginx-vovinam-api.conf`).
 

@@ -41,14 +41,14 @@ describe('HealthController', () => {
     await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('readyz throws 503 when database or Redis exceeds the 3s probe timeout', async () => {
+  it('readyz throws 503 when database or Redis exceeds the 5s probe timeout', async () => {
     jest.useFakeTimers();
     try {
       prisma.$queryRaw.mockImplementation(() => new Promise(() => undefined));
       redis.ping.mockResolvedValueOnce('PONG');
       const pending = controller.getReadiness();
       const expectation = expect(pending).rejects.toBeInstanceOf(ServiceUnavailableException);
-      await jest.advanceTimersByTimeAsync(3_000);
+      await jest.advanceTimersByTimeAsync(5_000);
       await expectation;
     } finally {
       jest.useRealTimers();

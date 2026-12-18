@@ -77,7 +77,11 @@ async function verifyDeployment(baseUrl, expectedCommit) {
 
 if (require.main === module) {
   verifyDeployment(process.env.SMOKE_TEST_URL, process.env.GITHUB_SHA).catch((error) => {
-    console.error(error.message);
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.error(`::error::${error.message}`);
+    } else {
+      console.error(error.message);
+    }
     process.exitCode = 1;
   });
 }
