@@ -63,7 +63,7 @@ export interface Env {
 }
 
 const optionalString = Joi.string().allow('').optional();
-const durationPattern = /^\d+[smhd]$/;
+const durationPattern = /^\d+[smhd]?$/;
 
 /**
  * Fail-fast boot contract (plan 11.1): a missing or malformed required variable blocks
@@ -92,15 +92,15 @@ export const envSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).max(256).required(),
   JWT_SECRET_PREVIOUS: Joi.string().min(32).max(256).allow('').optional(),
   JWT_ISSUER: Joi.string().default('vovinam-api'),
-  ACCESS_TOKEN_TTL: Joi.string().pattern(durationPattern).default('15m'),
-  REFRESH_TOKEN_TTL: Joi.string().pattern(durationPattern).default('30d'),
+  ACCESS_TOKEN_TTL: Joi.string().trim().pattern(durationPattern).default('15m'),
+  REFRESH_TOKEN_TTL: Joi.string().trim().pattern(durationPattern).default('30d'),
   APP_ENCRYPTION_KEY: Joi.string().when('NODE_ENV', {
-    is: Joi.valid('production', 'staging'),
+    is: 'production',
     then: Joi.string().hex().length(64).required(),
     otherwise: Joi.string().hex().length(64).allow('').optional(),
   }),
   MAX_LOGIN_ATTEMPTS: Joi.number().integer().min(1).max(20).default(5),
-  LOGIN_LOCKOUT_DURATION: Joi.string().pattern(durationPattern).default('15m'),
+  LOGIN_LOCKOUT_DURATION: Joi.string().trim().pattern(durationPattern).default('15m'),
   // R8 (audit): bounds the bcrypt fan-out of multi-account phone logins. New
   // accounts are refused beyond the cap and the login selection list is capped.
   AUTH_MAX_ACCOUNTS_PER_PHONE: Joi.number().integer().min(1).max(50).default(10),
@@ -190,10 +190,11 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(`Invalid environment configuration: ${details}`);
   }
   const parsed = value as Omit<Env, 'CORS_ALLOWED_ORIGINS'> & { CORS_ALLOWED_ORIGINS: string };
-  const corsOrigins = parsed.CORS_ALLOWED_ORIGINS.split(',')
+  const rawCorsOrigins = parsed.CORS_ALLOWED_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
-  for (const origin of corsOrigins) {
+  const corsOrigins: string[] = [];
+  for (const origin of rawCorsOrigins) {
     if (origin.includes('*')) {
       throw new Error(
         'Invalid environment configuration: CORS_ALLOWED_ORIGINS must not contain wildcards (*)',
@@ -207,11 +208,19 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         `Invalid environment configuration: CORS_ALLOWED_ORIGINS contains invalid URL "${origin}"`,
       );
     }
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin !== origin) {
+    if (
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username !== '' ||
+      url.password !== '' ||
+      url.pathname !== '/' ||
+      url.search !== '' ||
+      url.hash !== ''
+    ) {
       throw new Error(
         `Invalid environment configuration: CORS_ALLOWED_ORIGINS entry "${origin}" must be a bare http(s) origin`,
       );
     }
+    corsOrigins.push(url.origin);
   }
   return {
     ...parsed,

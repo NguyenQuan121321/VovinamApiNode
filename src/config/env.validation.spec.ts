@@ -210,7 +210,7 @@ describe('validateEnv', () => {
     ).toThrow(/MAIL_LOG_FILE/);
   });
 
-  it('requires valid duration strings, staging encryption key, and strict http(s) CORS origins', () => {
+  it('validates duration strings, staging compatibility, and normalized http(s) CORS origins', () => {
     expect(() => validateEnv({ ...valid, ACCESS_TOKEN_TTL: '15minutes' })).toThrow(
       /ACCESS_TOKEN_TTL/,
     );
@@ -220,17 +220,33 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...valid, LOGIN_LOCKOUT_DURATION: 'abc' })).toThrow(
       /LOGIN_LOCKOUT_DURATION/,
     );
+    expect(
+      validateEnv({ ...valid, ACCESS_TOKEN_TTL: '900', REFRESH_TOKEN_TTL: ' 15m ' }),
+    ).toMatchObject({ ACCESS_TOKEN_TTL: '900', REFRESH_TOKEN_TTL: '15m' });
 
-    expect(() => validateEnv({ ...valid, NODE_ENV: 'staging' })).toThrow(/APP_ENCRYPTION_KEY/);
+    expect(() => validateEnv({ ...valid, NODE_ENV: 'staging' })).not.toThrow();
+    expect(() =>
+      validateEnv({ ...valid, NODE_ENV: 'staging', APP_ENCRYPTION_KEY: 'not-hex' }),
+    ).toThrow(/APP_ENCRYPTION_KEY/);
     expect(() =>
       validateEnv({ ...valid, NODE_ENV: 'staging', APP_ENCRYPTION_KEY: 'a'.repeat(64) }),
     ).not.toThrow();
 
+    expect(
+      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://App.Example.com/' })
+        .CORS_ALLOWED_ORIGINS,
+    ).toEqual(['https://app.example.com']);
     expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: '*' })).toThrow(
       /CORS_ALLOWED_ORIGINS/,
     );
     expect(() =>
       validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://app.example.com/path' }),
+    ).toThrow(/CORS_ALLOWED_ORIGINS/);
+    expect(() =>
+      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://app.example.com?a=1' }),
+    ).toThrow(/CORS_ALLOWED_ORIGINS/);
+    expect(() =>
+      validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'https://u:p@app.example.com' }),
     ).toThrow(/CORS_ALLOWED_ORIGINS/);
     expect(() => validateEnv({ ...valid, CORS_ALLOWED_ORIGINS: 'ftp://app.example.com' })).toThrow(
       /CORS_ALLOWED_ORIGINS/,
