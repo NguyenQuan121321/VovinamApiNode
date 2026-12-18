@@ -8,6 +8,7 @@ import { AppModule } from './app.module';
 import { EnvService } from './config/env.service';
 import { PinoLoggerService } from './logging/pino-logger.service';
 import type { RequestWithRawBody } from './common/request-raw-body';
+import { apiCsp, swaggerCsp } from './common/swagger-csp';
 import { enrichOpenApiDocument } from './openapi/enrich-openapi';
 
 /** Single source of the OpenAPI contract (used by bootstrap and scripts/generate-openapi.ts). */
@@ -18,19 +19,6 @@ export function buildOpenApiDocumentConfig() {
     .setVersion('0.1.0')
     .addBearerAuth()
     .build();
-}
-
-// Swagger UI inlines scripts/styles and may load assets from a CDN; this relaxed
-// CSP is scoped strictly to /docs and /docs-json when SWAGGER_ENABLED=true.
-export function swaggerCsp() {
-  return {
-    defaultSrc: ["'self'"],
-    scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://unpkg.com'],
-    styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://unpkg.com'],
-    imgSrc: ["'self'", 'data:', 'https://cdn.jsdelivr.net', 'https://unpkg.com'],
-    fontSrc: ["'self'", 'data:', 'https://cdn.jsdelivr.net', 'https://unpkg.com'],
-    workerSrc: ["'self'", 'blob:'],
-  };
 }
 
 /**
@@ -56,7 +44,7 @@ export async function createApp() {
     }),
   );
   app.use(urlencoded({ extended: true, limit: '1mb' }));
-  app.use(helmet());
+  app.use(helmet({ contentSecurityPolicy: { directives: apiCsp() } }));
   // Keep the API out of search indexes and casual crawlers: nothing here is meant for
   // public discovery, and Swagger (dev/staging only) must never be indexed either.
   app.use((_req: unknown, res: Response, next: NextFunction) => {

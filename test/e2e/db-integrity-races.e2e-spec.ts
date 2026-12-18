@@ -258,7 +258,7 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
     expect(profile?.inviteCode).not.toBe(inviteCode);
   });
 
-  it('refuses a stale PASS that would downgrade a promoted belt (G-2)', async () => {
+  it('prevents a stale PASS from downgrading a promoted belt (G-2)', async () => {
     const rankBase = 7900 + (stamp % 900);
     const low = await send(
       'post',
@@ -272,12 +272,15 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
       { code: `R${stamp}_H`, name: 'Race High', rankGroup: 'DO', orderIndex: rankBase + 1 },
       adminToken,
     ).expect(201);
-    const raceCls = await prisma.class.findFirstOrThrow({
-      where: { instructorId },
-      select: { id: true },
+    const stalePassCls = await prisma.class.create({
+      data: { name: `Stale pass class ${stamp}`, instructorId, capacity: 10 },
     });
     await prisma.enrollment.create({
-      data: { studentId: profile1Id, classId: raceCls.id, enrolledAt: new Date('2025-01-01') },
+      data: {
+        studentId: profile1Id,
+        classId: stalePassCls.id,
+        enrolledAt: new Date('2025-01-01'),
+      },
     });
 
     const makeExam = async (targetRankId: number, title: string): Promise<string> => {
@@ -318,7 +321,7 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
       {
         examId: examLowId,
         studentId: profile1Id,
-        classId: raceCls.id,
+        classId: stalePassCls.id,
         quyenScore: 8,
         theoryFitnessScore: 8,
         basicScore: 8,
@@ -332,7 +335,7 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
       {
         examId: examHighId,
         studentId: profile1Id,
-        classId: raceCls.id,
+        classId: stalePassCls.id,
         quyenScore: 8,
         theoryFitnessScore: 8,
         basicScore: 8,
@@ -345,17 +348,18 @@ describe('Database integrity: capacity races, invite-code claim, rank regression
     await send(
       'post',
       `/api/v1/exam-results/${resHigh.body.data.id}/actions/approve`,
-      { expectedVersion: 1, decision: 'PASS' },
+      { expectedVersion: 1, outcome: 'PASS' },
       adminToken,
     ).expect(200);
-    // …then the stale low PASS must be refused, not downgrade the belt.
+    // …then the stale low PASS records historical belt_history without downgrading currentBeltRankId.
     await send(
       'post',
       `/api/v1/exam-results/${resLow.body.data.id}/actions/approve`,
-      { expectedVersion: 1, decision: 'PASS' },
+      { expectedVersion: 1, outcome: 'PASS' },
       adminToken,
-    ).expect(409);
+    ).expect(200);
     const profile = await prisma.studentProfile.findUnique({ where: { id: profile1Id } });
     expect(profile?.currentBeltRankId).toBe(high.body.data.id);
+    expect(await prisma.beltHistory.count({ where: { studentId: profile1Id } })).toBe(2);
   });
 });

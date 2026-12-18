@@ -720,49 +720,21 @@ describe('V20-06 Belt Ranks, Promotions, Exams, Results & History (e2e)', () => 
     expect(s3AfterFail.currentBeltRankId).toBe(rank1Id);
 
     // 9. Stale-PASS downgrade guard:
-    // First promote student1 to rank3 via a newer exam (2026-07-15), then approve PASS
-    // on an older lower-rank exam (2026-05-01, rank2) -> belt_history records it, but
-    // student1.currentBeltRankId stays rank3 (never downgraded).
-    const newerExam = await send(
-      'post',
-      '/api/v1/belt-exams',
-      {
-        title: `Newer Exam ${stamp}`,
-        examDate: '2026-07-15',
-        targetRankId: rank3Id,
-        feeAmount: 0,
-        wardId: ward1Id,
+    // While student1 holds rank2, add candidate & complete both an older lower-rank exam
+    // (2026-05-01, rank3) and a newer higher-rank exam (2026-07-15, rank4).
+    // Approve newer PASS first (promotes to rank4), then approve older PASS -> belt_history
+    // records it (3 total), and student1.currentBeltRankId stays rank4 (never downgraded).
+    const maxOrderAfter =
+      (await prisma.beltRank.aggregate({ _max: { orderIndex: true } }))._max.orderIndex ?? 0;
+    const rank4 = await prisma.beltRank.create({
+      data: {
+        code: `V6R4_${String(stamp).slice(-5)}`,
+        name: 'V6 Huyen 1',
+        rankGroup: 'HUYEN',
+        orderIndex: maxOrderAfter + 10,
       },
-      adminToken,
-    ).expect(201);
-    const newerExamId = newerExam.body.data.id as string;
-    await send(
-      'post',
-      `/api/v1/belt-exams/${newerExamId}/actions/approve`,
-      { expectedVersion: 1 },
-      adminToken,
-    ).expect(200);
-    await send('post', `/api/v1/belt-exams/${newerExamId}/complete`, {}, adminToken).expect(200);
-    const newerRes = await send(
-      'post',
-      '/api/v1/exam-results',
-      {
-        examId: newerExamId,
-        studentId: student1Id,
-        classId: class1Id,
-        quyenScore: 9,
-        theoryFitnessScore: 9,
-        basicScore: 9,
-        sparringScore: 9,
-      },
-      adminToken,
-    ).expect(201);
-    await send(
-      'post',
-      `/api/v1/exam-results/${newerRes.body.data.id}/actions/approve`,
-      { outcome: 'PASS', expectedVersion: 1 },
-      adminToken,
-    ).expect(200);
+    });
+    const rank4Id = rank4.id;
 
     const olderExam = await send(
       'post',
@@ -770,7 +742,7 @@ describe('V20-06 Belt Ranks, Promotions, Exams, Results & History (e2e)', () => 
       {
         title: `Older Stale Exam ${stamp}`,
         examDate: '2026-05-01',
-        targetRankId: rank2Id,
+        targetRankId: rank3Id,
         feeAmount: 0,
         wardId: ward1Id,
       },
@@ -783,6 +755,12 @@ describe('V20-06 Belt Ranks, Promotions, Exams, Results & History (e2e)', () => 
       { expectedVersion: 1 },
       adminToken,
     ).expect(200);
+    await send(
+      'post',
+      `/api/v1/belt-exams/${olderExamId}/candidates`,
+      { studentIds: [student1Id] },
+      adminToken,
+    ).expect(201);
     await send('post', `/api/v1/belt-exams/${olderExamId}/complete`, {}, adminToken).expect(200);
     const olderRes = await send(
       'post',
@@ -798,6 +776,54 @@ describe('V20-06 Belt Ranks, Promotions, Exams, Results & History (e2e)', () => 
       },
       adminToken,
     ).expect(201);
+
+    const newerExam = await send(
+      'post',
+      '/api/v1/belt-exams',
+      {
+        title: `Newer Exam ${stamp}`,
+        examDate: '2026-07-15',
+        targetRankId: rank4Id,
+        feeAmount: 0,
+        wardId: ward1Id,
+      },
+      adminToken,
+    ).expect(201);
+    const newerExamId = newerExam.body.data.id as string;
+    await send(
+      'post',
+      `/api/v1/belt-exams/${newerExamId}/actions/approve`,
+      { expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
+    await send(
+      'post',
+      `/api/v1/belt-exams/${newerExamId}/candidates`,
+      { studentIds: [student1Id] },
+      adminToken,
+    ).expect(201);
+    await send('post', `/api/v1/belt-exams/${newerExamId}/complete`, {}, adminToken).expect(200);
+    const newerRes = await send(
+      'post',
+      '/api/v1/exam-results',
+      {
+        examId: newerExamId,
+        studentId: student1Id,
+        classId: class1Id,
+        quyenScore: 9,
+        theoryFitnessScore: 9,
+        basicScore: 9,
+        sparringScore: 9,
+      },
+      adminToken,
+    ).expect(201);
+
+    await send(
+      'post',
+      `/api/v1/exam-results/${newerRes.body.data.id}/actions/approve`,
+      { outcome: 'PASS', expectedVersion: 1 },
+      adminToken,
+    ).expect(200);
     await send(
       'post',
       `/api/v1/exam-results/${olderRes.body.data.id}/actions/approve`,
@@ -806,7 +832,7 @@ describe('V20-06 Belt Ranks, Promotions, Exams, Results & History (e2e)', () => 
     ).expect(200);
 
     const s1Final = await get(`/api/v1/students/${student1Id}`, adminToken).expect(200);
-    expect(s1Final.body.data.currentBeltRankId).toBe(rank3Id);
+    expect(s1Final.body.data.currentBeltRankId).toBe(rank4Id);
     const s1History = await get(`/api/v1/belt-history?studentId=${student1Id}`, adminToken).expect(
       200,
     );
