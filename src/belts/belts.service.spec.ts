@@ -243,16 +243,64 @@ describe('BeltsService', () => {
     );
   });
 
-  it('forbids non-PROVINCE callers from mutating belt ranks', async () => {
+  it('allows ward-assigned WARD masters to create/update belt ranks, blocks 0-ward/lower scopes and WARD delete', async () => {
     const { service: guardedService, scope } = makeService(prisma);
+    const wardMaster = {
+      id: 'u-master',
+      role: 'MASTER',
+      sessionId: 's',
+      jti: 'j',
+    } as never;
+
     scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
-    await expect(
-      guardedService.create(dto, {
-        id: 'u-master',
-        role: 'MASTER',
-        sessionId: 's',
-        jti: 'j',
-      } as never),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    prisma.beltRank.create.mockResolvedValueOnce({
+      id: 10,
+      code: 'VANG_1',
+      name: 'Yellow Belt I',
+      rankGroup: 'VANG',
+      orderIndex: 4,
+      color: null,
+      description: null,
+      isActive: true,
+    });
+    await expect(guardedService.create(dto, wardMaster)).resolves.toMatchObject({
+      id: 10,
+      code: 'VANG_1',
+    });
+
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
+    prisma.beltRank.findUnique.mockResolvedValueOnce({ id: 10, orderIndex: 4, isActive: true });
+    prisma.beltRank.update.mockResolvedValueOnce({
+      id: 10,
+      code: 'VANG_1',
+      name: 'Updated',
+      rankGroup: 'VANG',
+      orderIndex: 4,
+      color: null,
+      description: null,
+      isActive: true,
+    });
+    await expect(guardedService.update(10, { name: 'Updated' }, wardMaster)).resolves.toMatchObject(
+      {
+        name: 'Updated',
+      },
+    );
+
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: [] });
+    await expect(guardedService.create(dto, wardMaster)).rejects.toBeInstanceOf(ForbiddenException);
+
+    scope.resolve.mockResolvedValueOnce({
+      level: 'ASSIGNED',
+      provinceId: 'prov-1',
+      clubIds: [],
+      classIds: [],
+    });
+    await expect(guardedService.create(dto, wardMaster)).rejects.toBeInstanceOf(ForbiddenException);
+
+    scope.resolve.mockResolvedValueOnce({ level: 'SELF', provinceId: 'prov-1', studentIds: [] });
+    await expect(guardedService.create(dto, wardMaster)).rejects.toBeInstanceOf(ForbiddenException);
+
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
+    await expect(guardedService.remove(10, wardMaster)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

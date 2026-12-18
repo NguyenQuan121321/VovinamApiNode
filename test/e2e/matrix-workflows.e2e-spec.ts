@@ -621,7 +621,7 @@ describe('Matrix workflows (e2e)', () => {
     const ownClassRow = (attendance.body.data.byClass as Array<Record<string, unknown>>).find(
       (row) => row.classId === classId,
     );
-    expect(ownClassRow).toMatchObject({ presentCount: 1, lateCount: 1 });
+    expect(ownClassRow).toMatchObject({ present: 1, late: 1 });
 
     const instructorAttendance = await get(
       `/api/v1/attendance-report?month=${year}-${mm}`,

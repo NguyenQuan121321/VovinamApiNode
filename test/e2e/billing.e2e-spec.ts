@@ -433,7 +433,10 @@ describe('Billing: invoices and payments (e2e)', () => {
     ).expect(404);
     void classWithoutRateId;
 
-    const list = await get('/api/v1/invoices?type=TUITION', adminToken).expect(200);
+    const list = await get(
+      `/api/v1/invoices?type=TUITION&studentId=${studentProfileId}`,
+      adminToken,
+    ).expect(200);
     const mine = (list.body.data.items as Array<Record<string, unknown>>).find(
       (i) => i.period === periodStr,
     );

@@ -99,7 +99,7 @@ export class BeltsService {
     dto: CreateBeltRankDto,
     caller?: AuthenticatedUser,
   ): Promise<Record<string, unknown>> {
-    await this.assertProvinceWriteScope(caller);
+    await this.assertCatalogWriteScope(caller);
     const orderIndex = this.resolveOrderIndex(dto.orderIndex, dto.level, true);
     const isActive = this.resolveIsActive(dto.isActive, dto.status) ?? true;
     const rankGroup = dto.rankGroup ?? BeltRankGroup.LAM;
@@ -141,7 +141,7 @@ export class BeltsService {
     dto: UpdateBeltRankDto,
     caller?: AuthenticatedUser,
   ): Promise<Record<string, unknown>> {
-    await this.assertProvinceWriteScope(caller);
+    await this.assertCatalogWriteScope(caller);
     const existing = await this.prisma.beltRank.findUnique({ where: { id: rankId } });
     if (existing === null) {
       throw new NotFoundException('Not found');
@@ -193,7 +193,7 @@ export class BeltsService {
   }
 
   async remove(rankId: number, caller?: AuthenticatedUser): Promise<{ id: number; deleted: true }> {
-    await this.assertProvinceWriteScope(caller);
+    await this.assertProvinceDeleteScope(caller);
     const existing = await this.prisma.beltRank.findUnique({ where: { id: rankId } });
     if (existing === null) {
       throw new NotFoundException('Not found');
@@ -227,13 +227,27 @@ export class BeltsService {
     return { id: rankId, deleted: true };
   }
 
-  private async assertProvinceWriteScope(caller?: AuthenticatedUser): Promise<void> {
+  private async assertCatalogWriteScope(caller?: AuthenticatedUser): Promise<void> {
+    if (caller === undefined) {
+      return;
+    }
+    const scope = await this.scope.resolve(caller);
+    const allowed =
+      scope.level === 'PROVINCE' || (scope.level === 'WARD' && scope.wardIds.length > 0);
+    if (!allowed) {
+      throw new ForbiddenException(
+        'Only PROVINCE admins or ward-assigned masters can manage belt ranks',
+      );
+    }
+  }
+
+  private async assertProvinceDeleteScope(caller?: AuthenticatedUser): Promise<void> {
     if (caller === undefined) {
       return;
     }
     const scope = await this.scope.resolve(caller);
     if (scope.level !== 'PROVINCE') {
-      throw new ForbiddenException('Only PROVINCE admins can manage belt ranks');
+      throw new ForbiddenException('Only PROVINCE admins can delete belt ranks');
     }
   }
 

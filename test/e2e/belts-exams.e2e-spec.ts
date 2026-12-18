@@ -327,7 +327,7 @@ describe('Belt ranks and exams (e2e)', () => {
         sparringScore: 8,
         note: 'Clean technique',
       },
-      instructorToken,
+      adminToken,
     ).expect(201);
     resultId1 = res1.body.data.id as string;
 
@@ -343,7 +343,7 @@ describe('Belt ranks and exams (e2e)', () => {
         basicScore: 4,
         sparringScore: 4,
       },
-      instructorToken,
+      adminToken,
     ).expect(201);
     resultId2 = res2.body.data.id as string;
   });
@@ -352,13 +352,13 @@ describe('Belt ranks and exams (e2e)', () => {
     await send(
       'post',
       `/api/v1/exam-results/${resultId1}/actions/approve`,
-      { expectedVersion: 1, decision: 'PASS' },
+      { expectedVersion: 1, outcome: 'PASS' },
       studentToken,
     ).expect(403);
     await send(
       'post',
       `/api/v1/exam-results/${resultId1}/actions/approve`,
-      { expectedVersion: 1, decision: 'PASS' },
+      { expectedVersion: 1, outcome: 'PASS' },
       adminToken,
     ).expect(200);
 
@@ -369,12 +369,12 @@ describe('Belt ranks and exams (e2e)', () => {
     await send(
       'post',
       `/api/v1/exam-results/${resultId1}/actions/approve`,
-      { expectedVersion: 2, decision: 'FAIL', reason: 'Late' },
+      { expectedVersion: 2, outcome: 'FAIL', reason: 'Late' },
       adminToken,
     ).expect(409);
   });
 
-  it('answers uniform 404 when a foreign instructor tries to create exam result for unowned student', async () => {
+  it('answers 403 on write and uniform 404 on read when a foreign instructor accesses an unowned exam result', async () => {
     await send(
       'post',
       '/api/v1/exam-results',
@@ -388,14 +388,16 @@ describe('Belt ranks and exams (e2e)', () => {
         sparringScore: 7,
       },
       instructor2Token,
-    ).expect(404);
+    ).expect(403);
+    await get(`/api/v1/exam-results/${resultId2}`, instructorToken).expect(200);
+    await get(`/api/v1/exam-results/${resultId2}`, instructor2Token).expect(404);
   });
 
   it('records FAIL without touching the rank', async () => {
     await send(
       'post',
       `/api/v1/exam-results/${resultId2}/actions/approve`,
-      { expectedVersion: 1, decision: 'FAIL', reason: 'Not ready' },
+      { expectedVersion: 1, outcome: 'FAIL', reason: 'Not ready' },
       adminToken,
     ).expect(200);
 

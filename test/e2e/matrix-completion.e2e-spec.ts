@@ -171,10 +171,11 @@ describe('Admin backoffice completion (e2e)', () => {
       (await prisma.province.create({
         data: { code: `MC${String(stamp).slice(-6)}`, name: 'Matrix Prov' },
       }));
+    void prov;
     const keyName = `mc_setting_${stamp}`;
     const createdSetting = await send(
       'post',
-      `/api/v1/settings?provinceId=${prov.id}`,
+      '/api/v1/settings',
       { name: keyName, value: null, description: 'Matrix D4 test' },
       adminToken,
     ).expect(201);

@@ -196,7 +196,7 @@ describe('Classes, enrollments, attendance (e2e)', () => {
 
     const detail = await get(`/api/v1/classes/${classId}`, instructorToken).expect(200);
     expect(detail.body.data.activeEnrollmentCount).toBe(0);
-    const firstSchedule = detail.body.data.schedules[0] as Record<string, unknown>;
+    const firstSchedule = detail.body.data.scheduleSlots[0] as Record<string, unknown>;
     // TIME round trip stays time-of-day regardless of server timezone.
     expect(firstSchedule.startTime).toBe('18:00');
     expect(firstSchedule.endTime).toBe('20:00');
