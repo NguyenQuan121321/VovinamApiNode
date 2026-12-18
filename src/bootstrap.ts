@@ -8,7 +8,7 @@ import { AppModule } from './app.module';
 import { EnvService } from './config/env.service';
 import { PinoLoggerService } from './logging/pino-logger.service';
 import type { RequestWithRawBody } from './common/request-raw-body';
-import { swaggerCsp } from './common/swagger-csp';
+import { apiCsp, swaggerCsp } from './common/swagger-csp';
 import { enrichOpenApiDocument } from './openapi/enrich-openapi';
 
 /** Single source of the OpenAPI contract (used by bootstrap and scripts/generate-openapi.ts). */
@@ -44,7 +44,7 @@ export async function createApp() {
     }),
   );
   app.use(urlencoded({ extended: true, limit: '1mb' }));
-  app.use(helmet());
+  app.use(helmet({ contentSecurityPolicy: { directives: apiCsp() } }));
   // Keep the API out of search indexes and casual crawlers: nothing here is meant for
   // public discovery, and Swagger (dev/staging only) must never be indexed either.
   app.use((_req: unknown, res: Response, next: NextFunction) => {
