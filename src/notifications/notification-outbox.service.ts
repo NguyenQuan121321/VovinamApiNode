@@ -24,6 +24,8 @@ export interface EnqueueInput {
   channel: NotificationChannel;
   templateCode: string;
   payload: Record<string, unknown>;
+  workflowModule?: string;
+  workflowRecordId?: string;
 }
 
 /**
@@ -55,6 +57,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         channel: input.channel,
         templateCode: input.templateCode,
         payload: input.payload as Prisma.InputJsonValue,
+        workflowModule: input.workflowModule,
+        workflowRecordId: input.workflowRecordId,
         status: 'QUEUED',
       },
       select: { id: true },
@@ -73,6 +77,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         channel: 'INAPP',
         templateCode: input.templateCode,
         payload: input.payload as Prisma.InputJsonValue,
+        workflowModule: input.workflowModule,
+        workflowRecordId: input.workflowRecordId,
         status: 'SENT',
         sentAt: new Date(),
       },

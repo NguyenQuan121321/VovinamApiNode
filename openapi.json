@@ -14968,9 +14968,9 @@
         ]
       }
     },
-    "/api/v1/notifications/me": {
+    "/api/v1/notifications": {
       "get": {
-        "operationId": "NotificationsController_feed",
+        "operationId": "NotificationsController_list",
         "parameters": [
           {
             "name": "page",
@@ -14993,6 +14993,15 @@
               "minimum": 1,
               "maximum": 100,
               "default": 20
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "in": "query",
+            "required": false,
+            "description": "When true, returns only unread notifications.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -15025,7 +15034,8 @@
                         "items",
                         "total",
                         "page",
-                        "limit"
+                        "limit",
+                        "unreadCount"
                       ],
                       "properties": {
                         "items": {
@@ -15036,8 +15046,8 @@
                         },
                         "total": {
                           "type": "integer",
-                          "description": "Total rows across all pages.",
-                          "example": 42
+                          "description": "Total rows matching the query.",
+                          "example": 12
                         },
                         "page": {
                           "type": "integer",
@@ -15046,8 +15056,13 @@
                         },
                         "limit": {
                           "type": "integer",
-                          "description": "Page size applied (capped at 100).",
+                          "description": "Page size applied.",
                           "example": 20
+                        },
+                        "unreadCount": {
+                          "type": "integer",
+                          "description": "Unread notification count for the caller.",
+                          "example": 3
                         }
                       }
                     }
@@ -15071,7 +15086,316 @@
           "Notifications"
         ],
         "summary": "Own notification feed",
-        "description": "The caller’s in-app notifications (and email outbox rows), newest first. Always scoped to the caller; nothing foreign is addressable.",
+        "description": "Returns direct and fanned-out in-app notifications for the caller with workflowModule/workflowRecordId links and unreadCount.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/me": {
+      "get": {
+        "operationId": "NotificationsController_feed",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "in": "query",
+            "required": false,
+            "description": "When true, returns only unread notifications.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit",
+                        "unreadCount"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/NotificationResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows matching the query.",
+                          "example": 12
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied.",
+                          "example": 20
+                        },
+                        "unreadCount": {
+                          "type": "integer",
+                          "description": "Unread notification count for the caller.",
+                          "example": 3
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Own notification feed (alias)",
+        "description": "Alias of GET /api/v1/notifications. Returns the caller’s direct and fanned-out notifications, newest first.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/read-one": {
+      "post": {
+        "operationId": "NotificationsController_readOne",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkNotificationReadDto"
+              },
+              "example": {
+                "id": "c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "readAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Notification id.",
+                          "example": "c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d"
+                        },
+                        "readAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Read timestamp.",
+                          "example": "2026-09-25T02:00:00.000Z"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark a notification read",
+        "description": "Marks one direct or fanned-out notification read for the caller. Foreign/unknown ids answer uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "post": {
+        "operationId": "NotificationsController_readAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "updated",
+                        "readAt"
+                      ],
+                      "properties": {
+                        "updated": {
+                          "type": "integer",
+                          "description": "Number of notifications marked read.",
+                          "example": 5
+                        },
+                        "readAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Read timestamp.",
+                          "example": "2026-09-25T02:00:00.000Z"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark all notifications read",
+        "description": "Marks all unread direct and fanned-out notifications read for the caller in one transaction.",
         "security": [
           {
             "bearer": []
@@ -15252,7 +15576,7 @@
         "tags": [
           "Notifications"
         ],
-        "summary": "Mark a notification read",
+        "summary": "Mark a notification read (legacy route)",
         "description": "Marks one of the caller’s notifications read. Idempotent: re-reading returns the row with its readAt unchanged; foreign/unknown ids answer the uniform 404.",
         "security": [
           {
@@ -22633,6 +22957,58 @@
               "maximum": 100,
               "default": 20
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by lifecycle state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DRAFT",
+                "PUBLISHED"
+              ],
+              "description": "Lifecycle state.",
+              "example": "PUBLISHED"
+            }
+          },
+          {
+            "name": "audience",
+            "in": "query",
+            "required": false,
+            "description": "Filter by audience.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "CLASS"
+              ],
+              "description": "Audience.",
+              "example": "CLASS"
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by target class.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Title/body substring search.",
+            "schema": {
+              "type": "string",
+              "description": "Search term.",
+              "example": "Nghỉ lễ"
+            }
           }
         ],
         "responses": {
@@ -22695,8 +23071,28 @@
               }
             }
           },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22710,7 +23106,7 @@
           "Announcements"
         ],
         "summary": "Announcement feed",
-        "description": "Audience-scoped feed, newest first. ALL announcements reach everyone; CLASS announcements only users related to the class (instructor, enrolled students, verified-linked parents). ADMIN sees everything.",
+        "description": "Scope- and audience-filtered feed, newest first. PUBLISHED ALL reaches province users; PUBLISHED CLASS reaches related unit/class users; DRAFT is visible only to its author or province ADMIN.",
         "security": [
           {
             "bearer": []
@@ -22811,8 +23207,8 @@
         "tags": [
           "Announcements"
         ],
-        "summary": "Publish an announcement",
-        "description": "ADMIN may post club-wide (ALL) or class-scoped; INSTRUCTOR only CLASS announcements for classes they teach (club-wide attempts answer 403, foreign classes 404). audience=ALL forbids classId; audience=CLASS requires it.\n\n**Roles:** ADMIN, INSTRUCTOR.",
+        "summary": "Create a draft announcement",
+        "description": "Creates a DRAFT announcement within caller scope (ALL requires PROVINCE scope; CLASS requires a class within scope). Must be published via POST /announcements/{id}/actions/process.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
         "security": [
           {
             "bearer": []
@@ -22821,6 +23217,101 @@
       }
     },
     "/api/v1/announcements/{id}": {
+      "get": {
+        "operationId": "AnnouncementsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AnnouncementResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Announcements"
+        ],
+        "summary": "Get an announcement by id",
+        "description": "Returns one announcement within caller visibility (DRAFT restricted to author or province ADMIN; foreign/hidden ids answer uniform 404).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "patch": {
         "operationId": "AnnouncementsController_update",
         "parameters": [
@@ -22916,13 +23407,23 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Announcements"
         ],
-        "summary": "Update an announcement",
-        "description": "ADMIN edits anything; INSTRUCTOR only their own announcements and only within CLASS audience of classes they teach (foreign/foreign-authored → 404). The effective audience/class pair must stay consistent (switching to ALL drops the class target).\n\n**Roles:** ADMIN, INSTRUCTOR.",
+        "summary": "Update a draft announcement",
+        "description": "Updates a DRAFT announcement (author or province ADMIN only). Rejects PUBLISHED announcements with 409 Conflict.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
         "security": [
           {
             "bearer": []
@@ -23021,13 +23522,143 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Announcements"
         ],
-        "summary": "Delete an announcement",
-        "description": "ADMIN deletes anything; INSTRUCTOR only their own (foreign → uniform 404).\n\n**Roles:** ADMIN, INSTRUCTOR.",
+        "summary": "Delete a draft announcement",
+        "description": "Deletes a DRAFT announcement (author or province ADMIN only). Rejects PUBLISHED announcements with 409 Conflict.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/{id}/actions/process": {
+      "post": {
+        "operationId": "AnnouncementsController_process",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAnnouncementDto"
+              },
+              "example": {
+                "expectedVersion": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AnnouncementPublishResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Announcements"
+        ],
+        "summary": "Publish a draft announcement with notification fan-out",
+        "description": "Verifies expectedVersion (409 on mismatch), transitions DRAFT -> PUBLISHED, creates one INAPP notification with workflowModule=announcements, and fans out notification_recipients in the same transaction.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
         "security": [
           {
             "bearer": []
@@ -25700,6 +26331,2348 @@
           }
         ]
       }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "SettingsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Search by name or description.",
+            "schema": {
+              "type": "string",
+              "description": "Search.",
+              "example": "tuition"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by lifecycle state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "description": "Status.",
+              "example": "ACTIVE"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SystemSettingResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Settings"
+        ],
+        "summary": "List province system settings (ADMIN)",
+        "description": "Paginated list of non-secret system_settings parameters scoped to the caller province.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "SettingsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSystemSettingDto"
+              },
+              "example": {
+                "name": "tuition_exempt_min_level",
+                "value": 10,
+                "description": "Minimum belt orderIndex exempt from batch tuition invoicing."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resource created; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemSettingResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Business conflict (duplicate, wrong state, capacity, ...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Create a province system setting (ADMIN)",
+        "description": "Creates a province-scoped system_settings entry. Secret keys/values are rejected with 400; duplicate names per province answer 409.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/{id}": {
+      "get": {
+        "operationId": "SettingsController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemSettingResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Get a system setting by id (ADMIN)",
+        "description": "Returns one system setting in the caller province; foreign-province or unknown ids answer uniform 404.\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "SettingsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSystemSettingDto"
+              },
+              "example": {
+                "value": 12,
+                "description": "Updated threshold"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SystemSettingResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Update a system setting (ADMIN)",
+        "description": "Updates value, description, or status on a province system setting (secret values blocked with 400).\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "SettingsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "deleted",
+                        "id"
+                      ],
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        },
+                        "id": {
+                          "type": "string",
+                          "description": "Deleted setting UUID.",
+                          "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9b01"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Delete a system setting (ADMIN)",
+        "description": "Deletes a system setting within the caller province (foreign/unknown -> 404).\n\n**Roles:** ADMIN.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "AuditController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number (default 1).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, hard cap 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "required": false,
+            "description": "Filter by event name.",
+            "schema": {
+              "type": "string",
+              "description": "Event.",
+              "example": "announcement_published"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Alias of event filter.",
+            "schema": {
+              "type": "string",
+              "description": "Action.",
+              "example": "announcement_published"
+            }
+          },
+          {
+            "name": "entityType",
+            "in": "query",
+            "required": false,
+            "description": "Filter by entityType.",
+            "schema": {
+              "type": "string",
+              "description": "Entity type.",
+              "example": "announcements"
+            }
+          },
+          {
+            "name": "entityId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by entity UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Entity id."
+            }
+          },
+          {
+            "name": "actorId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by actor user UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Actor id."
+            }
+          },
+          {
+            "name": "success",
+            "in": "query",
+            "required": false,
+            "description": "Filter by outcome.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Substring search.",
+            "schema": {
+              "type": "string",
+              "description": "Search.",
+              "example": "published"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Start date YYYY-MM-DD (VN).",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "From.",
+              "example": "2026-12-01"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "End date YYYY-MM-DD (VN).",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "To.",
+              "example": "2026-12-31"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "total",
+                        "page",
+                        "limit"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ScopedAuditEntryResponse"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "Total rows across all pages.",
+                          "example": 42
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "Current 1-based page.",
+                          "example": 1
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "description": "Page size applied (capped at 100).",
+                          "example": 20
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Audit"
+        ],
+        "summary": "List unit-scoped audit entries",
+        "description": "Paginated audit trail scoped to caller unit (ADMIN province, MASTER assigned wards, INSTRUCTOR assigned classes). Security/auth events never leak to MASTER or INSTRUCTOR.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audit/{id}": {
+      "get": {
+        "operationId": "AuditController_getById",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ScopedAuditEntryResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Get a scoped audit entry by eventId",
+        "description": "Returns one structured audit entry within caller scope; cross-unit or hidden security entries answer uniform 404.\n\n**Roles:** ADMIN, MASTER, INSTRUCTOR.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dashboard": {
+      "get": {
+        "operationId": "ReportsController_getDashboard",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DashboardResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Dashboard"
+        ],
+        "summary": "Role- and scope-filtered KPI dashboard",
+        "description": "Returns current Vietnam month KPIs (students, attendance rate, outstanding/cashflow tuition excluding WAIVED, unread notifications) and next 5 upcoming training schedules within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/overview": {
+      "get": {
+        "operationId": "ReportsController_getReportsOverview",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OverviewReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Unified cross-module overview report",
+        "description": "Aggregates student, attendance, tuition, and promotion KPIs and charts for the selected month and unit filters strictly within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "operationId": "ReportsController_getOverview",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OverviewReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Unified overview report (alias)",
+        "description": "Documented alias of GET /api/v1/reports/overview (`API-188`, R7). Returns the exact same scoped overview payload.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/student-report": {
+      "get": {
+        "operationId": "ReportsController_getStudentReport",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Scoped student report",
+        "description": "Counts distinct enrolled active students (excluding cancelled enrollments) and profile distributions within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/attendance-report": {
+      "get": {
+        "operationId": "ReportsController_getAttendanceReport",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Scoped attendance report",
+        "description": "Aggregates attendance entry statuses, closed session counts, and attendance rates within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tuition-report": {
+      "get": {
+        "operationId": "ReportsController_getTuitionReport",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Scoped tuition report",
+        "description": "Aggregates period outstanding invoices, waived counts/amounts, and cashflow by payment date excluding WAIVED invoices within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/promotion-report": {
+      "get": {
+        "operationId": "ReportsController_getPromotionReport",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainReportResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Scoped promotion & exam report",
+        "description": "Aggregates promotion proposals, exam results (pass rate), and belt history awards within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/report-charts/student-report": {
+      "get": {
+        "operationId": "ReportsController_getStudentReportCharts",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReportChartResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Student report charts",
+        "description": "Returns student report summary and chart datasets within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/report-charts/attendance-report": {
+      "get": {
+        "operationId": "ReportsController_getAttendanceReportCharts",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReportChartResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Attendance report charts",
+        "description": "Returns attendance report summary and chart datasets within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/report-charts/tuition-report": {
+      "get": {
+        "operationId": "ReportsController_getTuitionReportCharts",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReportChartResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Tuition report charts",
+        "description": "Returns tuition report summary and chart datasets within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/report-charts/promotion-report": {
+      "get": {
+        "operationId": "ReportsController_getPromotionReportCharts",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          },
+          {
+            "name": "wardId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by ward UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Ward id."
+            }
+          },
+          {
+            "name": "clubId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by club UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Club id."
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "required": false,
+            "description": "Filter by class UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Class id."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReportChartResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reports",
+          "Reports"
+        ],
+        "summary": "Promotion report charts",
+        "description": "Returns promotion report summary and chart datasets within caller scope.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/exports/system": {
+      "get": {
+        "operationId": "ExportsController_exportSystem",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "description": "Target month YYYY-MM.",
+            "schema": {
+              "type": "string",
+              "description": "Month.",
+              "example": "2026-12"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary OOXML .xlsx spreadsheet download.",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Exports"
+        ],
+        "summary": "Export scoped system data as .xlsx",
+        "description": "Generates a multi-sheet OOXML Excel (.xlsx) workbook scoped strictly to the caller permissions and unit boundaries, stripping all credentials, secrets, and tokens.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -25819,7 +28792,7 @@
     },
     {
       "name": "Notifications",
-      "description": "In-app notification feed and outbox diagnostics."
+      "description": "In-app notification feed, read-one/read-all actions, and outbox diagnostics."
     },
     {
       "name": "Consent",
@@ -25827,7 +28800,7 @@
     },
     {
       "name": "Announcements",
-      "description": "Club/class announcements with audience-scoped visibility."
+      "description": "Club/class announcements with DRAFT -> PUBLISHED lifecycle and fan-out."
     },
     {
       "name": "Leaves",
@@ -25840,6 +28813,26 @@
     {
       "name": "Evaluations",
       "description": "Periodic class-scoped student evaluations (0..10 numeric rating)."
+    },
+    {
+      "name": "Dashboard",
+      "description": "Role- and scope-filtered KPI dashboard."
+    },
+    {
+      "name": "Reports",
+      "description": "Unified overview, domain reports, and chart datasets within caller scope."
+    },
+    {
+      "name": "Exports",
+      "description": "Permission- and scope-gated multi-sheet Excel (.xlsx) system export."
+    },
+    {
+      "name": "Settings",
+      "description": "Province-scoped system configuration parameters (ADMIN only, no secrets)."
+    },
+    {
+      "name": "Audit",
+      "description": "Unit-scoped audit log reads with structured before/after snapshots."
     },
     {
       "name": "Health",
@@ -28015,6 +31008,19 @@
           }
         }
       },
+      "MarkNotificationReadDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Notification UUID to mark as read.",
+            "example": "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
       "MarkAttendancePresentDto": {
         "type": "object",
         "properties": {
@@ -28941,7 +31947,7 @@
           },
           "audience": {
             "type": "string",
-            "description": "ALL = whole club (ADMIN only); CLASS = one class only. Instructors may only post CLASS.",
+            "description": "ALL = province-wide (PROVINCE scope only); CLASS = one class only within caller scope.",
             "enum": [
               "ALL",
               "CLASS"
@@ -28950,7 +31956,7 @@
           },
           "classId": {
             "type": "string",
-            "description": "Target class for audience=CLASS (required; instructors must teach it); forbidden when audience=ALL.",
+            "description": "Target class for audience=CLASS (required; must lie within caller scope); forbidden when audience=ALL.",
             "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
           }
         },
@@ -28975,7 +31981,7 @@
           },
           "audience": {
             "type": "string",
-            "description": "New audience; switching to ALL clears the class target (instructors cannot switch to ALL).",
+            "description": "New audience; switching to ALL clears the class target (PROVINCE scope only).",
             "enum": [
               "ALL",
               "CLASS"
@@ -28988,6 +31994,20 @@
             "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
           }
         }
+      },
+      "PublishAnnouncementDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Expected optimistic-lock version of the draft announcement.",
+            "example": 1,
+            "minimum": 1
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ]
       },
       "CreateLeaveRequestDto": {
         "type": "object",
@@ -29295,6 +32315,97 @@
             "type": "string",
             "description": "New comment.",
             "example": "Guard improved after drills"
+          }
+        }
+      },
+      "CreateSystemSettingDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Setting key name unique per province (secrets/tokens forbidden).",
+            "example": "tuition_exempt_min_level"
+          },
+          "value": {
+            "description": "JSON value for the setting (primitives, objects, arrays, or null).",
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "object"
+              },
+              {
+                "type": "array",
+                "items": {}
+              }
+            ],
+            "example": 10
+          },
+          "description": {
+            "type": "string",
+            "description": "Human-readable description of the setting.",
+            "example": "Minimum belt orderIndex exempt from batch tuition invoicing."
+          },
+          "status": {
+            "type": "string",
+            "description": "Lifecycle state (default ACTIVE).",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "UpdateSystemSettingDto": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "description": "Updated JSON value for the setting.",
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "object"
+              },
+              {
+                "type": "array",
+                "items": {}
+              }
+            ],
+            "example": 12
+          },
+          "description": {
+            "type": "string",
+            "description": "Updated description (null clears it).",
+            "nullable": true,
+            "example": "Updated exemption threshold."
+          },
+          "status": {
+            "type": "string",
+            "description": "Updated lifecycle state.",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ]
           }
         }
       },
@@ -32261,7 +35372,9 @@
           "id",
           "channel",
           "templateCode",
+          "eventCode",
           "status",
+          "isRead",
           "createdAt"
         ],
         "properties": {
@@ -32273,20 +35386,57 @@
           "channel": {
             "type": "string",
             "enum": [
-              "IN_APP",
-              "EMAIL"
+              "INAPP",
+              "EMAIL",
+              "ZNS",
+              "SMS"
             ],
             "description": "Delivery channel.",
-            "example": "IN_APP"
+            "example": "INAPP"
           },
           "templateCode": {
             "type": "string",
-            "description": "Template code, e.g. invoice_issued.",
-            "example": "invoice_issued"
+            "description": "Template code, e.g. ANNOUNCEMENT or invoice_issued.",
+            "example": "ANNOUNCEMENT"
+          },
+          "eventCode": {
+            "type": "string",
+            "description": "Logical event code.",
+            "example": "ANNOUNCEMENT"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional notification title.",
+            "example": "Nghỉ lễ 2/9"
+          },
+          "body": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional notification body.",
+            "example": "CLB nghỉ các ngày 1-2/9."
+          },
+          "announcementId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Related announcement UUID when applicable.",
+            "example": null
+          },
+          "workflowModule": {
+            "type": "string",
+            "nullable": true,
+            "description": "Deep-link target module.",
+            "example": "announcements"
+          },
+          "workflowRecordId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Deep-link target record UUID.",
+            "example": null
           },
           "payload": {
             "type": "object",
-            "description": "Template payload (e.g. {message}); render the message from this.",
+            "description": "Template payload; render the message from this.",
             "properties": {
               "message": {
                 "type": "string",
@@ -32298,8 +35448,11 @@
           "status": {
             "type": "string",
             "enum": [
-              "PENDING",
-              "SENT"
+              "QUEUED",
+              "SENDING",
+              "SENT",
+              "FAILED",
+              "SKIPPED"
             ],
             "description": "Outbox status.",
             "example": "SENT"
@@ -32311,9 +35464,15 @@
             "description": "When the user marked it read; null while unread.",
             "example": null
           },
+          "isRead": {
+            "type": "boolean",
+            "description": "Whether the caller has read this notification.",
+            "example": false
+          },
           "sentAt": {
             "type": "string",
             "format": "date-time",
+            "nullable": true,
             "description": "When the worker delivered it.",
             "example": "2026-09-25T01:00:00.000Z"
           },
@@ -32387,7 +35546,9 @@
           "title",
           "body",
           "audience",
-          "publishedAt",
+          "status",
+          "version",
+          "createdBy",
           "createdAt",
           "updatedAt"
         ],
@@ -32428,11 +35589,43 @@
             "description": "Class name for CLASS announcements.",
             "example": "Cơ bản A1 — Thứ 3/5"
           },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ],
+            "description": "Lifecycle state.",
+            "example": "DRAFT"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Optimistic-lock version.",
+            "example": 1
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "Author user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "publishedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Publisher user UUID once published.",
+            "example": null
+          },
           "publishedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "Publication timestamp (feed ordering).",
-            "example": "2026-09-25T00:00:00.000Z"
+            "nullable": true,
+            "description": "Publication timestamp (null while DRAFT).",
+            "example": null
           },
           "createdAt": {
             "type": "string",
@@ -32445,6 +35638,703 @@
             "format": "date-time",
             "description": "Last update.",
             "example": "2026-09-25T00:00:00.000Z"
+          }
+        }
+      },
+      "AnnouncementPublishResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "body",
+          "audience",
+          "status",
+          "version",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "notificationId",
+          "recipientCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Announcement id (UUID).",
+            "example": "e1f2a3b4-bbbb-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "title": {
+            "type": "string",
+            "description": "Title.",
+            "example": "Nghỉ lễ 2/9"
+          },
+          "body": {
+            "type": "string",
+            "description": "Body (Markdown/plain text).",
+            "example": "CLB nghỉ các ngày 1-2/9."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "CLASS"
+            ],
+            "description": "Audience.",
+            "example": "CLASS"
+          },
+          "classId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Target class when audience=CLASS; null when club-wide.",
+            "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "className": {
+            "type": "string",
+            "nullable": true,
+            "description": "Class name for CLASS announcements.",
+            "example": "Cơ bản A1 — Thứ 3/5"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ],
+            "description": "Lifecycle state.",
+            "example": "DRAFT"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Optimistic-lock version.",
+            "example": 1
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "Author user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "publishedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Publisher user UUID once published.",
+            "example": null
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Publication timestamp (null while DRAFT).",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-09-25T00:00:00.000Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update.",
+            "example": "2026-09-25T00:00:00.000Z"
+          },
+          "notificationId": {
+            "type": "string",
+            "description": "Created notification UUID.",
+            "example": "c9d0e1f2-9999-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "recipientCount": {
+            "type": "integer",
+            "description": "Number of fanned-out notification_recipients rows.",
+            "example": 24
+          }
+        }
+      },
+      "SystemSettingResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "provinceId",
+          "name",
+          "value",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "SystemSetting UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9b01"
+          },
+          "provinceId": {
+            "type": "string",
+            "description": "Owning province UUID.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "name": {
+            "type": "string",
+            "description": "Setting key unique per province.",
+            "example": "tuition_exempt_min_level"
+          },
+          "value": {
+            "description": "Non-secret JSON value (null, number, boolean, string, object, or array).",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Setting description.",
+            "example": "Minimum belt orderIndex exempt from batch tuition."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "description": "Lifecycle state.",
+            "example": "ACTIVE"
+          },
+          "updatedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Last updater user UUID.",
+            "example": null
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Updated at.",
+            "example": "2026-12-18T00:00:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Created at.",
+            "example": "2026-12-18T00:00:00.000Z"
+          }
+        }
+      },
+      "ScopedAuditEntryResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "eventId",
+          "sequenceId",
+          "event",
+          "action",
+          "success",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Audit entry event UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9b02"
+          },
+          "eventId": {
+            "type": "string",
+            "description": "Audit entry event UUID.",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9b02"
+          },
+          "sequenceId": {
+            "type": "integer",
+            "description": "Monotonic database sequence id.",
+            "example": 101
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name.",
+            "example": "announcement_published"
+          },
+          "action": {
+            "type": "string",
+            "description": "Action alias.",
+            "example": "announcement_published"
+          },
+          "provinceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Owning province UUID.",
+            "example": "6f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "actorId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Actor user UUID.",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "actorName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Actor display name.",
+            "example": "Nguyễn Minh An"
+          },
+          "actorRole": {
+            "type": "string",
+            "nullable": true,
+            "description": "Actor role code.",
+            "example": "ADMIN"
+          },
+          "entityType": {
+            "type": "string",
+            "nullable": true,
+            "description": "Entity table/resource name.",
+            "example": "announcements"
+          },
+          "entityId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Target entity UUID.",
+            "example": "e1f2a3b4-bbbb-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "beforeData": {
+            "type": "object",
+            "nullable": true,
+            "description": "Allowlisted pre-mutation snapshot."
+          },
+          "afterData": {
+            "type": "object",
+            "nullable": true,
+            "description": "Allowlisted post-mutation snapshot."
+          },
+          "scopeSnapshot": {
+            "type": "object",
+            "nullable": true,
+            "description": "Unit scope snapshot at mutation time."
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional reason.",
+            "example": null
+          },
+          "requestId": {
+            "type": "string",
+            "nullable": true,
+            "description": "HTTP X-Request-Id correlation UUID.",
+            "example": "123e4567-e89b-42d3-a452-426614174000"
+          },
+          "success": {
+            "type": "boolean",
+            "description": "Outcome flag.",
+            "example": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true,
+            "description": "Summary detail.",
+            "example": "announcement:e1f2a3b4"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Recorded timestamp.",
+            "example": "2026-12-18T00:00:00.000Z"
+          }
+        }
+      },
+      "DashboardResponse": {
+        "type": "object",
+        "required": [
+          "month",
+          "scopeLevel",
+          "kpis",
+          "upcomingSchedules"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "description": "Current Vietnam month YYYY-MM.",
+            "example": "2026-12"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "description": "Resolved caller scope.",
+            "example": "PROVINCE"
+          },
+          "kpis": {
+            "type": "object",
+            "required": [
+              "activeClasses",
+              "activeStudents",
+              "attendanceRate",
+              "presentCount",
+              "outstandingAmount",
+              "cashflowAmount",
+              "unpaidInvoiceCount",
+              "unreadNotifications"
+            ],
+            "properties": {
+              "activeClasses": {
+                "type": "integer",
+                "description": "Scoped classes count.",
+                "example": 4
+              },
+              "activeStudents": {
+                "type": "integer",
+                "description": "Distinct non-cancelled active students.",
+                "example": 45
+              },
+              "attendanceRate": {
+                "type": "number",
+                "example": 92.5
+              },
+              "presentCount": {
+                "type": "integer",
+                "description": "Present entries count.",
+                "example": 110
+              },
+              "outstandingAmount": {
+                "type": "integer",
+                "description": "Unpaid/overdue tuition amount (VND integer).",
+                "example": 2000000
+              },
+              "cashflowAmount": {
+                "type": "integer",
+                "description": "Collected cashflow excluding WAIVED (VND integer).",
+                "example": 8500000
+              },
+              "unpaidInvoiceCount": {
+                "type": "integer",
+                "description": "Unpaid/overdue invoice count.",
+                "example": 5
+              },
+              "unreadNotifications": {
+                "type": "integer",
+                "description": "Caller unread notifications.",
+                "example": 2
+              }
+            }
+          },
+          "upcomingSchedules": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "DomainReportResponse": {
+        "type": "object",
+        "required": [
+          "month",
+          "scopeLevel",
+          "summary",
+          "charts"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "description": "Report month YYYY-MM.",
+            "example": "2026-12"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "description": "Resolved caller scope.",
+            "example": "PROVINCE"
+          },
+          "summary": {
+            "type": "object",
+            "description": "Domain-specific KPI summary."
+          },
+          "byClass": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "byRank": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "charts": {
+            "type": "object",
+            "description": "Chart series arrays."
+          }
+        }
+      },
+      "ReportChartResponse": {
+        "type": "object",
+        "required": [
+          "month",
+          "scopeLevel",
+          "summary",
+          "charts"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "description": "Report month YYYY-MM.",
+            "example": "2026-12"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "description": "Resolved caller scope.",
+            "example": "PROVINCE"
+          },
+          "summary": {
+            "type": "object",
+            "description": "Domain-specific KPI summary."
+          },
+          "charts": {
+            "type": "object",
+            "description": "Chart series arrays."
+          }
+        }
+      },
+      "OverviewReportResponse": {
+        "type": "object",
+        "required": [
+          "month",
+          "scopeLevel",
+          "filters",
+          "students",
+          "attendance",
+          "tuition",
+          "promotions"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "description": "Report month YYYY-MM.",
+            "example": "2026-12"
+          },
+          "scopeLevel": {
+            "type": "string",
+            "enum": [
+              "PROVINCE",
+              "WARD",
+              "CLUB",
+              "ASSIGNED",
+              "SELF"
+            ],
+            "description": "Resolved caller scope.",
+            "example": "PROVINCE"
+          },
+          "filters": {
+            "type": "object"
+          },
+          "students": {
+            "type": "object",
+            "required": [
+              "month",
+              "scopeLevel",
+              "summary",
+              "charts"
+            ],
+            "properties": {
+              "month": {
+                "type": "string",
+                "description": "Report month YYYY-MM.",
+                "example": "2026-12"
+              },
+              "scopeLevel": {
+                "type": "string",
+                "enum": [
+                  "PROVINCE",
+                  "WARD",
+                  "CLUB",
+                  "ASSIGNED",
+                  "SELF"
+                ],
+                "description": "Resolved caller scope.",
+                "example": "PROVINCE"
+              },
+              "summary": {
+                "type": "object",
+                "description": "Domain-specific KPI summary."
+              },
+              "byClass": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "byRank": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "charts": {
+                "type": "object",
+                "description": "Chart series arrays."
+              }
+            }
+          },
+          "attendance": {
+            "type": "object",
+            "required": [
+              "month",
+              "scopeLevel",
+              "summary",
+              "charts"
+            ],
+            "properties": {
+              "month": {
+                "type": "string",
+                "description": "Report month YYYY-MM.",
+                "example": "2026-12"
+              },
+              "scopeLevel": {
+                "type": "string",
+                "enum": [
+                  "PROVINCE",
+                  "WARD",
+                  "CLUB",
+                  "ASSIGNED",
+                  "SELF"
+                ],
+                "description": "Resolved caller scope.",
+                "example": "PROVINCE"
+              },
+              "summary": {
+                "type": "object",
+                "description": "Domain-specific KPI summary."
+              },
+              "byClass": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "byRank": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "charts": {
+                "type": "object",
+                "description": "Chart series arrays."
+              }
+            }
+          },
+          "tuition": {
+            "type": "object",
+            "required": [
+              "month",
+              "scopeLevel",
+              "summary",
+              "charts"
+            ],
+            "properties": {
+              "month": {
+                "type": "string",
+                "description": "Report month YYYY-MM.",
+                "example": "2026-12"
+              },
+              "scopeLevel": {
+                "type": "string",
+                "enum": [
+                  "PROVINCE",
+                  "WARD",
+                  "CLUB",
+                  "ASSIGNED",
+                  "SELF"
+                ],
+                "description": "Resolved caller scope.",
+                "example": "PROVINCE"
+              },
+              "summary": {
+                "type": "object",
+                "description": "Domain-specific KPI summary."
+              },
+              "byClass": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "byRank": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "charts": {
+                "type": "object",
+                "description": "Chart series arrays."
+              }
+            }
+          },
+          "promotions": {
+            "type": "object",
+            "required": [
+              "month",
+              "scopeLevel",
+              "summary",
+              "charts"
+            ],
+            "properties": {
+              "month": {
+                "type": "string",
+                "description": "Report month YYYY-MM.",
+                "example": "2026-12"
+              },
+              "scopeLevel": {
+                "type": "string",
+                "enum": [
+                  "PROVINCE",
+                  "WARD",
+                  "CLUB",
+                  "ASSIGNED",
+                  "SELF"
+                ],
+                "description": "Resolved caller scope.",
+                "example": "PROVINCE"
+              },
+              "summary": {
+                "type": "object",
+                "description": "Domain-specific KPI summary."
+              },
+              "byClass": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "byRank": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "charts": {
+                "type": "object",
+                "description": "Chart series arrays."
+              }
+            }
           }
         }
       },

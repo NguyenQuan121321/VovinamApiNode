@@ -1,4 +1,5 @@
 import type { ExecutionContext } from '@nestjs/common';
+import { requestContext } from '../../common/request-context';
 import { InMemorySharedStore } from '../../common/shared-store';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedRequest } from './authenticated-request';
@@ -47,9 +48,29 @@ describe('JwtAuthGuard', () => {
     prisma.role.findUnique.mockResolvedValue(null);
   });
 
-  it('attaches the authenticated user with dynamic role code and flags on success', async () => {
+  it('attaches the authenticated user with dynamic role code and populates requestContext', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...activeUser,
+      provinceId: 'prov-1',
+      wardId: null,
+      clubId: null,
+      scopeLevel: 'SELF',
+      person: { fullName: 'Nguyen Van A' },
+    });
     const ctx = makeContext({ authorization: 'Bearer tok' });
-    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    let capturedActor: unknown;
+    await new Promise<void>((resolve, reject) => {
+      requestContext.run({ requestId: 'req-abc' }, () => {
+        guard
+          .canActivate(ctx)
+          .then((ok) => {
+            expect(ok).toBe(true);
+            capturedActor = requestContext.get()?.actor;
+            resolve();
+          })
+          .catch(reject);
+      });
+    });
     expect((ctx.switchToHttp().getRequest() as AuthenticatedRequest).user).toEqual({
       id: 'u-1',
       role: 'STUDENT',
@@ -57,6 +78,15 @@ describe('JwtAuthGuard', () => {
       managesGlobalRoles: false,
       sessionId: 's-1',
       jti: 'j-1',
+    });
+    expect(capturedActor).toEqual({
+      id: 'u-1',
+      role: 'STUDENT',
+      name: 'Nguyen Van A',
+      provinceId: 'prov-1',
+      wardId: null,
+      clubId: null,
+      scopeLevel: 'SELF',
     });
   });
 

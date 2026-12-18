@@ -33,6 +33,9 @@ import { AnnouncementsModule } from './announcements/announcements.module';
 import { LeavesModule } from './leaves/leaves.module';
 import { PromotionsModule } from './promotions/promotions.module';
 import { EvaluationsModule } from './evaluations/evaluations.module';
+import { SettingsModule } from './settings/settings.module';
+import { AuditModule } from './audit/audit.module';
+import { ReportsModule } from './reports/reports.module';
 
 @Module({
   imports: [
@@ -67,6 +70,9 @@ import { EvaluationsModule } from './evaluations/evaluations.module';
     LeavesModule,
     PromotionsModule,
     EvaluationsModule,
+    SettingsModule,
+    AuditModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: HttpExceptionFilter },

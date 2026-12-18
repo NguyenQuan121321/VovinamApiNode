@@ -100,8 +100,13 @@ describe('Enriched contract quality', () => {
   });
 
   it('wraps every JSON success response in the documented envelope', () => {
+    const rawRoutes = new Set([
+      'GET /metrics',
+      'GET /api/v1/exam-results/template',
+      'GET /api/v1/exports/system',
+    ]);
     const unenveloped = operations
-      .filter(({ key }) => key !== 'GET /metrics' && key !== 'GET /api/v1/exam-results/template')
+      .filter(({ key }) => !rawRoutes.has(key))
       .filter(
         ({ op }) => op.responses?.['200'] !== undefined || op.responses?.['201'] !== undefined,
       )
@@ -114,7 +119,7 @@ describe('Enriched contract quality', () => {
         return properties?.code === undefined || properties?.data === undefined;
       });
     expect(unenveloped.map(({ key }) => key)).toEqual([]);
-    // /metrics and CSV template download intentionally return raw content, not the JSON envelope.
+    // /metrics, CSV template, and XLSX export intentionally return raw content, not the JSON envelope.
     expect(
       operations.find(({ key }) => key === 'GET /metrics')?.op.responses?.['200'],
     ).toBeDefined();
@@ -122,6 +127,9 @@ describe('Enriched contract quality', () => {
       operations.find(({ key }) => key === 'GET /api/v1/exam-results/template')?.op.responses?.[
         '200'
       ],
+    ).toBeDefined();
+    expect(
+      operations.find(({ key }) => key === 'GET /api/v1/exports/system')?.op.responses?.['200'],
     ).toBeDefined();
   });
 
