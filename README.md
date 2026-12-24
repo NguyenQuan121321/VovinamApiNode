@@ -4,9 +4,9 @@ Backend API for a legally registered Vovinam club: students (including minors), 
 
 - **Stack:** NestJS 11 + Prisma + PostgreSQL 16 + Redis (required since V20-01), in-process outbox
 - **Spec:** [`docs/PLAN.md`](docs/PLAN.md) is the single source of truth; the approved baselines in `docs/` (architecture, database, API) reconcile it against the code
-- **Frontend handoff:** [`docs/FRONTEND_INTEGRATION.md`](docs/FRONTEND_INTEGRATION.md) + committed [`openapi.json`](openapi.json) (**140 paths / 209 operations**, payment endpoints excluded per payment boundary)
-- **Status:** V20-01…V20-08 and post-merge security/logic/Swagger hardening are implemented; see [`IMPLEMENTATION_PROGRESS.md`](IMPLEMENTATION_PROGRESS.md)
-- **V20 alignment:** V20-01 (2026-12-13) rewrote the schema to 51 tables, removed TOTP MFA, and added Redis (`REDIS_URL`). V20-02 enabled Redis-backed CAPTCHA (`GET /api/v1/auth/captcha`), HTTP `423` lockouts, and dynamic VCEDAP permissions with 5-tier scope. Decisions: [`.agents/v20-alignment/DECISIONS_LOG.md`](.agents/v20-alignment/DECISIONS_LOG.md).
+- **Frontend handoff:** [`docs/FRONTEND_INTEGRATION.md`](docs/FRONTEND_INTEGRATION.md) + committed [`openapi.json`](openapi.json) (**142 paths / 211 operations**, payment endpoints excluded per payment boundary)
+- **Status:** V20-01…V20-08, post-merge security/logic/Swagger hardening, and live UAT defect fixes (PR #54, commit `db14194`) are merged and verified; see [`IMPLEMENTATION_PROGRESS.md`](IMPLEMENTATION_PROGRESS.md)
+- **V20 alignment:** V20-01 (2026-12-13) expanded the schema to 51 tables, removed TOTP MFA, and added Redis (`REDIS_URL`). V20-05 later dropped the 2 legacy attendance tables, leaving the current schema at **48 Prisma models / 49 PostgreSQL tables** (including `_prisma_migrations`). V20-02 enabled Redis-backed CAPTCHA (`GET /api/v1/auth/captcha`), HTTP `423` lockouts, and dynamic VCEDAP permissions with 5-tier scope. Decisions: [`.agents/v20-alignment/DECISIONS_LOG.md`](.agents/v20-alignment/DECISIONS_LOG.md).
 
 ## Quickstart (local)
 
@@ -21,7 +21,7 @@ npm run seed                  # province, roles, modules, permissions, belt rank
 npm run start:dev
 ```
 
-- Liveness: `GET /healthz` — readiness (DB ping): `GET /readyz`
+- Liveness: `GET /healthz` — readiness (DB + Redis ping): `GET /readyz`
 - Metrics (bearer `METRICS_TOKEN`): `GET /metrics`
 - Swagger UI: set `SWAGGER_ENABLED=true`, then `GET /docs` (JSON: `/docs-json`)
 - All business routes live under `/api/v1` and respond with the envelope `{"code","message","data"}`
@@ -40,7 +40,7 @@ npm run test:e2e    # supertest e2e; needs DATABASE_URL pointing at a migrated P
 npm run build       # nest build
 ```
 
-CI (`.github/workflows/ci.yml`): lint, build-test (coverage floor 75% on auth/billing/classes/redis), migration-dry-run (apply to empty Postgres, assert 51 tables, replay, then the v20 baseline upgrade on a populated v3 database), integration (e2e against Postgres + Redis), `npm audit --audit-level=high`, docker build, container-scan (Trivy HIGH/CRITICAL), deploy-gate (Render hook on main, stubbed until configured).
+CI (`.github/workflows/ci.yml`): lint, build-test (coverage floor 75% on auth/billing/classes/redis), migration-dry-run (apply to empty Postgres, assert 49 tables, replay, then the v20 baseline upgrade on a populated v3 database), integration (e2e against Postgres + Redis), `npm audit --audit-level=high`, docker build, container-scan (Trivy HIGH/CRITICAL), deploy-gate (Render hook on main, stubbed until configured).
 
 When `container-scan` fails on Alpine packages (zlib, busybox, musl, openssl), the pinned `node:22-alpine` digest in the `Dockerfile` has aged: look up the current digest for the tag, replace it, and confirm with a scan. Do not add a `.trivyignore` entry for a package the base image can deliver.
 

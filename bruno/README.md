@@ -5,12 +5,13 @@ workflows per domain plus the negative/authorization cases (wrong role, foreign
 resource, malformed id, duplicate operation, invalid state, wrong signature,
 capacity, deadline).
 
-- 19 folders, 245 requests, 363 test assertions — every request asserts
+- 19 request folders (`00_health`..`18_auth_teardown`, plus `environments/`), 239 `.bru` request files (241 `.bru` files total including 2 environment files), and 349 `test(...)` assertions currently on disk — every request asserts
   business data, not just HTTP 200.
 - Requests chain through environment variables (ids/tokens captured in
   post-response scripts), so a single top-to-bottom run needs **no manual ids**.
-- Last full recorded run: **245/245 requests, 363/363 tests passed** against a
-  disposable PostgreSQL (see `docs/BRUNO_UAT.md`).
+- Historical pre-V20 recorded run: **245/245 requests, 363/363 tests passed**
+  against a disposable PostgreSQL (see `docs/BRUNO_UAT.md`), prior to V20-01
+  removing TOTP MFA requests and V20-02..V20-08 domain upgrades.
 
 ## Run it
 
