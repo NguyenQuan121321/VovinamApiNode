@@ -404,4 +404,47 @@ describe('V20-02 Auth Profile, Phone Login, Users & Dynamic RBAC (e2e)', () => {
     ).expect(200);
     await send('delete', `/api/v1/roles/${roleId}`, {}, globalAdminToken).expect(200);
   });
+
+  it('excludes soft-deleted users from role userCount and allows deleting unused custom roles (BUG-03)', async () => {
+    const roleRes = await send(
+      'post',
+      '/api/v1/roles',
+      { name: `Temp SoftDel Role ${stamp}`, description: 'BUG-03 regression' },
+      globalAdminToken,
+    ).expect(201);
+    const roleId = roleRes.body.data.id as string;
+
+    const tempEmail = `temp-softdel-${stamp}@example.com`;
+    const userRes = await send(
+      'post',
+      '/api/v1/users',
+      { email: tempEmail, password, roleId, scopeLevel: 'SELF' },
+      globalAdminToken,
+    ).expect(201);
+    const userId = userRes.body.data.id as string;
+
+    const detailActive = await get(`/api/v1/roles/${roleId}`, globalAdminToken).expect(200);
+    expect(detailActive.body.data.userCount).toBe(1);
+    const listActive = await get(
+      `/api/v1/roles?search=${encodeURIComponent(`Temp SoftDel Role ${stamp}`)}`,
+      globalAdminToken,
+    ).expect(200);
+    expect(listActive.body.data.items[0].userCount).toBe(1);
+
+    // Still in use by an active user -> 409
+    await send('delete', `/api/v1/roles/${roleId}`, {}, globalAdminToken).expect(409);
+
+    // Soft-delete user -> userCount drops to 0 and deleting the custom role succeeds
+    await send('delete', `/api/v1/users/${userId}`, {}, globalAdminToken).expect(200);
+
+    const detailAfter = await get(`/api/v1/roles/${roleId}`, globalAdminToken).expect(200);
+    expect(detailAfter.body.data.userCount).toBe(0);
+
+    await send('delete', `/api/v1/roles/${roleId}`, {}, globalAdminToken).expect(200);
+
+    const deletedUser = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(deletedUser.deletedAt).not.toBeNull();
+    expect(deletedUser.roleId).toBeNull();
+    await send('post', '/api/v1/auth/login', { identifier: tempEmail, password }).expect(401);
+  });
 });

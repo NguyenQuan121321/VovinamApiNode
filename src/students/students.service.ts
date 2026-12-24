@@ -584,6 +584,123 @@ export class StudentsService {
     return { inviteCode: updated.inviteCode };
   }
 
+  /** Lists parent/guardian links for a student (management scopes only). */
+  async listParents(
+    caller: AuthenticatedUser,
+    studentId: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    const callerScope = await this.scope.resolve(caller);
+    // Explicitly restrict management routes away from ASSIGNED/SELF callers even
+    // though the RBAC matrix grants them students:V for roster/self reads.
+    if (
+      callerScope.level !== 'PROVINCE' &&
+      callerScope.level !== 'WARD' &&
+      callerScope.level !== 'CLUB'
+    ) {
+      throw new ForbiddenException('Forbidden');
+    }
+    await this.scope.assertCanAccessStudent(caller, studentId);
+    const links = await this.prisma.parentStudentLink.findMany({
+      where: { studentId },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        studentId: true,
+        parentUserId: true,
+        relationship: true,
+        verified: true,
+        verifiedByUserId: true,
+        createdAt: true,
+        parent: {
+          select: {
+            id: true,
+            email: true,
+            isActive: true,
+            deletedAt: true,
+            person: { select: { fullName: true, phone: true } },
+          },
+        },
+      },
+    });
+    return links.map((link) => ({
+      id: link.id,
+      studentId: link.studentId,
+      parentUserId: link.parentUserId,
+      relationship: link.relationship,
+      verified: link.verified,
+      verifiedByUserId: link.verifiedByUserId,
+      createdAt: link.createdAt,
+      parent: {
+        id: link.parent.id,
+        email: link.parent.email,
+        fullName: link.parent.person?.fullName ?? null,
+        phone: link.parent.person?.phone ?? null,
+        isActive: link.parent.isActive && link.parent.deletedAt === null,
+      },
+    }));
+  }
+
+  /** Unlinks a parent/guardian (including verified links) within caller scope. */
+  async unlinkParent(
+    caller: AuthenticatedUser,
+    studentId: string,
+    parentUserId: string,
+    reason?: string,
+  ): Promise<{ unlinked: boolean; studentId: string; parentUserId: string }> {
+    const callerScope = await this.scope.resolve(caller);
+    // Explicitly restrict management routes away from ASSIGNED/SELF callers even
+    // though the RBAC matrix grants STUDENT/PARENT students:E for self-service edits.
+    if (
+      callerScope.level !== 'PROVINCE' &&
+      callerScope.level !== 'WARD' &&
+      callerScope.level !== 'CLUB'
+    ) {
+      throw new ForbiddenException('Forbidden');
+    }
+    await this.scope.assertCanAccessStudent(caller, studentId);
+    const deletedLink = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.parentStudentLink.findUnique({
+        where: { parentUserId_studentId: { parentUserId, studentId } },
+        select: {
+          id: true,
+          studentId: true,
+          parentUserId: true,
+          verified: true,
+          relationship: true,
+        },
+      });
+      if (existing === null) {
+        return null;
+      }
+      const deleted = await tx.parentStudentLink.deleteMany({
+        where: { id: existing.id },
+      });
+      if (deleted.count === 0) {
+        return null;
+      }
+      return existing;
+    });
+    if (deletedLink === null) {
+      throw new NotFoundException('Not found');
+    }
+    this.audit.record({
+      userId: caller.id,
+      event: 'parent_link_removed',
+      success: true,
+      entityType: 'parent_student_link',
+      entityId: deletedLink.id,
+      beforeData: {
+        id: deletedLink.id,
+        studentId,
+        parentUserId,
+        verified: deletedLink.verified,
+      },
+      reason,
+      detail: `student_profile:${studentId} parent:${parentUserId}`,
+    });
+    return { unlinked: true, studentId, parentUserId };
+  }
+
   /** Exposed for the parent module and tests. */
   async findProfileForParent(parentUserId: string): Promise<StudentProfile[]> {
     const links = await this.prisma.parentStudentLink.findMany({

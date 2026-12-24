@@ -14,6 +14,7 @@ import type { CreateRoleDto, ListRolesQueryDto, UpdateRoleDto } from './dto/rbac
 const PAGE_MAX = 100;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ACTION_ORDER = ['V', 'C', 'E', 'D', 'A', 'P'] as const;
+const ACTIVE_USERS_COUNT = { select: { users: { where: { deletedAt: null } } } } as const;
 
 export function sortActions(actions: Iterable<string>): string[] {
   const unique = new Set(actions);
@@ -51,7 +52,7 @@ export class RolesService {
       this.prisma.role.count({ where }),
       this.prisma.role.findMany({
         where,
-        include: { _count: { select: { users: true } } },
+        include: { _count: ACTIVE_USERS_COUNT },
         orderBy: [{ isSystem: 'desc' }, { code: 'asc' }],
         skip: (page - 1) * limit,
         take: limit,
@@ -77,7 +78,7 @@ export class RolesService {
     const role = await this.prisma.role.findUnique({
       where: { id: roleId },
       include: {
-        _count: { select: { users: true } },
+        _count: ACTIVE_USERS_COUNT,
         permissions: { select: { moduleCode: true, action: true } },
       },
     });
@@ -118,7 +119,7 @@ export class RolesService {
       try {
         const created = await this.prisma.role.create({
           data: { code, name, description, isSystem: false },
-          include: { _count: { select: { users: true } } },
+          include: { _count: ACTIVE_USERS_COUNT },
         });
         this.audit.record({
           userId: caller.id,
@@ -177,7 +178,7 @@ export class RolesService {
             ? {}
             : { description: dto.description === null ? null : dto.description.trim() || null }),
         },
-        include: { _count: { select: { users: true } } },
+        include: { _count: ACTIVE_USERS_COUNT },
       });
       this.audit.record({
         userId: caller.id,
@@ -213,12 +214,22 @@ export class RolesService {
     if (existing.isSystem) {
       throw new ConflictException('System roles cannot be deleted');
     }
-    const inUse = await this.prisma.user.count({ where: { roleId } });
-    if (inUse > 0) {
-      throw new ConflictException('Role is currently assigned to one or more users');
-    }
+    let detachedCount = 0;
     try {
-      await this.prisma.role.delete({ where: { id: roleId } });
+      detachedCount = await this.prisma.$transaction(async (tx) => {
+        const inUse = await tx.user.count({ where: { roleId, deletedAt: null } });
+        if (inUse > 0) {
+          throw new ConflictException('Role is currently assigned to one or more users');
+        }
+        // Soft-deleted accounts keep deletedAt/isActive/user.role and audit trail,
+        // while detaching their FK so unused custom roles can be deleted cleanly.
+        const detached = await tx.user.updateMany({
+          where: { roleId, deletedAt: { not: null } },
+          data: { roleId: null },
+        });
+        await tx.role.delete({ where: { id: roleId } });
+        return detached.count;
+      });
     } catch (error) {
       if (
         (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') ||
@@ -233,7 +244,10 @@ export class RolesService {
       userId: caller.id,
       event: 'role_deleted',
       success: true,
-      detail: `role:${roleId} code:${existing.code}`,
+      entityType: 'role',
+      entityId: roleId,
+      beforeData: { id: existing.id, code: existing.code, name: existing.name },
+      detail: `role:${roleId} code:${existing.code} detachedSoftDeletedUsers:${detachedCount}`,
     });
     return { id: roleId, deleted: true };
   }

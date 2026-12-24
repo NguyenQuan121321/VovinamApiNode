@@ -75,6 +75,7 @@ export class AuthController {
   }
 
   @Post('verify-email')
+  @HttpCode(200)
   verifyEmail(@Body() dto: VerifyEmailDto, @Req() req: Request) {
     return this.auth.verifyEmail(dto, req.ip);
   }
@@ -92,6 +93,7 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @HttpCode(200)
   resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
     return this.auth.resetPassword(dto, req.ip);
   }
@@ -162,6 +164,7 @@ export class AuthController {
 
   @Post('change-password')
   @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
   changePassword(
     @CurrentUser() user: { id: string; jti: string },
     @Body() dto: ChangePasswordDto,
@@ -172,6 +175,7 @@ export class AuthController {
 
   @Post('change-email/request')
   @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
   requestChangeEmail(
     @CurrentUser() user: { id: string },
     @Body() dto: ChangeEmailRequestDto,
@@ -181,6 +185,7 @@ export class AuthController {
   }
 
   @Post('change-email/confirm')
+  @HttpCode(200)
   confirmChangeEmail(@Body() dto: ChangeEmailConfirmDto, @Req() req: Request) {
     return this.auth.confirmChangeEmail(dto.token, req.ip);
   }

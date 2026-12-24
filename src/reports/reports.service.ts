@@ -16,6 +16,7 @@ interface ScopedContext {
   callerScope: CallerScope;
   period: ResolvedReportMonth;
   scopedClassIds: string[];
+  activeClassCount: number;
   classNames: Map<string, string>;
   empty: boolean;
 }
@@ -95,7 +96,7 @@ export class ReportsService {
       month: ctx.period.month,
       scopeLevel: ctx.callerScope.level,
       kpis: {
-        activeClasses: ctx.scopedClassIds.length,
+        activeClasses: ctx.activeClassCount,
         activeStudents: (studentReport.summary as { activeEnrolledStudents: number })
           .activeEnrolledStudents,
         attendanceRate: (attendanceReport.summary as { attendanceRate: number }).attendanceRate,
@@ -259,6 +260,7 @@ export class ReportsService {
         callerScope,
         period,
         scopedClassIds: [],
+        activeClassCount: 0,
         classNames: new Map(),
         empty: true,
       };
@@ -266,13 +268,14 @@ export class ReportsService {
 
     const classes = await this.prisma.class.findMany({
       where: classWhere,
-      select: { id: true, name: true },
+      select: { id: true, name: true, status: true },
     });
     const classNames = new Map(classes.map((c) => [c.id, c.name]));
     return {
       callerScope,
       period,
       scopedClassIds: classes.map((c) => c.id),
+      activeClassCount: classes.filter((c) => c.status === 'ACTIVE').length,
       classNames,
       empty: false,
     };
@@ -361,7 +364,7 @@ export class ReportsService {
       summary: {
         totalProfiles: students.length,
         activeEnrolledStudents: distinctEnrolled.size,
-        activeClasses: ctx.scopedClassIds.length,
+        activeClasses: ctx.activeClassCount,
       },
       byClass,
       charts: {

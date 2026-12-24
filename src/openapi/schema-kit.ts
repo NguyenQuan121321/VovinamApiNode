@@ -2045,9 +2045,36 @@ export const SyncClubSchedulesResultSchema: JsonSchema = {
   },
 };
 
+/** Parent-student link row returned by club/admin student parent listing. */
+export const StudentParentLinkSchema: JsonSchema = {
+  type: 'object',
+  required: ['id', 'studentId', 'parentUserId', 'relationship', 'verified', 'createdAt', 'parent'],
+  properties: {
+    id: str('ParentStudentLink id (UUID).', 'a1b2c3d4-0000-4bad-9bdd-2b0d7b3dcb6d'),
+    studentId: str('StudentProfile id (UUID).', 'c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01'),
+    parentUserId: str('Linked parent User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+    relationship: enumOf('Link relationship.', ['PARENT', 'GUARDIAN'], 'PARENT'),
+    verified: bool('Whether the link was verified via invite code.', true),
+    verifiedByUserId: nullableStr('Verifier user UUID, if any.', null),
+    createdAt: dateTimeStr('When the link was created.', '2026-12-24T00:00:00.000Z'),
+    parent: {
+      type: 'object',
+      required: ['id', 'email', 'fullName', 'phone', 'isActive'],
+      properties: {
+        id: str('Parent User id (UUID).', '5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f'),
+        email: str('Parent account email.', 'parent@example.com'),
+        fullName: nullableStr('Parent full name from linked Person record.', 'Võ Văn Bảo'),
+        phone: nullableStr('Parent phone number from linked Person record.', '0909876543'),
+        isActive: bool('True when the parent account is active and not deleted.', true),
+      },
+    },
+  },
+};
+
 /** Response component schemas registered verbatim into components.schemas. */
 export const RESPONSE_COMPONENTS: Record<string, JsonSchema> = {
   StudentProfileResponse: StudentSchema,
+  StudentParentLinkResponse: StudentParentLinkSchema,
   ClassScheduleResponse: ScheduleSchema,
   ClassResponse: ClassSchema,
   EnrollmentResponse: EnrollmentSchema,

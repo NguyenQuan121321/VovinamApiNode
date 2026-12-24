@@ -78,7 +78,11 @@ function makePrismaMock() {
     class: { findUnique: jest.fn() },
     club: { findUnique: jest.fn() },
     attendanceSession: { findFirst: jest.fn() },
-    parentStudentLink: { findMany: jest.fn() },
+    parentStudentLink: {
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      deleteMany: jest.fn(),
+    },
     enrollment: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -423,5 +427,122 @@ describe('StudentsService', () => {
     prisma.studentProfile.updateMany.mockResolvedValueOnce({ count: 1 });
     await service.softDelete(admin, 'sp-1');
     expect(prisma.enrollment.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists and unlinks verified parent links within management scopes and enforces 403/404 boundaries (BUG-01)', async () => {
+    const parentCaller = {
+      id: 'parent-1',
+      role: 'PARENT',
+      sessionId: 's',
+      jti: 'j',
+    } as AuthenticatedUser;
+
+    // INSTRUCTOR (ASSIGNED), STUDENT (SELF), PARENT (SELF) receive 403 before assertCanAccessStudent.
+    for (const [caller, resolvedScope] of [
+      [
+        instructorCaller,
+        { level: 'ASSIGNED', provinceId: 'prov-1', clubIds: ['club-1'], classIds: ['c-1'] },
+      ],
+      [
+        studentCaller,
+        { level: 'SELF', provinceId: 'prov-1', personId: 'per-1', studentIds: ['sp-1'] },
+      ],
+      [parentCaller, { level: 'SELF', provinceId: 'prov-1', personId: null, studentIds: ['sp-1'] }],
+    ] as const) {
+      scope.assertCanAccessStudent.mockClear();
+      scope.resolve.mockResolvedValueOnce(resolvedScope);
+      await expect(service.listParents(caller, 'sp-1')).rejects.toBeInstanceOf(ForbiddenException);
+      scope.resolve.mockResolvedValueOnce(resolvedScope);
+      await expect(service.unlinkParent(caller, 'sp-1', 'parent-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(scope.assertCanAccessStudent).not.toHaveBeenCalled();
+    }
+
+    // Cross-ward MASTER receives uniform 404.
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-2'] });
+    scope.assertCanAccessStudent.mockRejectedValueOnce(new NotFoundException('Not found'));
+    await expect(service.listParents(masterCaller, 'sp-1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-2'] });
+    scope.assertCanAccessStudent.mockRejectedValueOnce(new NotFoundException('Not found'));
+    await expect(service.unlinkParent(masterCaller, 'sp-1', 'parent-1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    // ADMIN lists linked parents cleanly.
+    const linkRow = {
+      id: 'link-1',
+      studentId: 'sp-1',
+      parentUserId: 'parent-1',
+      relationship: 'PARENT',
+      verified: true,
+      verifiedByUserId: null,
+      createdAt: new Date('2026-12-24T00:00:00.000Z'),
+      parent: {
+        id: 'parent-1',
+        email: 'parent@example.com',
+        isActive: true,
+        deletedAt: null,
+        person: { fullName: 'Parent One', phone: '0909876543' },
+      },
+    };
+    prisma.parentStudentLink.findMany.mockResolvedValueOnce([linkRow]);
+    const listed = await service.listParents(admin, 'sp-1');
+    expect(listed).toEqual([
+      {
+        id: 'link-1',
+        studentId: 'sp-1',
+        parentUserId: 'parent-1',
+        relationship: 'PARENT',
+        verified: true,
+        verifiedByUserId: null,
+        createdAt: linkRow.createdAt,
+        parent: {
+          id: 'parent-1',
+          email: 'parent@example.com',
+          fullName: 'Parent One',
+          phone: '0909876543',
+          isActive: true,
+        },
+      },
+    ]);
+
+    // Missing link returns 404.
+    prisma.parentStudentLink.findUnique.mockResolvedValueOnce(null);
+    await expect(service.unlinkParent(admin, 'sp-1', 'parent-missing')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    // In-scope MASTER unlinks verified link and records sanitized parent_link_removed audit event.
+    auditRecord.mockClear();
+    scope.resolve.mockResolvedValueOnce({ level: 'WARD', provinceId: 'prov-1', wardIds: ['w-1'] });
+    prisma.parentStudentLink.findUnique.mockResolvedValueOnce({
+      id: 'link-1',
+      studentId: 'sp-1',
+      parentUserId: 'parent-1',
+      verified: true,
+      relationship: 'PARENT',
+    });
+    prisma.parentStudentLink.deleteMany.mockResolvedValueOnce({ count: 1 });
+    await expect(
+      service.unlinkParent(masterCaller, 'sp-1', 'parent-1', 'Custody updated'),
+    ).resolves.toEqual({ unlinked: true, studentId: 'sp-1', parentUserId: 'parent-1' });
+    expect(auditRecord).toHaveBeenCalledWith({
+      userId: masterCaller.id,
+      event: 'parent_link_removed',
+      success: true,
+      entityType: 'parent_student_link',
+      entityId: 'link-1',
+      beforeData: {
+        id: 'link-1',
+        studentId: 'sp-1',
+        parentUserId: 'parent-1',
+        verified: true,
+      },
+      reason: 'Custody updated',
+      detail: 'student_profile:sp-1 parent:parent-1',
+    });
   });
 });

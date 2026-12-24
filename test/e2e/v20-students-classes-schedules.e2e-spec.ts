@@ -664,4 +664,97 @@ describe('V20-04 Students, Classes, Enrollments & Training Schedules (e2e)', () 
     expect(synced.body.data.created).toBeGreaterThanOrEqual(1);
     expect(synced.body.data.skippedConflicts).toBeGreaterThanOrEqual(1);
   });
+
+  it('supports scoped club/admin parent-link listing and unlink for verified links (BUG-01)', async () => {
+    const parentEmail = `v2004-parent-${stamp}@example.com`;
+    const parentRole = await prisma.role.findUniqueOrThrow({ where: { code: 'PARENT' } });
+    const parentPerson = await prisma.person.create({
+      data: { fullName: 'Parent 04', email: parentEmail, phone: `094${String(stamp).slice(-7)}` },
+    });
+    const parentUser = await prisma.user.create({
+      data: {
+        email: parentEmail,
+        passwordHash: await bcrypt.hash(password, 10),
+        role: 'PARENT',
+        roleId: parentRole.id,
+        personId: parentPerson.id,
+        provinceId: provinceAId,
+        scopeLevel: 'SELF',
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const parentToken = await login(parentEmail);
+
+    // Minor in clubB (wardB — out of scope for masterA who owns wardA only).
+    const minorRes = await send(
+      'post',
+      '/api/v1/students',
+      {
+        fullName: `Minor Link ${stamp}`,
+        dob: '2014-06-01',
+        gender: 'MALE',
+        clubId: clubBId,
+        parentName: 'Parent 04',
+        parentPhone: '0909876543',
+      },
+      adminToken,
+    ).expect(201);
+    const minorId = minorRes.body.data.id as string;
+    const inviteCode = minorRes.body.data.inviteCode as string;
+
+    // Parent links via invite code and reads child (200).
+    await send('post', '/api/v1/parents/link', { inviteCode }, parentToken).expect(201);
+    await get(`/api/v1/students/${minorId}`, parentToken).expect(200);
+
+    // Parent self-unlink remains 409 for verified links.
+    await send('delete', `/api/v1/parents/links/${minorId}`, {}, parentToken).expect(409);
+
+    // ADMIN lists linked parents (200).
+    const adminList = await get(`/api/v1/students/${minorId}/parents`, adminToken).expect(200);
+    expect(adminList.body.data).toHaveLength(1);
+    expect(adminList.body.data[0].parentUserId).toBe(parentUser.id);
+    expect(adminList.body.data[0].verified).toBe(true);
+
+    // Cross-ward MASTER gets uniform 404 on both GET and DELETE.
+    await get(`/api/v1/students/${minorId}/parents`, masterAToken).expect(404);
+    await send(
+      'delete',
+      `/api/v1/students/${minorId}/parents/${parentUser.id}`,
+      {},
+      masterAToken,
+    ).expect(404);
+
+    // INSTRUCTOR, STUDENT, and PARENT receive 403 on both GET and DELETE.
+    for (const deniedToken of [instructor1Token, studentUserToken, parentToken]) {
+      await get(`/api/v1/students/${minorId}/parents`, deniedToken).expect(403);
+      await send(
+        'delete',
+        `/api/v1/students/${minorId}/parents/${parentUser.id}`,
+        {},
+        deniedToken,
+      ).expect(403);
+    }
+
+    // ADMIN unlinks verified link (200), repeat returns 404, parent immediately loses access (404).
+    const unlinkRes = await send(
+      'delete',
+      `/api/v1/students/${minorId}/parents/${parentUser.id}?reason=${encodeURIComponent('Club offboarding')}`,
+      {},
+      adminToken,
+    ).expect(200);
+    expect(unlinkRes.body.data).toEqual({
+      unlinked: true,
+      studentId: minorId,
+      parentUserId: parentUser.id,
+    });
+    await send(
+      'delete',
+      `/api/v1/students/${minorId}/parents/${parentUser.id}`,
+      {},
+      adminToken,
+    ).expect(404);
+    await get(`/api/v1/students/${minorId}`, parentToken).expect(404);
+    const remainingChildren = await get('/api/v1/parents/me/children', parentToken).expect(200);
+    expect(remainingChildren.body.data).toEqual([]);
+  });
 });

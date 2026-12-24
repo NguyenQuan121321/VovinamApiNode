@@ -64,6 +64,8 @@ const AUDIT_FIELD_ALLOWLIST = new Set<string>([
   'targetRankId',
   'proposedRankId',
   'studentId',
+  'parentUserId',
+  'verified',
   'scheduleId',
   'classId',
   'clubId',

@@ -1,3 +1,4 @@
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import type { Request } from 'express';
 import { AuthController } from './auth.controller';
 import type { AuthenticatedRequest } from './guards/authenticated-request';
@@ -102,6 +103,19 @@ describe('AuthController', () => {
     // handlers may return, otherwise an un-enforced second factor would come back.
     const members = Object.getOwnPropertyNames(Object.getPrototypeOf(controller));
     expect(members.filter((name) => /mfa|totp|recovery/i.test(name))).toEqual([]);
+  });
+
+  it('declares HTTP 200 on action POST endpoints matching OpenAPI (BUG-04)', () => {
+    const endpoints = [
+      'verifyEmail',
+      'resetPassword',
+      'changePassword',
+      'requestChangeEmail',
+      'confirmChangeEmail',
+    ] as const;
+    for (const method of endpoints) {
+      expect(Reflect.getMetadata(HTTP_CODE_METADATA, AuthController.prototype[method])).toBe(200);
+    }
   });
 
   it('revokeSession resolves with revoked true', async () => {

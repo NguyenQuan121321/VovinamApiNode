@@ -58,7 +58,7 @@ describe('Auth endpoint coverage (e2e)', () => {
       dateOfBirth: '1990-01-01',
     }).expect(201);
     const verifyToken = extractToken(readMailLog(mailFile), email, 'VERIFY_EMAIL');
-    await post('/api/v1/auth/verify-email', { token: verifyToken }).expect(201);
+    await post('/api/v1/auth/verify-email', { token: verifyToken }).expect(200);
   };
 
   const login = async (email: string, pwd = password): Promise<string> => {
@@ -99,7 +99,7 @@ describe('Auth endpoint coverage (e2e)', () => {
     expect(known.body).toEqual(unknown.body);
 
     const token = extractToken(readMailLog(mailFile), user.email, 'VERIFY_EMAIL');
-    await post('/api/v1/auth/verify-email', { token }).expect(201);
+    await post('/api/v1/auth/verify-email', { token }).expect(200);
     accessToken = await login(user.email);
   });
 
@@ -170,7 +170,7 @@ describe('Auth endpoint coverage (e2e)', () => {
     );
 
     const token = extractToken(readMailLog(mailFile), user.email, 'RESET_PASSWORD');
-    await post('/api/v1/auth/reset-password', { token, password: 'NewStr0ng' }).expect(201);
+    await post('/api/v1/auth/reset-password', { token, password: 'NewStr0ng' }).expect(200);
     await get('/api/v1/auth/me', accessToken).expect(401);
     accessToken = await login(user.email, 'NewStr0ng');
   });

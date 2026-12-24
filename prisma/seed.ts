@@ -251,6 +251,7 @@ async function main(): Promise<void> {
     console.info('ADMIN_EMAIL / ADMIN_PASSWORD not set; skipping admin seed');
   } else {
     assertSeedPasswordPolicy(password, email);
+    const adminRoleId = roleByCode.get('ADMIN');
     // Empty update: an existing admin (possibly role/person-scoped by v20 flows)
     // is never overwritten. The account is born verified: there is no self-verify
     // flow for a seeded bootstrap account, and login requires a verified email.
@@ -260,6 +261,7 @@ async function main(): Promise<void> {
         email,
         passwordHash: await bcrypt.hash(password, 10),
         role: 'ADMIN',
+        roleId: adminRoleId,
         emailVerifiedAt: new Date(),
         scopeLevel: 'PROVINCE',
         provinceId: province.id,
@@ -267,6 +269,12 @@ async function main(): Promise<void> {
       },
       update: {},
     });
+    if (adminRoleId !== undefined) {
+      await prisma.user.updateMany({
+        where: { email, role: 'ADMIN', roleId: null },
+        data: { roleId: adminRoleId },
+      });
+    }
     console.info(`Seeded admin ${email}`);
   }
 
@@ -274,7 +282,7 @@ async function main(): Promise<void> {
     console.info('SEED_DEMO_DATA not enabled; skipping demo dataset');
     return;
   }
-  await seedDemoDataset(province.id);
+  await seedDemoDataset(province.id, roleByCode);
 }
 
 /** 8-char invite codes from the same unambiguous alphabet the students module uses. */
@@ -305,7 +313,10 @@ function daysFromNow(days: number): Date {
  * Gated behind SEED_DEMO_DATA=true and all-or-nothing idempotent: the marker
  * account below skips the whole block once it exists.
  */
-async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
+async function seedDemoDataset(
+  defaultProvinceId: string,
+  roleByCode: Map<string, string>,
+): Promise<void> {
   const DEMO_PASSWORD = 'Demo#2026';
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
   const marker = await prisma.user.findUnique({ where: { email: 'demo-instructor@example.com' } });
@@ -320,6 +331,7 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       email: 'demo-admin@example.com',
       passwordHash,
       role: 'ADMIN',
+      roleId: roleByCode.get('ADMIN'),
       emailVerifiedAt: new Date(),
       scopeLevel: 'PROVINCE',
       provinceId: defaultProvinceId,
@@ -332,6 +344,7 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       email: 'demo-instructor@example.com',
       passwordHash,
       role: 'INSTRUCTOR',
+      roleId: roleByCode.get('INSTRUCTOR'),
       emailVerifiedAt: new Date(),
     },
   });
@@ -340,6 +353,7 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       email: 'demo-parent@example.com',
       passwordHash,
       role: 'PARENT',
+      roleId: roleByCode.get('PARENT'),
       emailVerifiedAt: new Date(),
     },
   });
@@ -348,6 +362,7 @@ async function seedDemoDataset(defaultProvinceId: string): Promise<void> {
       email: 'demo-student@example.com',
       passwordHash,
       role: 'STUDENT',
+      roleId: roleByCode.get('STUDENT'),
       emailVerifiedAt: new Date(),
     },
   });

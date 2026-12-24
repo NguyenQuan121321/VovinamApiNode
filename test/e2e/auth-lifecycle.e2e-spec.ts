@@ -54,7 +54,7 @@ describe('Auth lifecycle (e2e)', () => {
     );
 
     const token = extractToken(readMailLog(mailFile), parent.email, 'VERIFY_EMAIL');
-    await post('/api/v1/auth/verify-email', { token }).expect(201);
+    await post('/api/v1/auth/verify-email', { token }).expect(200);
 
     const login = await post('/api/v1/auth/login', {
       email: parent.email,
@@ -111,7 +111,7 @@ describe('Auth lifecycle (e2e)', () => {
       newPassword: 'NewStr0ng',
     })
       .set('Authorization', `Bearer ${accessToken}`)
-      .expect(201);
+      .expect(200);
 
     await request(app.getHttpServer())
       .get('/api/v1/auth/me')
@@ -135,14 +135,14 @@ describe('Auth lifecycle (e2e)', () => {
       newEmail: `parent-new-${stamp}@example.com`,
     })
       .set('Authorization', `Bearer ${accessToken}`)
-      .expect(201);
+      .expect(200);
 
     const confirmToken = extractToken(
       readMailLog(mailFile),
       `parent-new-${stamp}@example.com`,
       'CHANGE_EMAIL',
     );
-    await post('/api/v1/auth/change-email/confirm', { token: confirmToken }).expect(201);
+    await post('/api/v1/auth/change-email/confirm', { token: confirmToken }).expect(200);
 
     const newEmail = `parent-new-${stamp}@example.com`;
     await post('/api/v1/auth/login', { email: newEmail, password: 'NewStr0ng' }).expect(200);
