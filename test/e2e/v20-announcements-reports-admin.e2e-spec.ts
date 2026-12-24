@@ -739,7 +739,7 @@ describe('V20-08 Announcements, Notifications, Reports, Exports, Settings & Audi
     });
     await prisma.invoice.create({
       data: {
-        invoiceNo: `INV-V8-ARCH-${stamp}`,
+        invoiceNo: `INV-V8A-${String(stamp).slice(-6)}`,
         studentId: student1Id,
         classId: archivedCls.id,
         type: 'TUITION',
