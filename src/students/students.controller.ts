@@ -21,6 +21,7 @@ import { StudentsService } from './students.service';
 import {
   CreateStudentDto,
   ListStudentsQueryDto,
+  UnlinkStudentParentQueryDto,
   UpdateOwnStudentDto,
   UpdateStudentDto,
 } from './dto/students.dto';
@@ -93,5 +94,23 @@ export class StudentsController {
     @Param('id', ParseUuidPipe) id: string,
   ) {
     return this.students.regenerateInviteCode(user, id);
+  }
+
+  @Get(':id/parents')
+  @RequirePermission('students', 'V')
+  listParents(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUuidPipe) id: string) {
+    return this.students.listParents(user, id);
+  }
+
+  @Delete(':id/parents/:parentUserId')
+  @RequirePermission('students', 'E')
+  @HttpCode(200)
+  unlinkParent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUuidPipe) id: string,
+    @Param('parentUserId', ParseUuidPipe) parentUserId: string,
+    @Query() query: UnlinkStudentParentQueryDto,
+  ) {
+    return this.students.unlinkParent(user, id, parentUserId, query.reason);
   }
 }

@@ -663,7 +663,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'GET /api/v1/roles': {
     summary: 'List roles',
     description:
-      'Paginated list of system and custom dynamic roles with assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.',
+      'Paginated list of system and custom dynamic roles with active (non-deleted) assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.',
     auth: 'bearer',
     data: page(ref('RoleResponse')),
     query: [
@@ -712,7 +712,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'DELETE /api/v1/roles/{id}': {
     summary: 'Delete a custom role',
     description:
-      'Deletes an unused custom role. System roles and roles assigned to any user are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.',
+      'Deletes a custom role with zero active (non-deleted) users, atomically detaching roleId from any soft-deleted historical user rows. System roles and roles assigned to active users are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.',
     auth: 'bearer',
     data: {
       type: 'object',
@@ -1353,6 +1353,37 @@ export const CONTRACT: Record<string, OpContract> = {
     },
     errors: [E400, E401, E403, E404],
   },
+  'GET /api/v1/students/{id}/parents': {
+    summary: 'List linked parents for a student',
+    description:
+      'Lists parent and guardian links attached to a student within caller management scope (PROVINCE/WARD/CLUB). INSTRUCTOR, STUDENT, and PARENT callers receive 403; out-of-scope or missing students answer uniform 404.',
+    auth: 'bearer',
+    data: { type: 'array', items: ref('StudentParentLinkResponse') },
+    errors: [E400, E401, E403, E404],
+  },
+  'DELETE /api/v1/students/{id}/parents/{parentUserId}': {
+    summary: 'Unlink a parent from a student',
+    description:
+      'Removes a parent-student link (including verified links) within caller management scope (PROVINCE/WARD/CLUB) and records a sanitized parent_link_removed audit event. INSTRUCTOR, STUDENT, and PARENT callers receive 403; out-of-scope students or missing links answer uniform 404.',
+    auth: 'bearer',
+    query: [
+      {
+        name: 'reason',
+        description: 'Optional audit reason for removing the parent-student link.',
+        schema: s('Unlink reason.', 'Custody arrangement updated by guardian'),
+      },
+    ],
+    data: {
+      type: 'object',
+      required: ['unlinked', 'studentId', 'parentUserId'],
+      properties: {
+        unlinked: b('Constant true.', true),
+        studentId: uuid('Student profile UUID.'),
+        parentUserId: uuid('Parent user UUID.'),
+      },
+    },
+    errors: [E400, E401, E403, E404],
+  },
 
   // ── Parents ───────────────────────────────────────────────────────────────
   'POST /api/v1/parents/link': {
@@ -1378,7 +1409,7 @@ export const CONTRACT: Record<string, OpContract> = {
   'DELETE /api/v1/parents/links/{studentId}': {
     summary: 'Unlink a child (PARENT)',
     description:
-      'Removes a link. Verified links (created via invite code) can only be removed by the club — a self-unlink attempt answers 409 by design. Access to the child’s data ends immediately after an unlink.',
+      'Removes an unverified link. Verified links (created via invite code) can only be removed by the club via DELETE /api/v1/students/{id}/parents/{parentUserId} — a self-unlink attempt answers 409 by design. Access to the child’s data ends immediately after an unlink.',
     auth: 'bearer',
     roles: ['PARENT'],
     data: {

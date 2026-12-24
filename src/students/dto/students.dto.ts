@@ -476,3 +476,15 @@ export class UpdateOwnStudentDto {
   @MaxLength(1000)
   medicalNotes?: string | null;
 }
+
+export class UnlinkStudentParentQueryDto {
+  @ApiPropertyOptional({
+    description: 'Optional audit reason for removing the parent-student link.',
+    example: 'Custody arrangement updated by guardian',
+  })
+  @Transform(({ value }: { value: unknown }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

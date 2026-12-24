@@ -662,4 +662,114 @@ describe('V20-08 Announcements, Notifications, Reports, Exports, Settings & Audi
     const emptyMasterAudit = await get('/api/v1/audit', masterEmptyToken).expect(200);
     expect(emptyMasterAudit.body.data.items).toHaveLength(0);
   });
+
+  it('excludes PAUSED and ARCHIVED classes from activeClasses while preserving historical reports (BUG-02)', async () => {
+    const beforeDash = await get('/api/v1/dashboard', admin1Token).expect(200);
+    const baselineActive = beforeDash.body.data.kpis.activeClasses as number;
+    const beforeAtt = await get(
+      `/api/v1/attendance-report?month=${reportMonth}`,
+      admin1Token,
+    ).expect(200);
+    const baselineClosedSessions = beforeAtt.body.data.summary.closedSessions as number;
+
+    const owner = await prisma.user.findUniqueOrThrow({
+      where: { email: `v8-admin1-${stamp}@example.com` },
+      select: { id: true },
+    });
+    const venue = await prisma.venue.findFirstOrThrow({
+      where: { provinceId: province1Id },
+      select: { id: true },
+    });
+    const pausedCls = await prisma.class.create({
+      data: {
+        name: `V8 Paused ${stamp}`,
+        instructorId: owner.id,
+        clubId: club1Id,
+        defaultVenueId: venue.id,
+        capacity: 20,
+        status: 'PAUSED',
+      },
+    });
+    const archivedCls = await prisma.class.create({
+      data: {
+        name: `V8 Archived ${stamp}`,
+        instructorId: owner.id,
+        clubId: club1Id,
+        defaultVenueId: venue.id,
+        capacity: 20,
+        status: 'ARCHIVED',
+      },
+    });
+    const archEnrollment = await prisma.enrollment.create({
+      data: {
+        studentId: student1Id,
+        classId: archivedCls.id,
+        enrolledAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+    const archSchedule = await prisma.trainingSchedule.create({
+      data: {
+        classId: archivedCls.id,
+        instructorId: owner.id,
+        venueId: venue.id,
+        sessionDate: new Date('2026-12-05T00:00:00.000Z'),
+        startsAt: new Date('2026-12-05T11:00:00.000Z'),
+        endsAt: new Date('2026-12-05T12:30:00.000Z'),
+        status: 'COMPLETED',
+      },
+    });
+    await prisma.attendanceSession.create({
+      data: {
+        scheduleId: archSchedule.id,
+        classId: archivedCls.id,
+        status: 'CLOSED',
+        closedAt: new Date(),
+        closedBy: owner.id,
+      },
+    });
+    await prisma.attendanceEntry.create({
+      data: {
+        scheduleId: archSchedule.id,
+        studentId: student1Id,
+        enrollmentId: archEnrollment.id,
+        status: 'PRESENT',
+        confirmedAt: new Date(),
+        confirmedBy: owner.id,
+      },
+    });
+    await prisma.invoice.create({
+      data: {
+        invoiceNo: `INV-V8-ARCH-${stamp}`,
+        studentId: student1Id,
+        classId: archivedCls.id,
+        type: 'TUITION',
+        period: new Date('2026-12-01T00:00:00.000Z'),
+        subtotal: 250_000,
+        discount: 0,
+        total: 250_000,
+        status: 'UNPAID',
+        dueDate: new Date('2026-12-31T00:00:00.000Z'),
+        createdBy: owner.id,
+      },
+    });
+    expect(pausedCls.status).toBe('PAUSED');
+
+    const dash = await get('/api/v1/dashboard', admin1Token).expect(200);
+    expect(dash.body.data.kpis.activeClasses).toBe(baselineActive);
+
+    const stuReport = await get(`/api/v1/student-report?month=${reportMonth}`, admin1Token).expect(
+      200,
+    );
+    expect(stuReport.body.data.summary.activeClasses).toBe(baselineActive);
+
+    const overview = await get(`/api/v1/reports/overview?month=${reportMonth}`, admin1Token).expect(
+      200,
+    );
+    expect(overview.body.data.students.summary.activeClasses).toBe(baselineActive);
+    expect(overview.body.data.attendance.summary.closedSessions).toBe(baselineClosedSessions + 1);
+    const archivedTuitionRow = (
+      overview.body.data.tuition.byClass as Array<{ classId: string; outstandingAmount: number }>
+    ).find((r) => r.classId === archivedCls.id);
+    expect(archivedTuitionRow?.outstandingAmount).toBe(250_000);
+  });
 });

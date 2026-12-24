@@ -1,7 +1,12 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { StudentsController } from './students.controller';
-import { CreateStudentDto, UpdateOwnStudentDto, UpdateStudentDto } from './dto/students.dto';
+import {
+  CreateStudentDto,
+  UnlinkStudentParentQueryDto,
+  UpdateOwnStudentDto,
+  UpdateStudentDto,
+} from './dto/students.dto';
 
 describe('StudentsController & DTOs', () => {
   const service = {
@@ -13,6 +18,10 @@ describe('StudentsController & DTOs', () => {
     update: jest.fn().mockResolvedValue({ id: 'sp-1' }),
     softDelete: jest.fn().mockResolvedValue({ deleted: true }),
     regenerateInviteCode: jest.fn().mockResolvedValue({ inviteCode: 'ABCD2345' }),
+    listParents: jest.fn().mockResolvedValue([]),
+    unlinkParent: jest
+      .fn()
+      .mockResolvedValue({ unlinked: true, studentId: 'sp-1', parentUserId: 'p-1' }),
   };
   const controller = new StudentsController(service as never);
   const admin = { id: 'admin-1', role: 'ADMIN', sessionId: 's', jti: 'j' } as never;
@@ -44,6 +53,13 @@ describe('StudentsController & DTOs', () => {
     });
     expect(ownDto.parentName).toBeNull();
     expect(ownDto.address).toBe('12 Le Loi');
+
+    const unlinkQueryEmpty = plainToInstance(UnlinkStudentParentQueryDto, { reason: '   ' });
+    expect(unlinkQueryEmpty.reason).toBeUndefined();
+    const unlinkQuery = plainToInstance(UnlinkStudentParentQueryDto, {
+      reason: '  Custody update  ',
+    });
+    expect(unlinkQuery.reason).toBe('Custody update');
   });
 
   it('delegates every student operation to the service', async () => {
@@ -70,5 +86,11 @@ describe('StudentsController & DTOs', () => {
 
     await controller.regenerateInviteCode(admin, 'sp-1');
     expect(service.regenerateInviteCode).toHaveBeenCalledWith(admin, 'sp-1');
+
+    await controller.listParents(admin, 'sp-1');
+    expect(service.listParents).toHaveBeenCalledWith(admin, 'sp-1');
+
+    await controller.unlinkParent(admin, 'sp-1', 'p-1', { reason: 'Moved away' });
+    expect(service.unlinkParent).toHaveBeenCalledWith(admin, 'sp-1', 'p-1', 'Moved away');
   });
 });

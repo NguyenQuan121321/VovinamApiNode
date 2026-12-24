@@ -40,7 +40,7 @@ describe('S-08 refresh replay and S-12 logout denylist (e2e)', () => {
       dateOfBirth: '1990-01-01',
     }).expect(201);
     const verifyToken = extractToken(readMailLog(mailFile), account.email, 'VERIFY_EMAIL');
-    await post('/api/v1/auth/verify-email', { token: verifyToken }).expect(201);
+    await post('/api/v1/auth/verify-email', { token: verifyToken }).expect(200);
   });
 
   afterAll(async () => {

@@ -7,7 +7,7 @@ import { ReportsService } from './reports.service';
 function makePrismaMock() {
   return {
     class: {
-      findMany: jest.fn().mockResolvedValue([{ id: 'cls-1', name: 'Class 1' }]),
+      findMany: jest.fn().mockResolvedValue([{ id: 'cls-1', name: 'Class 1', status: 'ACTIVE' }]),
       count: jest.fn(),
     },
     club: { count: jest.fn().mockResolvedValue(1) },
@@ -65,8 +65,8 @@ describe('ReportsService', () => {
 
   it('deduplicates multi-class enrollments in student-report and queries only non-cancelled enrollments', async () => {
     prisma.class.findMany.mockResolvedValue([
-      { id: 'cls-1', name: 'Class 1' },
-      { id: 'cls-2', name: 'Class 2' },
+      { id: 'cls-1', name: 'Class 1', status: 'ACTIVE' },
+      { id: 'cls-2', name: 'Class 2', status: 'ACTIVE' },
     ]);
     prisma.enrollment.findMany.mockResolvedValue([
       { studentId: 'stu-1', classId: 'cls-1' },
@@ -314,5 +314,51 @@ describe('ReportsService', () => {
     ).toBe(0);
     const gatedDash = await service.getDashboard(roleCaller);
     expect(gatedDash.kpis).toMatchObject({ attendanceRate: 0, outstandingAmount: 0 });
+  });
+
+  it('counts only ACTIVE classes in activeClasses while preserving PAUSED/ARCHIVED historical reports (BUG-02)', async () => {
+    prisma.class.findMany.mockResolvedValue([
+      { id: 'cls-active', name: 'Active Class', status: 'ACTIVE' },
+      { id: 'cls-paused', name: 'Paused Class', status: 'PAUSED' },
+      { id: 'cls-archived', name: 'Archived Class', status: 'ARCHIVED' },
+    ]);
+    prisma.trainingSchedule.findMany.mockImplementation(async (args?: { take?: number }) =>
+      args?.take === 5
+        ? []
+        : [{ id: 'sch-arch', classId: 'cls-archived', sessions: [{ status: 'CLOSED' }] }],
+    );
+    prisma.attendanceEntry.findMany.mockResolvedValue([
+      { status: 'PRESENT', schedule: { classId: 'cls-archived' } },
+    ]);
+    prisma.invoice.findMany.mockResolvedValue([
+      {
+        id: 'inv-arch',
+        classId: 'cls-archived',
+        type: 'TUITION',
+        status: 'UNPAID',
+        subtotal: 400000,
+        total: 400000,
+      },
+    ]);
+
+    const dashboard = await service.getDashboard(admin);
+    expect((dashboard.kpis as { activeClasses: number }).activeClasses).toBe(1);
+    expect((dashboard.kpis as { attendanceRate: number }).attendanceRate).toBe(100);
+    expect((dashboard.kpis as { outstandingAmount: number }).outstandingAmount).toBe(400000);
+
+    const studentReport = await service.getStudentReport(admin, { month: '2026-12' });
+    expect((studentReport.summary as { activeClasses: number }).activeClasses).toBe(1);
+
+    const overview = await service.getOverview(admin, { month: '2026-12' });
+    expect(
+      (overview.students as { summary: { activeClasses: number } }).summary.activeClasses,
+    ).toBe(1);
+    expect(
+      (overview.attendance as { summary: { closedSessions: number; presentCount: number } })
+        .summary,
+    ).toMatchObject({ closedSessions: 1, presentCount: 1 });
+    expect(
+      (overview.tuition as { summary: { outstandingAmount: number } }).summary.outstandingAmount,
+    ).toBe(400000);
   });
 });

@@ -38,7 +38,7 @@ describe('S-07: uniform login failures (e2e)', () => {
       dateOfBirth: '1990-01-01',
     }).expect(201);
     const token = extractToken(readMailLog(mailFile), account.email, 'VERIFY_EMAIL');
-    await post('/api/v1/auth/verify-email', { token }).expect(201);
+    await post('/api/v1/auth/verify-email', { token }).expect(200);
   };
 
   beforeAll(async () => {

@@ -24,7 +24,7 @@ describe('RolesService', () => {
       update: jest.Mock;
       delete: jest.Mock;
     };
-    user: { count: jest.Mock };
+    user: { count: jest.Mock; updateMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let audit: { record: jest.Mock };
@@ -40,12 +40,21 @@ describe('RolesService', () => {
         update: jest.fn(),
         delete: jest.fn(),
       },
-      user: { count: jest.fn().mockResolvedValue(0) },
+      user: {
+        count: jest.fn().mockResolvedValue(0),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
       $transaction: jest.fn(),
     };
-    prisma.$transaction.mockImplementation(async (arg: unknown) =>
-      Array.isArray(arg) ? Promise.all(arg) : arg,
-    );
+    prisma.$transaction.mockImplementation(async (arg: unknown) => {
+      if (Array.isArray(arg)) {
+        return Promise.all(arg);
+      }
+      if (typeof arg === 'function') {
+        return (arg as (tx: unknown) => unknown)(prisma);
+      }
+      return arg;
+    });
     audit = { record: jest.fn() };
     service = new RolesService(
       prisma as unknown as PrismaService,
@@ -72,6 +81,11 @@ describe('RolesService', () => {
       code: 'ADMIN',
       userCount: 2,
     });
+    expect(prisma.role.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: { _count: { select: { users: { where: { deletedAt: null } } } } },
+      }),
+    );
   });
 
   it('getById returns permissions grouped by module and 404 when unknown', async () => {
@@ -96,6 +110,13 @@ describe('RolesService', () => {
     });
     const res = await service.getById('r-1');
     expect(res).toMatchObject({ code: 'INSTRUCTOR', permissions: { attendance: 'VCE' } });
+    expect(prisma.role.findUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          _count: { select: { users: { where: { deletedAt: null } } } },
+        }),
+      }),
+    );
   });
 
   it('create generates a read-only server code and retries on code collision', async () => {
@@ -192,6 +213,10 @@ describe('RolesService', () => {
     prisma.role.findUnique.mockResolvedValueOnce({ id: 'r-used', code: 'R-1', isSystem: false });
     prisma.user.count.mockResolvedValueOnce(2);
     await expect(service.remove(admin, 'r-used')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.user.count).toHaveBeenCalledWith({
+      where: { roleId: 'r-used', deletedAt: null },
+    });
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
 
     prisma.role.findUnique.mockResolvedValueOnce({ id: 'r-fk', code: 'R-FK', isSystem: false });
     prisma.user.count.mockResolvedValueOnce(0);
@@ -200,9 +225,28 @@ describe('RolesService', () => {
     );
     await expect(service.remove(admin, 'r-fk')).rejects.toBeInstanceOf(ConflictException);
 
-    prisma.role.findUnique.mockResolvedValueOnce({ id: 'r-free', code: 'R-2', isSystem: false });
+    prisma.user.updateMany.mockClear();
+    prisma.role.findUnique.mockResolvedValueOnce({
+      id: 'r-free',
+      code: 'R-2',
+      name: 'Old Custom',
+      isSystem: false,
+    });
     prisma.user.count.mockResolvedValueOnce(0);
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 2 });
     await expect(service.remove(admin, 'r-free')).resolves.toEqual({ id: 'r-free', deleted: true });
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { roleId: 'r-free', deletedAt: { not: null } },
+      data: { roleId: null },
+    });
     expect(prisma.role.delete).toHaveBeenCalledWith({ where: { id: 'r-free' } });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'role_deleted',
+        entityType: 'role',
+        entityId: 'r-free',
+        detail: 'role:r-free code:R-2 detachedSoftDeletedUsers:2',
+      }),
+    );
   });
 });

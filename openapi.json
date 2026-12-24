@@ -2905,7 +2905,7 @@
           "Roles"
         ],
         "summary": "List roles",
-        "description": "Paginated list of system and custom dynamic roles with assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.",
+        "description": "Paginated list of system and custom dynamic roles with active (non-deleted) assigned user counts, filterable by search and isSystem. Protected by DB permission roles:V.",
         "security": [
           {
             "bearer": []
@@ -3342,7 +3342,7 @@
           "Roles"
         ],
         "summary": "Delete a custom role",
-        "description": "Deletes an unused custom role. System roles and roles assigned to any user are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.",
+        "description": "Deletes a custom role with zero active (non-deleted) users, atomically detaching roleId from any soft-deleted historical user rows. System roles and roles assigned to active users are refused with 409. Restricted to ADMIN with managesGlobalRoles and DB permission roles:D.",
         "security": [
           {
             "bearer": []
@@ -12739,6 +12739,244 @@
         ]
       }
     },
+    "/api/v1/students/{id}/parents": {
+      "get": {
+        "operationId": "StudentsController_listParents",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StudentParentLinkResponse"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Students"
+        ],
+        "summary": "List linked parents for a student",
+        "description": "Lists parent and guardian links attached to a student within caller management scope (PROVINCE/WARD/CLUB). INSTRUCTOR, STUDENT, and PARENT callers receive 403; out-of-scope or missing students answer uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/students/{id}/parents/{parentUserId}": {
+      "delete": {
+        "operationId": "StudentsController_unlinkParent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentUserId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "description": "Optional audit reason for removing the parent-student link.",
+            "schema": {
+              "type": "string",
+              "description": "Unlink reason.",
+              "example": "Custody arrangement updated by guardian"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the envelope wraps the documented data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "HTTP status code mirrored in the body.",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message.",
+                      "example": "OK"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "unlinked",
+                        "studentId",
+                        "parentUserId"
+                      ],
+                      "properties": {
+                        "unlinked": {
+                          "type": "boolean",
+                          "description": "Constant true.",
+                          "example": true
+                        },
+                        "studentId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Student profile UUID."
+                        },
+                        "parentUserId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Parent user UUID."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failure: malformed body/query or unknown fields (the global whitelist rejects them).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the role does not admit this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource or one owned by someone else — foreign ids answer the same uniform 404 so ids cannot be probed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Students"
+        ],
+        "summary": "Unlink a parent from a student",
+        "description": "Removes a parent-student link (including verified links) within caller management scope (PROVINCE/WARD/CLUB) and records a sanitized parent_link_removed audit event. INSTRUCTOR, STUDENT, and PARENT callers receive 403; out-of-scope students or missing links answer uniform 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "operationId": "NotificationsController_list",
@@ -19292,7 +19530,7 @@
           "Parents"
         ],
         "summary": "Unlink a child (PARENT)",
-        "description": "Removes a link. Verified links (created via invite code) can only be removed by the club — a self-unlink attempt answers 409 by design. Access to the child’s data ends immediately after an unlink.\n\n**Roles:** PARENT.",
+        "description": "Removes an unverified link. Verified links (created via invite code) can only be removed by the club via DELETE /api/v1/students/{id}/parents/{parentUserId} — a self-unlink attempt answers 409 by design. Access to the child’s data ends immediately after an unlink.\n\n**Roles:** PARENT.",
         "security": [
           {
             "bearer": []
@@ -28932,6 +29170,100 @@
             "type": "string",
             "description": "Single-use parent invite code; returned only by student creation and invite regeneration.",
             "example": "K7M2PQ4X"
+          }
+        }
+      },
+      "StudentParentLinkResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "studentId",
+          "parentUserId",
+          "relationship",
+          "verified",
+          "createdAt",
+          "parent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ParentStudentLink id (UUID).",
+            "example": "a1b2c3d4-0000-4bad-9bdd-2b0d7b3dcb6d"
+          },
+          "studentId": {
+            "type": "string",
+            "description": "StudentProfile id (UUID).",
+            "example": "c0a80101-7154-4b6d-8f3d-2f1e0d9c9a01"
+          },
+          "parentUserId": {
+            "type": "string",
+            "description": "Linked parent User id (UUID).",
+            "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+          },
+          "relationship": {
+            "type": "string",
+            "enum": [
+              "PARENT",
+              "GUARDIAN"
+            ],
+            "description": "Link relationship.",
+            "example": "PARENT"
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Whether the link was verified via invite code.",
+            "example": true
+          },
+          "verifiedByUserId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Verifier user UUID, if any.",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the link was created.",
+            "example": "2026-12-24T00:00:00.000Z"
+          },
+          "parent": {
+            "type": "object",
+            "required": [
+              "id",
+              "email",
+              "fullName",
+              "phone",
+              "isActive"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Parent User id (UUID).",
+                "example": "5f0c9d3a-1b2c-4d5e-8f90-1a2b3c4d5e6f"
+              },
+              "email": {
+                "type": "string",
+                "description": "Parent account email.",
+                "example": "parent@example.com"
+              },
+              "fullName": {
+                "type": "string",
+                "nullable": true,
+                "description": "Parent full name from linked Person record.",
+                "example": "Võ Văn Bảo"
+              },
+              "phone": {
+                "type": "string",
+                "nullable": true,
+                "description": "Parent phone number from linked Person record.",
+                "example": "0909876543"
+              },
+              "isActive": {
+                "type": "boolean",
+                "description": "True when the parent account is active and not deleted.",
+                "example": true
+              }
+            }
           }
         }
       },
